@@ -163,7 +163,7 @@ const toggle=async()=>{await menu();const button=byTitle('GOD view');assert.ok(b
  assert.ok(row().querySelector('.btn-fold'));assert.ok(row().querySelector('.btn-call'));assert.ok(row().querySelector('.btn-raise'));
  await React.act(()=>quick.click());
  const dock=doc.querySelector('.poker-action-buttons[data-acting-for="alpha"]');assert.ok(dock);
- assert.match(doc.querySelector('.poker-quick-bot').textContent,/CONTROLLED/);
+ assert.match(doc.querySelector('.poker-quick-bot').textContent,/HELD/);
  await React.act(()=>dock.querySelector('.btn-raise').click());
  const slider=dock.querySelector('input[type=range]');assert.ok(slider);
  assert.equal(Number(slider.max),current.players.alpha.bet+current.players.alpha.stack);

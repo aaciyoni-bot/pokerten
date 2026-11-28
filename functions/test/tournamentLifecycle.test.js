@@ -673,6 +673,13 @@ test('CONTROL four seconds into a turn leaves eleven seconds, including when reo
  f.advance(3000);assert.equal((await command('claim',{mode:'turn'})).until-f.now(),8000);
 });
 
+test('a shorter configured clock also runs from the start of the turn',async()=>{
+ const {f,table,command}=manualHandFixture();
+ table().settings.actionTime=10;
+ f.advance(4000);
+ assert.equal((await command('claim',{mode:'turn'})).until-f.now(),6000);
+});
+
 test('an unclaimed turn expires at five seconds; an owned turn times out with the normal Check/Fold',async()=>{
  const first=manualHandFixture();first.f.advance(5000);
  await assert.rejects(first.command('claim',{mode:'turn'}),/expired/);

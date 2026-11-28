@@ -1755,7 +1755,7 @@ exports.pkBotTurn = onCall(GOD_CALL_OPTS, async request => {
       const next = op === 'claim' ? {id: record.id, handN: g.handN} : null;
       if (takeover) {
         next.turnStartedAt = g.turnStartedAt;
-        next.until = S.now + (Number(S.settings.actionTime) || 30)*1000;
+        next.until = g.turnStartedAt + Math.min(15, Number(S.settings.actionTime) || 15)*1000;
         details.until = next.until;
       }
       tx.update(tRef(id), {['players.' + target + '.manualControl']: next, 'gameState.__seq': (g.__seq || 0) + 1});

@@ -311,7 +311,9 @@ w.document.exitFullscreen=async()=>{w.document.fullscreenElement=null;w.document
  w.fb.getDoc=async()=>({exists:()=>true,data:()=>({id:'break-test',status:'running',name:'Return test',game:'poker',startedAt:Date.now(),structure:[{sb:1,bb:2,ante:0,mins:10}],reentry:true,maxReentries:2,lateRegUntilLevel:4,reentryBuyIn:0,buyIn:0,fee:0,bounty:0,startStack:100,players:{me:{name:'Me',out:true,rank:2,reentries:0},other:{name:'Other'}}})});
  await React.act(async()=>tableNext(snapshot()));const reentryButton=doc.querySelector('[data-tournament-reentry]');assert.ok(reentryButton,'eliminated players have a return action without retaining a live seat');assert.match(reentryButton.textContent,/Re-entry · Free/);
  const joinsBefore=returnCalls.filter(c=>c.name==='pkTournament'&&c.args.op==='register').length;await React.act(async()=>{reentryButton.click();reentryButton.click();});assert.equal(returnCalls.filter(c=>c.name==='pkTournament'&&c.args.op==='register').length,joinsBefore+1,'re-entry double click makes one authoritative purchase');
- // A tournament manager can add a single entrant from the table menu and correct the deadline.
+ w.fb.auth={currentUser:{uid:'me',email:require('../god-session-fixture.cjs').identities.observer,emailVerified:true}};
+ require('../god-session-fixture.cjs').mockComponentGrant(w.fb);
+ // An authorized tournament manager can add a single entrant from the table menu and correct the deadline.
  await React.act(()=>root.render(React.createElement(w.TableTest,{tableDocId:'test-table',user:{uid:'me',role:'club_owner',balance:500},clubSettings:{name:'My Club'},onLeave(){left++;},showToast:m=>messages.push(m)})));
  current.players.visitor={uid:'visitor',name:'Visitor',seatIndex:3,stack:200,bet:0,status:'active',cards:[]};
  await React.act(async()=>tableNext(snapshot()));

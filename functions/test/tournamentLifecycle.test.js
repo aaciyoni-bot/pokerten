@@ -647,23 +647,32 @@ test('during extra thinking time the seat stays active and Take control stays cl
  assert.notEqual(table().gameState.activeTurnUid,'botA');
 });
 
-test('Take control at 4.999s grants a fresh player clock for this turn only', async()=>{
+test('Take control at 4.999s keeps the remaining original clock for this turn only', async()=>{
  const {f,table,command,other}=manualHandFixture();
  const original=f.now(),opts={mode:'turn',turnStartedAt:original,requestId:'test-control-first-claim'};
  f.advance(4999);
  const {controlId,until}=await command('claim',opts);
- assert.equal(until,f.now()+15000);assert.equal(table().gameState.turnStartedAt,original);
+ assert.equal(until,original+15000);assert.equal(table().gameState.turnStartedAt,original);
  assert.equal((await command('claim',opts)).until,until);
  f.advance(1000);await f.engine.tickTable('tableA',f.now());
  assert.equal(table().gameState.activeTurnUid,'botA','ordinary bot timer cannot act during ownership');
  assert.equal((await command('claim',{mode:'turn'})).until,until,'reopening does not extend the timer');
  await assert.rejects(command('claim',{mode:'turn'},other),{code:'permission-denied'});
  await assert.rejects(command('raise',{controlId,amount:6},other),{code:'permission-denied'});
- f.advance(13999);await command('raise',{controlId,amount:6});
+ f.advance(until-f.now()-1);await command('raise',{controlId,amount:6});
  assert.equal(table().players.botA.bet,6);assert.equal(table().players.botA.manualControl,undefined);
  assert.notEqual(table().gameState.activeTurnUid,'botA');
  await assert.rejects(command('claim',{...opts,requestId:'a-stale-claim-request'}),{code:'failed-precondition'});
 });
+test('CONTROL four seconds into a turn leaves eleven seconds, including when reopened',async()=>{
+ const {f,table,command}=manualHandFixture();
+ table().settings.actionTime=30;
+ f.advance(4000);
+ const {until}=await command('claim',{mode:'turn'});
+ assert.equal(until-f.now(),11000);
+ f.advance(3000);assert.equal((await command('claim',{mode:'turn'})).until-f.now(),8000);
+});
+
 test('an unclaimed turn expires at five seconds; an owned turn times out with the normal Check/Fold',async()=>{
  const first=manualHandFixture();first.f.advance(5000);
  await assert.rejects(first.command('claim',{mode:'turn'}),/expired/);

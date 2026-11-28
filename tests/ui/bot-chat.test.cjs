@@ -39,6 +39,10 @@ const mountProfile=async(user,target='b',muted=false)=>React.act(()=>root.render
  const bot={...table.players.b,bet:0,stack:100};turnTable.players={...table.players,b:bot};
  const moves=[];let ticks=0, now=10000;
  const oldNow=w.Date.now;w.Date.now=()=>now;
+ const realSet=w.setTimeout,realClear=w.clearTimeout;
+ let refresh;
+ w.setTimeout=(fn,delay)=>{assert.ok(delay>0 && delay<=1000);refresh=fn;return 1;};
+ w.clearTimeout=()=>{refresh=null;};
  const panel=()=>React.act(()=>root.render(React.createElement(api.BotTakeControl,{
    key:turnTable.gameState.turnStartedAt,end:turnTable.gameState.turnStartedAt+5000,name:bot.name,
    claim:async()=>moves.push('claim'),tick:async()=>{ticks++;}
@@ -49,8 +53,8 @@ const mountProfile=async(user,target='b',muted=false)=>React.act(()=>root.render
  now=14999;await React.act(()=>doc.querySelector('[aria-label="Take control of Alex"]').click());
  assert.equal(moves.length,1);assert.equal(moves[0],'claim');
  now=15000;await React.act(()=>doc.querySelector('[aria-label="Take control of Alex"]').click());
- assert.equal(moves.length,1);await React.act(async()=>{await new Promise(r=>setTimeout(r,170));});
- assert.equal(ticks,1);assert.equal(doc.querySelector('.poker-quick-bot'),null);w.Date.now=oldNow;
+ assert.equal(moves.length,1);await React.act(()=>refresh());
+ assert.equal(ticks,1);assert.equal(doc.querySelector('.poker-quick-bot'),null);w.Date.now=oldNow;w.setTimeout=realSet;w.clearTimeout=realClear;
  turnTable.gameState.activeTurnUid='h';assert.equal(api.quickBotPlayer(turnTable,{god:true},true),null);
  let hook;
  function ChatProbe({state}){hook=api.useTableChat(state,'t',{uid:'me'},'poker',()=>{});return null;}

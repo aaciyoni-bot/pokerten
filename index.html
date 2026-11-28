@@ -1227,7 +1227,7 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
     <script src="assets/js/poker-auth.js?v=379"></script>
     <script src="assets/js/club-ui.js?v=312"></script>
     <link rel="stylesheet" href="assets/css/settlement.css?v=359">
-    <link rel="stylesheet" href="assets/css/bot-chat.css?v=371">
+    <link rel="stylesheet" href="assets/css/bot-chat.css?v=400">
     <script src="assets/js/poker-settlement-ui.js?v=385"></script>
     <script src="assets/js/poker-god-lobby.js?v=294"></script>
     <script src="assets/js/poker-viewer-access.js?v=381"></script>
@@ -3660,87 +3660,25 @@ function quickBotPlayer(table,user,godView) {
   const player = table.players[uid];
   return player.status === 'active' && player.stack > 0 ? player : null;
 }
-function positionBotTurnPanel(panel) {
-  const seat = panel.closest('.poker-seat'), field = seat?.closest('.poker-table');
-  if (!field) return;
-  const rect = node => node.getBoundingClientRect();
-  const seatBox = rect(seat), anchor = rect(seat.querySelector('.poker-player-info') || seat);
-  const bounds = rect(field), {width, height} = rect(panel);
-  if (!width || !height || !anchor.width || !bounds.width) return;
-  const view = window.visualViewport;
-  const left = Math.max(bounds.left, view?.offsetLeft || 0) + 4;
-  const top = Math.max(bounds.top, view?.offsetTop || 0) + 4;
-  const right = Math.min(bounds.right, view ? view.offsetLeft + view.width : window.innerWidth) - 4;
-  const bottom = Math.min(bounds.bottom, view ? view.offsetTop + view.height : window.innerHeight) - 4;
-  const cx = (anchor.left + anchor.right)/2, cy = (anchor.top + anchor.bottom)/2;
-  const sides = [anchor.right + 4, anchor.left - width - 4];
-  if (cx > (bounds.left + bounds.right)/2) sides.reverse();
-  const obstacles = [...field.querySelectorAll('.poker-hole-cards,.poker-board,.poker-player-info,.player-pod')]
-    .map(rect).filter(r => r.width && r.height);
-  const dock = field.closest('.poker-room')?.querySelector('.poker-action-buttons');
-  if (dock) obstacles.push(rect(dock));
-  const candidates = [];
-  for (const x of sides) {
-    for (const y of [cy-height/2, anchor.top, anchor.bottom-height, anchor.bottom+4, anchor.top-height-4]) candidates.push([x,y]);
-  }
-  for (const y of [anchor.bottom+4,anchor.top-height-4]) {
-    for (const x of [cx-width/2,anchor.left,anchor.right-width]) candidates.push([x,y]);
-  }
-  let best, bestScore=Infinity;
-  for (const [x,y] of candidates) {
-    const px=Math.max(left,Math.min(x,right-width)), py=Math.max(top,Math.min(y,bottom-height));
-    const overlap=obstacles.reduce((sum,r)=>sum+
-      Math.max(0,Math.min(px+width,r.right)-Math.max(px,r.left))*
-      Math.max(0,Math.min(py+height,r.bottom)-Math.max(py,r.top)),0);
-    // Favor a clear patch of felt, then the shortest reach from this nameplate.
-    const score=overlap*10000+Math.hypot(px+width/2-cx,py+height/2-cy);
-    if (score < bestScore) {bestScore=score;best=[px,py];}
-  }
-  panel.style.left=(best[0]-seatBox.left-seat.clientLeft)+'px';
-  panel.style.top=(best[1]-seatBox.top-seat.clientTop)+'px';
-}
-function BotTakeControl({end, name, claim, tick, controlled=false}) {
-  const panelRef = React.useRef(null), request = React.useRef(null), lock = React.useRef(false);
-  const [left,setLeft] = React.useState(() => Math.max(0,end-Date.now()));
-  const [busy,setBusy] = React.useState(false);
-  const tickRef = React.useRef(tick); tickRef.current = tick;
-  React.useEffect(() => {
+function BotTakeControl({end,name,claim,tick,controlled=false,disabled=false}) {
+  const [left,setLeft]=React.useState(()=>Math.max(0,end-Date.now()));
+  const tickRef=React.useRef(tick);tickRef.current=tick;
+  React.useEffect(()=>{
     let timer;
-    function refresh() {
-      const remaining = Math.max(0,end-Date.now());
+    function refresh(){
+      const remaining=Math.max(0,end-Date.now());
       setLeft(remaining);
-      if (remaining) timer=setTimeout(refresh, Math.min(remaining,150));
-      else tickRef.current().catch(()=>{});
+      if(remaining)timer=setTimeout(refresh,remaining%1000||1000);
+      else tickRef.current();
     }
     refresh();
     return ()=>clearTimeout(timer);
   },[end]);
-  React.useLayoutEffect(() => {
-    const panel=panelRef.current, seat=panel?.closest('.poker-seat');
-    if (!seat) return;
-    const place=()=>positionBotTurnPanel(panel);
-    place();
-    const frame=window.requestAnimationFrame(place);
-    const observer=window.ResizeObserver && new window.ResizeObserver(place);
-    if (observer) [panel,seat,seat.closest('.poker-table')].filter(Boolean).forEach(el=>observer.observe(el));
-    window.addEventListener('resize',place);
-    window.visualViewport?.addEventListener('resize',place);
-    window.visualViewport?.addEventListener('scroll',place);
-    return ()=>{
-      window.cancelAnimationFrame(frame);observer?.disconnect();
-      window.removeEventListener('resize',place);
-      window.visualViewport?.removeEventListener('resize',place);
-      window.visualViewport?.removeEventListener('scroll',place);
-    };
-  },[end,left>0]);
-  if (!left) return null;
-  return React.createElement('button',{ref:panelRef,type:'button',className:'poker-quick-bot',disabled:busy||controlled,
-    'aria-label':(controlled?'Control held for ':'Take control of ')+name, onClick:async()=>{
-      if(lock.current || Date.now()>=end)return;
-      lock.current=true;setBusy(true);
-      request.current ||= crypto.randomUUID();
-      try {await claim(request.current);} finally {lock.current=false;setBusy(false);}
-    }},controlled?'Controlled':'Take control',React.createElement('span',{role:'timer'},Math.ceil(left/1000)+'s'));
+  if(!left)return null;
+  return React.createElement('button',{type:'button',className:'poker-quick-bot',disabled:disabled||controlled,
+    'aria-label':(controlled?'Control held for ':'Take control of ')+name,
+    onClick:()=>{if(Date.now()<end&&!controlled)claim();}},
+    controlled?'CONTROLLED':'CONTROL',React.createElement('span',{role:'timer'},Math.ceil(left/1000)+'s'));
 }
 function BotChatComposer({name,onSend,muted=false}) {
   const [text,setText]=React.useState(''),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(''),[sent,setSent]=React.useState(false);
@@ -10635,7 +10573,7 @@ function TableSettingsEditor({table,onClose,showToast}) {
     React.createElement('div',{role:'dialog','aria-modal':true,'aria-label':'Table settings',dir:'ltr',className:'glass-panel rounded-3xl p-6 w-full max-w-sm border border-white/10 max-h-[90dvh] overflow-y-auto',onClick:e=>e.stopPropagation()},
       React.createElement('h3',{className:'text-lg font-black text-white mb-2'},'Table settings — ',table.name),
       React.createElement('p',{className:'text-slate-400 text-xs mb-4'},'Buy-in limits apply to new entries immediately. Blinds and rake change after the hand.'),
-      Number(draft.minBuyIn)>=manualBuyInThreshold && React.createElement('p',{className:'text-xs text-amber-200 mb-3'},'Minimum 300 or more: bot changes are manual.'),
+      Number(draft.minBuyIn)>=manualBuyInThreshold && React.createElement('p',{className:'text-xs text-amber-200 mb-3'},'Minimum 300 or more: the lineup is fixed.'),
       error && React.createElement('p',{role:'alert',className:'text-sm text-rose-300 mb-3'},error),
       [['minBuyIn','Min buy-in',0.01,10000000],['maxBuyIn','Max buy-in',0.01,10000000],['blinds','Small blind (big blind = ×2)',0.01,100000],['rakePercent','Rake (%)',0,20]].map(([key,label,min,max])=>React.createElement('label',{key,className:'block text-slate-300 text-xs font-bold mb-3'},label,React.createElement('input',{type:'number',step:'0.01',min,max,'aria-label':label,value:draft[key],disabled:busy,onChange:e=>setDraft(d=>({...d,[key]:e.target.value})),className:'block w-full mt-1 bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-white'}))),
       React.createElement('div',{className:'flex gap-2'},React.createElement('button',{onClick:save,disabled:busy,className:'flex-1 bg-emerald-600 text-white p-3 rounded-xl font-bold'},busy?'Saving…':'Save'),React.createElement('button',{onClick:onClose,disabled:busy,className:'bg-slate-800 text-slate-300 p-3 rounded-xl'},'Cancel')))),document.body);
@@ -11697,6 +11635,8 @@ function PokerTable({
     catch (_) {setBotClaim(null);}
   },[claimStorageKey]);
   const botActionPending = useRef(null);
+  const [operatorMove,setOperatorMove]=useState(null);
+  const [raiseForTurn,setRaiseForTurn]=useState(null);
   const [buyinEdit, setBuyinEdit] = useState(null);
   const [spinEdit, setSpinEdit] = useState(null);
   const [seatBusy, setSeatBusy] = useState(false);
@@ -11955,17 +11895,49 @@ throw new Error('Game state is managed by the server');
     botClaim.targetUid === eligibleBot.uid && botClaim.handN === gs.handN && botClaim.phase === gs.phase &&
     botClaim.turnStartedAt === gs.turnStartedAt && botClaim.until > Date.now() &&
     eligibleBot.manualControl?.id === botClaim.controlId ? eligibleBot : null;
-  const actionPlayer = controlledBot || myPlayer;
-  const takeBotControl = async requestId => {
-    if (!eligibleBot) return;
-    const turn = {tableId:tableDocId,targetUid:eligibleBot.uid,handN:gs.handN,phase:gs.phase,
+  const operatorTurn=eligibleBot && JSON.stringify([user.uid,tableDocId,gs.handN,gs.phase,eligibleBot.uid,gs.turnStartedAt]);
+  const currentMove=operatorMove?.turn===operatorTurn ? operatorMove : null;
+  const seatHeld=eligibleBot?.manualControl?.turnStartedAt===gs.turnStartedAt;
+  const operatorEnd=controlledBot ? botClaim.until : gs.turnStartedAt+5000;
+  const actionBot=eligibleBot && !isMyTurn && (controlledBot || !seatHeld || currentMove?.claiming) &&
+    Date.now()<operatorEnd && currentMove?.status!=='played' ? eligibleBot : null;
+  const actionPlayer=actionBot || myPlayer;
+  const dockBusy=actionBot ? currentMove?.status==='pending' : acting;
+  const pickerOpen=actionBot ? !!controlledBot && raiseForTurn===operatorTurn : raiseOpen;
+  const operatorAction=async(op,amount,openRaise=false)=>{
+    const live=tableRef.current;
+    if(!actionBot || !godView || !isGodUser(user) || Date.now()>=operatorEnd ||
+      live?.id!==tableDocId || live.gameState?.activeTurnUid!==actionBot.uid ||
+      live.gameState.turnStartedAt!==gs.turnStartedAt || live.gameState.handN!==gs.handN ||
+      live.gameState.phase!==gs.phase || live.gameState.highestBet!==gs.highestBet ||
+      botActionPending.current?.turn===operatorTurn)return;
+    const ticket={turn:operatorTurn,status:'pending',claiming:op==='claim'};
+    botActionPending.current=ticket;setOperatorMove(ticket);
+    const turn={tableId:tableDocId,targetUid:actionBot.uid,handN:gs.handN,phase:gs.phase,
       turnStartedAt:gs.turnStartedAt,highestBet:gs.highestBet};
-    try {
-      const result=await pokerCommand('pkBotTurn',{...turn,op:'claim',mode:'turn',requestId});
-      const confirmed={...turn,operator:user.uid,controlId:result.controlId,until:result.until};
-      try {sessionStorage.setItem(claimStorageKey,JSON.stringify(confirmed));}catch (_) {}
-      setBotClaim(confirmed);
-    } catch(e) {showToast(e?.message || 'Could not take control.','error');}
+    try{
+      const result=await pokerCommand('pkBotTurn',{...turn,op,
+        ...(op==='claim'?{mode:'turn'}:controlledBot?{controlId:botClaim.controlId}:{mode:'quick'}),
+        ...(op==='raise'?{amount}:{})});
+      if(botActionPending.current!==ticket)return;
+      if(op==='claim'){
+        const confirmed={...turn,operator:user.uid,controlId:result.controlId,until:result.until};
+        try{sessionStorage.setItem(claimStorageKey,JSON.stringify(confirmed));}catch(_){}
+        setBotClaim(confirmed);
+        if(openRaise)setRaiseForTurn(operatorTurn);
+        botActionPending.current=null;setOperatorMove(null);
+      }else{
+        const played={turn:operatorTurn,status:'played'};
+        botActionPending.current=played;setOperatorMove(played);
+        setRaiseForTurn(null);
+        if(controlledBot)setBotClaim(previous=>previous?.controlId===botClaim.controlId?null:previous);
+      }
+    }catch(e){
+      if(botActionPending.current===ticket){
+        botActionPending.current=null;setOperatorMove(null);
+        showToast(e?.message||'Could not confirm the action.','error');
+      }
+    }
   };
   useEffect(() => {
     const on = () => setOffline(false),
@@ -11980,22 +11952,10 @@ throw new Error('Game state is managed by the server');
   useEffect(() => {
     setActing(false);
     setRaiseOpen(false);
-    if (isMyTurn || controlledBot) setRaiseAmt(round2(Math.min((gs.highestBet || 0) + (gs.minRaise || BB), (actionPlayer?.bet || 0) + (actionPlayer?.stack || 0))));
-    botActionPending.current=null;
-  }, [gs.activeTurnUid, gs.turnStartedAt, controlledBot?.manualControl?.id]);
-  const dockAct = async (type,amt) => {
-    if (!controlledBot) { myAct(type,amt); return; }
-    if (botActionPending.current || Date.now() >= botClaim.until) return;
-    const key=botClaim.controlId;
-    botActionPending.current=key;setActing(true);
-    try {
-      const op=type==='call' && toCallMe===0 ? 'check' : type;
-      await pokerCommand('pkBotTurn',{tableId:tableDocId,targetUid:controlledBot.uid,controlId:key,op,
-        handN:gs.handN,phase:gs.phase,turnStartedAt:gs.turnStartedAt,highestBet:gs.highestBet,
-        ...(op==='raise'?{amount:amt}:{})});
-      setBotClaim(previous=>previous?.controlId===key?null:previous);
-    } catch(e) {showToast(e?.message || 'Could not confirm the action.','error');}
-    finally {if(botActionPending.current===key){botActionPending.current=null;setActing(false);}}
+  }, [tableDocId,gs.handN,gs.phase,gs.activeTurnUid,gs.turnStartedAt]);
+  const dockAct = (type,amount) => {
+    if(actionBot)return operatorAction(type==='call' && toCallMe===0?'check':type,amount);
+    if(isMyTurn)return myAct(type,amount);
   };
   const myAct = (type, amt) => {
     if (acting || !isMyTurn || actedTurnRef.current === gs.turnStartedAt) return;
@@ -12699,7 +12659,7 @@ try{await pokerCommand('pkSeat',{tableId:tableDocId,op:'sitout'});}catch(e){show
     }catch(e){showToast(e.message||String(e),'error');}
 };
   const manageLineup = async data => {
-    if(lineupLock.current || !canManageGame(user,'poker'))return;
+    if(lineupLock.current || !isGodUser(user) || !canManageGame(user,'poker'))return;
     lineupLock.current=true;setLineupBusy(true);
     try {
       await pokerCommand('pkTableManage',{tableId:tableDocId,...data});
@@ -12710,13 +12670,14 @@ try{await pokerCommand('pkSeat',{tableId:tableDocId,op:'sitout'});}catch(e){show
     finally {lineupLock.current=false;setLineupBusy(false);}
   };
   const chooseBotEntry = fill => {
+    if(!isGodUser(user) || !canManageGame(user,'poker'))return;
     setToolsOpen(false);
     if(tableState.tournamentId||setts.spinMode)handleAddBot(fill);
     else setBotEntry({tableId:tableDocId,fill});
   };
   const handleAddBot = async (fill=false,amount,expectedSeats) => {
     setBotEntry(null);
-    if(botAddLock.current)return;botAddLock.current=true;setAddingBots(true);
+    if(!isGodUser(user) || !canManageGame(user,'poker') || botAddLock.current)return;botAddLock.current=true;setAddingBots(true);
     try{if(tableState.tournamentId){await pokerCommand('pkTournament',{tournamentId:tableState.tournamentId,op:'fillbots'});showToast('One bot entered. Tables will balance between hands.','success');return;}const r=await pokerCommand('pkSeat',{tableId:tableDocId,op:fill?'fillbots':'addbot',...(amount!==undefined?{amount}:{}),...(expectedSeats!==undefined?{expectedSeats}:{})});showToast(fill?(r.added?`${r.added} bots seated.`:'Table is already full.'):'Bot seated.','success');}
     catch(e){showToast(e.message||String(e),'error');}finally{botAddLock.current=false;setAddingBots(false);}
   };
@@ -13356,13 +13317,10 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
   const cashRunoutTable=!tableState.tournamentId && !tableState.tournament && !setts.spinMode && !!setts.runTwice &&
     (gs.currentGameType||setts.baseGameType)!=='Omaha 7';
   const tableClubName = String(clubSettings?.name || window.__club?.name || '').trim();
-  const canSetLineup=canManageGame(user,'poker') && srvEngine && !tableState.tournamentId && !setts.spinMode && !tableState.closeRequested && !tableState.archived;
+  const canSetLineup=isGod && canManageGame(user,'poker') && srvEngine && !tableState.tournamentId && !setts.spinMode && !tableState.closeRequested && !tableState.archived;
   const entryLocksLineup=!tableState.tournamentId && !setts.spinMode && buyInMin(setts)>=manualBuyInThreshold;
   const fixedLineup=entryLocksLineup || (setts.botRotation==='fixed' && !tableState.tournamentId && !setts.spinMode);
   const lineupSeat=canSetLineup && fixedLineup && peek && players[peek.uid]?.isBot===true ? players[peek.uid] : null;
-  const seatControl = eligibleBot?.manualControl;
-  const offerTakeover = eligibleBot && seatControl?.turnStartedAt !== gs.turnStartedAt;
-  const heldTakeover = eligibleBot && seatControl?.turnStartedAt === gs.turnStartedAt && seatControl.until > Date.now();
   return React.createElement("div", {
     className: "poker-room h-full w-full flex flex-col bg-slate-950 font-sans overflow-hidden select-none relative" + (railSeated ? " is-seated" : " is-spectating") + (godView ? " is-god-view" : ""),
     'data-desktop-client': desktopTable?'true':undefined,
@@ -13483,9 +13441,9 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     onClick:e=>e.stopPropagation(),onKeyDown:e=>{if(e.key==='Escape')closeRemoval();}
   },React.createElement('p',{className:'text-white font-bold text-sm mb-3'},'Remove '+confirmBox.name+' from the table?'),
   React.createElement('p',{className:'text-xs text-slate-300 mb-4'},setts.spinMode?
-    (tableState.spinDone?'This Spin has ended. Its prize is settled separately.':'The entry fee returns to the funding account before the Spin starts.'):confirmBox.isBot?
+    (tableState.spinDone?'This Spin has ended. Its prize is settled separately.':'The entry fee returns to the funding account before the Spin starts.'):isGod && confirmBox.isBot?
     'If this bot is in a hand, removal waits until it ends. Remaining chips return to its sponsor.':
-    'If this player is in a hand, removal waits until it ends. Remaining chips return to their wallet.'),
+    'If this player is in a hand, removal waits until it ends. Remaining chips return to the funding account.'),
   removalError && React.createElement('p',{role:'alert',className:'text-sm text-rose-300 mb-3'},removalError),
   React.createElement('div',{className:'flex gap-2.5'},
     React.createElement('button',{type:'button',autoFocus:true,disabled:removing,onClick:closeRemoval,className:'flex-1 bg-slate-800 text-slate-300 py-3 rounded-2xl font-black'},'Cancel'),
@@ -13789,7 +13747,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     const folded = p.status === 'folded';
     // Derive the visible clock from this turn's timestamp, including the first
     // render after a turn change or reconnect. The interval only refreshes it.
-    const manualUntil = isTurn && p.manualControl && p.manualControl.turnStartedAt === gs.turnStartedAt ? p.manualControl.until : 0;
+    const manualUntil = godView && isTurn && p.manualControl && p.manualControl.turnStartedAt === gs.turnStartedAt ? p.manualControl.until : 0;
     const turnDuration = turnLimit;
     const turnSeconds = isTurn && gs.turnStartedAt ? Math.min(turnDuration, Math.max(0, Math.ceil(((manualUntil || Number(gs.turnStartedAt) + turnDuration * 1000) - Date.now()) / 1000))) : turnDuration;
     const timerPct = isTurn ? turnSeconds / turnDuration : 0;
@@ -13838,11 +13796,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
         '--gg-pod': layoutN >= 8 ? '44px' : `clamp(44px, min(${podWidth.toFixed(3)}cqw, ${(podWidth * .46125).toFixed(3)}cqh), 88px)`,
         transform: 'translate(-50%, -50%)'
       }
-    }, eligibleBot?.uid === p.uid && (offerTakeover || heldTakeover) && React.createElement(BotTakeControl,{
-      key:[tableDocId,gs.handN,gs.activeTurnUid,gs.turnStartedAt,seatControl?.id].join(':'),
-      end:heldTakeover ? seatControl.until : gs.turnStartedAt+5000, controlled:heldTakeover, name:p.name, claim:takeBotControl,
-      tick:()=>window.fb.fx('pkTick',{tableId:tableDocId})
-    }), isTurn && React.createElement("div", {
+    }, isTurn && React.createElement("div", {
       className: "player-spotlight"
     }), React.createElement("div", {
       className: `relative flex flex-col items-center ${folded ? 'poker-player-folded' : ''} ${p.sitOut ? 'poker-player-away' : ''}`
@@ -13971,7 +13925,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
       'aria-label': p.isBot === true ? 'Bot' : 'Human player',
       title: p.isBot === true ? 'Bot' : 'Human player'
     }, React.createElement('i', {className: p.isBot === true ? 'fa-solid fa-robot' : 'fa-solid fa-user', 'aria-hidden': true})), React.createElement('span', {className:'truncate'}, isMe ? 'You' : p.name),
-      p.isBot && gs.handN > 0 && (p.manualControl?.handN === gs.handN || p.manuallyPlayedHand === gs.handN) &&
+      godView && p.isBot && gs.handN > 0 && (p.manualControl?.handN === gs.handN || p.manuallyPlayedHand === gs.handN) &&
         React.createElement('span', {className:'bot-manual-marker', title:'An operator is playing or has acted for this bot this hand'}, 'Manual'), gs.dealerUid === p.uid && React.createElement('span', {className:'poker-dealer-marker', 'aria-label':'Dealer'}, 'D')), React.createElement("div", {
       className: "poker-stack-amount text-gold-400 font-black text-[12px] leading-tight",
       dir: "ltr"
@@ -14167,10 +14121,11 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     className: "absolute top-[27%] left-1/2 -translate-x-1/2 z-[90] bg-slate-900/90 border border-emerald-500/40 text-emerald-300 px-6 py-2.5 rounded-full font-black text-sm backdrop-blur animate-pulse"
   }, tour?(tour.balanceHoldUntil>Date.now()?'Balancing two tables…':eligibleCount<2?'Waiting for another player…':'Next hand starting…'):'Waiting for players... ('+eligibleCount+'/'+(setts.autoStart||2)+')')), React.createElement("div", {
     className: "poker-action-dock"
-  }, (isMyTurn || controlledBot) && React.createElement("div", {
+  }, (isMyTurn || actionBot) && React.createElement("div", {
+    key:actionBot ? operatorTurn : "own-turn",
     className: "poker-action-buttons",
-    'data-acting-for':controlledBot?.uid,
-    'aria-label':controlledBot ? 'Playing as '+controlledBot.name : undefined
+    'data-acting-for':actionBot?.uid,
+    'aria-label':actionBot ? 'Playing as '+actionBot.name : undefined
   }, srvEngine && isMyTurn && !controlledBot && !myPlayer?.isBot && myPlayer?.timeBankHand!==gs.handN &&
     React.createElement('button',{type:'button',className:'btn-outline rounded-lg px-2 text-xs',disabled:bankBusy||acting,onClick:async()=>{
       setBankBusy(true);
@@ -14181,9 +14136,13 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     const allInTo = round2((actionPlayer?.bet || 0) + (actionPlayer?.stack || 0));
     const topIsAllIn = myMaxBet >= allInTo - 0.001;
     const atTop = raiseAmt >= myMaxBet - 0.001;
+    const controlButton=actionBot && React.createElement(BotTakeControl,{
+      key:operatorEnd,end:operatorEnd,name:actionBot.name,controlled:!!controlledBot,disabled:dockBusy,
+      claim:()=>operatorAction('claim'),tick:()=>{setTurnClock(Date.now());window.fb.fx('pkTick',{tableId:tableDocId}).catch(()=>{});}
+    });
     return React.createElement("div", {
       className: "max-w-md mx-auto w-full relative"
-    }, raiseOpen && (() => {
+    }, pickerOpen && (() => {
       const potAfterCall = round2(totalPot + toCallMe);
       const potTo = f => Math.max(minRaiseTo, Math.min(round2((gs.highestBet || 0) + potAfterCall * f), myMaxBet));
       const pct = myMaxBet > minRaiseTo ? Math.max(0, Math.min(100, (raiseAmt - minRaiseTo) / (myMaxBet - minRaiseTo) * 100)) : 100;
@@ -14240,7 +14199,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
         value: raiseAmt,
         onChange: e => setRaiseAmt(parseFloat(e.target.value))
       }))), React.createElement("button", {
-        disabled: acting,
+        disabled: dockBusy,
         onClick: () => {
           setRaiseOpen(false);
           dockAct('raise', raiseAmt);
@@ -14249,32 +14208,32 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
         dir: "ltr"
       }, atTop && topIsAllIn ? '🔥 ALL IN' : `RAISE ${formatShort(raiseAmt)}`));
     })(), gs.aof ? React.createElement("div", {
-      className: `grid ${toCallMe === 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2.5 transition-opacity ${acting ? 'opacity-50 pointer-events-none' : ''}`
-    }, React.createElement("button", {
-      disabled: acting,
+      className: `grid ${toCallMe === 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2.5 transition-opacity ${dockBusy ? 'opacity-50 pointer-events-none' : ''}`
+    }, controlButton, React.createElement("button", {
+      disabled: dockBusy,
       onClick: () => dockAct('fold'),
       className: "btn-fold text-white py-2 font-black text-base shadow-lg active:scale-95 transition-transform"
     }, "FOLD"), toCallMe === 0 && React.createElement("button", {
-      disabled: acting,
+      disabled: dockBusy,
       onClick: () => dockAct('call'),
       className: "btn-call text-white py-2 font-black text-base shadow-lg active:scale-95 transition-transform"
     }, "CHECK"), React.createElement("button", {
-      disabled: acting,
+      disabled: dockBusy,
       onClick: () => {
         toCallMe > 0 && toCallMe >= (actionPlayer?.stack || 0) ? dockAct('call') : dockAct('raise', allInTo);
       },
       className: "bg-gradient-to-b from-rose-500 to-rose-800 text-white py-2 rounded-xl font-black text-base shadow-lg active:scale-95 transition-transform"
     }, "🔥 ALL IN")) : React.createElement("div", {
-      className: `grid grid-cols-3 gap-2.5 transition-opacity ${acting ? 'opacity-50 pointer-events-none' : ''}`
-    }, React.createElement("button", {
-      disabled: acting,
+      className: `grid grid-cols-3 gap-2.5 transition-opacity ${dockBusy ? 'opacity-50 pointer-events-none' : ''}`
+    }, controlButton, React.createElement("button", {
+      disabled: dockBusy,
       onClick: () => {
         setRaiseOpen(false);
         dockAct('fold');
       },
       className: "btn-fold text-white py-2 font-black text-base shadow-lg active:scale-95 transition-transform"
     }, "FOLD"), React.createElement("button", {
-      disabled: acting,
+      disabled: dockBusy,
       onClick: () => {
         setRaiseOpen(false);
         dockAct('call');
@@ -14283,15 +14242,17 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     }, toCallMe > 0 ? React.createElement(React.Fragment, null,
       React.createElement('span', {className:'poker-action-label'}, 'CALL'),
       React.createElement('span', {dir:'ltr', className:'poker-action-amount'}, formatShort(Math.min(toCallMe, actionPlayer?.stack || 0)))) : 'CHECK'), React.createElement("button", {
-      disabled: acting || (!!controlledBot && myMaxBet <= (gs.highestBet || 0)),
+      disabled: dockBusy || (!!actionBot && myMaxBet <= (gs.highestBet || 0)),
       onClick: () => {
-        if (!raiseOpen) setRaiseAmt(minRaiseTo);
-        setRaiseOpen(o => !o);
+        if (!pickerOpen) setRaiseAmt(minRaiseTo);
+        if(!actionBot)setRaiseOpen(o=>!o);
+        else if(controlledBot)setRaiseForTurn(pickerOpen?null:operatorTurn);
+        else operatorAction('claim',undefined,true);
       },
-      className: `btn-raise text-white py-2 font-black text-base shadow-lg active:scale-95 transition-transform ${raiseOpen ? 'ring-2 ring-amber-300/70' : ''}`
+      className: `btn-raise text-white py-2 font-black text-base shadow-lg active:scale-95 transition-transform ${pickerOpen ? 'ring-2 ring-amber-300/70' : ''}`
     }, "RAISE ", React.createElement("span", {
       className: "block text-[11px] opacity-90"
-    }, raiseOpen ? '▼ close' : '▲'))));
+    }, pickerOpen ? '▼ close' : '▲'))));
   })()), gs.phase === 'discard' && isSeated && myCards.length === 3 ? React.createElement("div", {
     className: "poker-action-meta text-center text-amber-300 font-black text-sm animate-pulse"
   }, "🍍 Tap a top card to discard it") : React.createElement("div", {
@@ -14305,17 +14266,17 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
   })), React.createElement("div", {
     role:'status',
     className: "flex-1 text-center text-slate-400 font-bold text-xs truncate" + (gs.phase === 'showdown' ? " poker-showdown-summary" : "")
-  }, lastAction && bettingLabel(lastAction) && React.createElement('span', {
+  }, !actionBot && lastAction && bettingLabel(lastAction) && React.createElement('span', {
     className:'poker-action-recap', dir:'ltr'
   }, lastAction.name && React.createElement('bdi', {className:'poker-action-actor'}, lastAction.name),
     lastAction.name ? ' · ' : '', bettingLabel(lastAction)), ' ',
-    tournamentEnded ? 'Tournament complete' : tourCoordinatorIssue ? 'Tournament synchronization: '+tourCoordinatorIssue : tableOnBreak ? 'Tournament break' : ['waiting','showdown'].includes(gs.phase) && tour?.balanceHoldUntil > Date.now() ? 'Balancing tables — waiting for the other hand to finish' : acting ? 'Sending move…' : controlledBot ? 'Playing as '+controlledBot.name : tableState.closeRequested ? 'Closing after this hand; cash balances will be returned.' : tableState.pendingSettings ? 'Table settings will change after this hand.' : playersCount === 0 ? 'Waiting for players to sit down...' : isMyTurn ? 'Your turn ⚡' : inBetting ? `Waiting for ${players[gs.activeTurnUid]?.name || '...'}` : gs.phase === 'showdown' ? !resultPresentation.winnerReady ? 'Revealing hands…' : React.createElement('span',null,React.createElement('strong',null,'🏆 ',Array.isArray(gs.lastAwards) && gs.lastAwards.length ? gs.lastAwards.map(a=>(players[a.uid]?.name || a.name || 'Winner')+' +'+formatHandAward(a.amount)).join(' · ') : (gs.lastWinners || 'Hand complete')+' · '+formatHandAward(gs.lastWinAmount || 0)),React.createElement('small',null,gs.earlyWin ? 'Won by fold' : 'Showdown')) : spectate && !isSeated ? '' : 'A quiet moment at the table...'), inBetting && isSeated && myPlayer?.status === 'active' && !controlledBot && !isMyTurn && !acting ? React.createElement("button", {
+    tournamentEnded ? 'Tournament complete' : tourCoordinatorIssue ? 'Tournament synchronization: '+tourCoordinatorIssue : tableOnBreak ? 'Tournament break' : ['waiting','showdown'].includes(gs.phase) && tour?.balanceHoldUntil > Date.now() ? 'Balancing tables — waiting for the other hand to finish' : actionBot ? 'BOT · '+actionBot.name : acting ? 'Sending move…' : tableState.closeRequested ? 'Closing after this hand; cash balances will be returned.' : tableState.pendingSettings ? 'Table settings will change after this hand.' : playersCount === 0 ? 'Waiting for players to sit down...' : isMyTurn ? 'Your turn ⚡' : inBetting ? `Waiting for ${players[gs.activeTurnUid]?.name || '...'}` : gs.phase === 'showdown' ? !resultPresentation.winnerReady ? 'Revealing hands…' : React.createElement('span',null,React.createElement('strong',null,'🏆 ',Array.isArray(gs.lastAwards) && gs.lastAwards.length ? gs.lastAwards.map(a=>(players[a.uid]?.name || a.name || 'Winner')+' +'+formatHandAward(a.amount)).join(' · ') : (gs.lastWinners || 'Hand complete')+' · '+formatHandAward(gs.lastWinAmount || 0)),React.createElement('small',null,gs.earlyWin ? 'Won by fold' : 'Showdown')) : spectate && !isSeated ? '' : 'A quiet moment at the table...'), inBetting && isSeated && myPlayer?.status === 'active' && !actionBot && !isMyTurn && !acting ? React.createElement("button", {
     onClick: () => setPreCF(v => !v),
     // reads as a real pressable button: raised gradient, visible border
     className: `shrink-0 px-4 py-2 rounded-xl font-black text-xs border transition-all active:scale-95 shadow-[0_4px_14px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)] ${preCF ? 'bg-gradient-to-b from-amber-400 to-amber-600 text-slate-900 border-amber-300 ring-2 ring-amber-300/60' : 'bg-gradient-to-b from-slate-700 to-slate-800 text-slate-100 border-white/20 hover:border-gold-400/50 hover:text-white'}`
   }, preCF ? '✓ CHECK/FOLD' : 'CHECK / FOLD') : React.createElement("div", {
     className: "w-9 shrink-0"
-  })), spectate && !isSeated && (requiresWaitlist || onWaitlist) && !tableState.closeRequested && !(setts.spinMode && tableState.spin) && !tableState.tournamentId && React.createElement("button", {
+  })), !actionBot && spectate && !isSeated && (requiresWaitlist || onWaitlist) && !tableState.closeRequested && !(setts.spinMode && tableState.spin) && !tableState.tournamentId && React.createElement("button", {
     onClick: () => setSpectate(false),
     className: "poker-spectator-seat mx-auto mt-1 bg-gradient-to-b from-emerald-500 to-emerald-700 text-white px-8 py-2.5 rounded-xl font-black text-sm shadow-lg"
   }, onWaitlist ? 'View your waitlist position' : 'Join waitlist')), tour && (() => {
@@ -14358,7 +14319,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
       onClick: tourAddon,
       className: "bg-amber-600 hover:bg-amber-500 text-white px-3 py-1 rounded-lg"
     }, "🚀 Add-on"));
-  })(), botEntry&&botEntry.tableId===tableDocId&&canManageGame(user,'poker')&&React.createElement(BotBuyInDialog,{settings:setts,fill:botEntry.fill,
+  })(), botEntry&&isGod&&botEntry.tableId===tableDocId&&canManageGame(user,'poker')&&React.createElement(BotBuyInDialog,{settings:setts,fill:botEntry.fill,
     count:botEntry.fill?(setts.maxPlayers||6)-Object.keys(players).length:1,onClose:()=>setBotEntry(null),
     onConfirm:amount=>handleAddBot(botEntry.fill,amount,botEntry.fill?(setts.maxPlayers||6)-Object.keys(players).length:undefined)}), tourRegistrationOpen && tourEntryState && React.createElement(TournamentDialog,{title:'Late registration',layer:330,onClose:()=>setTourRegistrationOpen(false)},React.createElement('h2',{className:'pt-tour-title'},'Late registration'),React.createElement(TournamentRegistrationEditor,{key:tourEntryState.id,tor:tourEntryState,showToast,onSaved:()=>setTourRegistrationOpen(false)})), tourStandOpen && React.createElement(TournamentStandingsDialog, { data: tourRanks, user, layer: 230, onClose: () => setTourStandOpen(false) }), tour && !tour.finished && !handBeforeExit && !outDismissed && (myPlayer?.status==='out'||tourEntryState?.players?.[user.uid]?.out||tourRanks?.list?.some(p=>p.uid===user.uid&&p.out)) && React.createElement(TournamentEliminationDialog, { ranks: tourRanks, onWatch: () => setOutDismissed(true), onLeave, reentryAvailable:reentryOf(tourEntryState),reentryPrice:tourEntryState?tourEntryOf(tourEntryState,true):0,reentryBusy:tourReentryBusy,onReentry:requestTourReentry }), reentryOf(tourEntryState)&&outDismissed&&React.createElement('button',{className:'pt-table-reentry',disabled:tourReentryBusy,onClick:requestTourReentry},tourReentryBusy?'Entering…':'Re-entry · '+(tourEntryOf(tourEntryState,true)>0?formatMoney(tourEntryOf(tourEntryState,true)):'Free')), offline && React.createElement("div", {
     className: "absolute top-10 left-1/2 -translate-x-1/2 z-[70] bg-slate-950/95 border border-rose-500/50 rounded-xl px-4 py-1.5 flex items-center gap-2 animate-pulse",
@@ -14767,7 +14728,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     title: "GOD view",
     'aria-pressed':godView,
     className:'poker-menu-tile','data-menu-tone':'orange'
-  }, ...menuTile("god", godView ? "GOD view on" : "GOD view")), canManageGame(user,'poker') && (!tableState.tournamentId || tourLateRegOpen(tourEntryState)) && !tableState.closeRequested && !(setts.spinMode&&tableState.spin) && React.createElement("button", {
+  }, ...menuTile("god", godView ? "GOD view on" : "GOD view")), isGod && canManageGame(user,'poker') && (!tableState.tournamentId || tourLateRegOpen(tourEntryState)) && !tableState.closeRequested && !(setts.spinMode&&tableState.spin) && React.createElement("button", {
     onClick: () => {
       chooseBotEntry(false);
     },
@@ -14778,7 +14739,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     type:'button',title:'Bot rotation',role:'switch','aria-checked':fixedLineup,disabled:lineupBusy||entryLocksLineup,
     className:'poker-menu-tile','data-menu-tone':fixedLineup?'green':'cyan',
     onClick:()=>manageLineup({op:'bot-rotation',mode:fixedLineup?'automatic':'fixed'})
-  },...menuTile('fa-users',fixedLineup?'Fixed lineup':'Automatic rotation')), canManageGame(user,'poker') && tourEntryState && ['reg','running'].includes(tourEntryState.status) && React.createElement("button",{onClick:()=>{setToolsOpen(false);setTourRegistrationOpen(true);},title:"Late registration",className:"poker-menu-tile",'data-menu-tone':"cyan"},...menuTile("fa-clock","Late registration")), canManageGame(user,'poker') && !tableState.tournamentId && !tableState.closeRequested && !(setts.spinMode&&tableState.spin) && React.createElement("button", {
+  },...menuTile('fa-users',fixedLineup?'Fixed lineup':'Automatic rotation')), canManageGame(user,'poker') && tourEntryState && ['reg','running'].includes(tourEntryState.status) && React.createElement("button",{onClick:()=>{setToolsOpen(false);setTourRegistrationOpen(true);},title:"Late registration",className:"poker-menu-tile",'data-menu-tone':"cyan"},...menuTile("fa-clock","Late registration")), isGod && canManageGame(user,'poker') && !tableState.tournamentId && !tableState.closeRequested && !(setts.spinMode&&tableState.spin) && React.createElement("button", {
     onClick:()=>chooseBotEntry(true),title:"Fill empty seats with bots",disabled:addingBots||Object.keys(players).length>=(setts.maxPlayers||6),
     className:'poker-menu-tile','data-menu-tone':'cyan'
   },...menuTile("bot-group","Fill bots")), !isSeated && onCreateTable && canManageGame(user,'poker') && React.createElement("button", {

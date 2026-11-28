@@ -17,6 +17,7 @@ const menu=async()=>React.act(()=>byTitle('Table menu').click());
  await React.act(()=>emptySeat.click());assert.match(doc.querySelector('[role="dialog"]').textContent,/Seat 2 — buy-in/,'the chosen seat opens the buy-in confirmation');assert.equal(calls.length,0,'choosing a seat never buys in without confirming the amount');
  await React.act(()=>[...doc.querySelectorAll('button')].find(b=>b.textContent.trim()==='Spectate the table').click());assert.ok(byTitle('Table menu'));await menu();
  assert.ok(byTitle('Sound on/off'));for(const t of ['Add chips','Sit out','Add bot','Fill empty seats with bots','Create a new table','Edit table settings'])assert.equal(byTitle(t),null,t+' is unavailable to a regular spectator');assert.equal(calls.length,0);
+ w.fb.auth.currentUser={uid:'viewer',email:require('../god-session-fixture.cjs').identities.observer,emailVerified:true};
  for(const role of ['club_owner','manager','super_admin']){
   await render(role);await React.act(()=>[...doc.querySelectorAll('button')].find(b=>b.textContent.trim()==='Spectate the table').click());await menu();
   const fill=byTitle('Fill empty seats with bots');assert.ok(fill);assert.ok(byTitle('Add bot'));assert.ok(byTitle('Create a new table'));assert.equal(byTitle('Add chips'),null);

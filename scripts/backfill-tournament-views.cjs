@@ -40,6 +40,7 @@ async function main(){
  const db=new Firestore({projectId:'pokerten',databaseId:'(default)',authClient});
  try{
   console.log('TOURNAMENT_VIEW_BACKFILL '+JSON.stringify(await backfill(db)));
+  console.log('CARD_GAME_VIEW_BACKFILL '+JSON.stringify(await require('../functions/cardGameViewBackfill').backfill(db)));
   console.log('TABLE_LOBBY_BACKFILL '+JSON.stringify(await require('../functions/tableLobbyView').backfill(db)));
  }finally{await db.terminate();}
 }

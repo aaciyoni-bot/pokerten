@@ -118,18 +118,35 @@ body.poker-theme .card-game-room.ofc-room{
   .ofc-room .ofc-rail-seat img,.ofc-room .ofc-vacancy{width:27px}
   .ofc-room .ofc-rail-seat strong,.ofc-room .ofc-rail-stack{font-size:.65rem}
 }
-.ofc-room[data-observer=true] .ofc-public-rows{
-  --public-card-width:clamp(29px,7.7vw,36px);--public-card-height:calc(var(--public-card-width)*1.35);
+.ofc-room[data-observer=true] .ofc-public-rows,.ofc-room .ofc-opponent:only-child .ofc-public-rows{
+  container-type:inline-size;
+  --public-card-width:clamp(28px,calc((100cqw - 64px)/5),54px);--public-card-height:calc(var(--public-card-width)*1.38);
   display:grid;justify-content:center;gap:3px;
 }
-.ofc-room[data-observer=true] [data-public-row]{
+.ofc-room[data-observer=true] [data-public-row],.ofc-room .ofc-opponent:only-child [data-public-row]{
   margin:0;display:grid;grid-template-columns:3em repeat(5,var(--public-card-width));align-items:center;gap:3px;
 }
-.ofc-room[data-observer=true] [data-public-row]::before{
+.ofc-room[data-observer=true] [data-public-row]::before,.ofc-room .ofc-opponent:only-child [data-public-row]::before{
   content:attr(data-public-row);font-size:10px;font-weight:650;color:#b4cbdb;text-align:left;
 }
-.ofc-room[data-observer=true] [data-public-row]>*{
+.ofc-room[data-observer=true] [data-public-row]>*,.ofc-room .ofc-opponent:only-child [data-public-row]>*{
   width:var(--public-card-width)!important;min-width:0!important;height:var(--public-card-height)!important;
 }
 .ofc-room[data-observer=true] .ofc-opponents{grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr))}
 .ofc-room .ofc-sitting-out{margin:0;text-align:center;color:#b4cbdb;font-size:.73rem}
+
+/* Use the tile's own width so the index scales equally on a public board, in
+   the player's hand and on the card carried by a pointer outside the room. */
+.ofc-card{container-type:inline-size;line-height:1;gap:0;padding:0}
+.ofc-card .ofc-card-rank{
+  font-family:Arial,Helvetica,sans-serif;font-size:70cqw;font-weight:800;line-height:.91;letter-spacing:-.04em;
+}
+.ofc-card[data-ofc-rank="10"] .ofc-card-rank{letter-spacing:-.09em;padding-right:.07em}
+.ofc-card .ofc-card-suit{display:flex;align-items:center;justify-content:center;font-size:67cqw;line-height:1}
+.ofc-card .ofc-joker-star{font-size:84cqw;line-height:.95}
+.ofc-card .ofc-joker-label{font-size:20cqw;line-height:1;font-weight:800;letter-spacing:.04em}
+.ofc-card .ofc-wild-mark{right:0;top:0;padding:0;font-size:24cqw;line-height:1;background:#ffd773}
+@media(max-width:430px){
+  .ofc-room .ofc-hero-board .ofc-card{width:38px!important;height:53px!important;min-width:38px}
+  .ofc-room .ofc-opponents:has(>.ofc-opponent:nth-child(2)) .ofc-opponent .ofc-card[data-ofc-rank=joker]{width:25px;height:35px}
+}

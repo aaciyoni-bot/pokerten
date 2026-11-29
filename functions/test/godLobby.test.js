@@ -92,3 +92,22 @@ test('tournament counts require verified GOD authority and return no funding, st
  assert.equal(reads,0);
  assert.deepEqual(await call({auth:auth(SUPERVISOR_A),data}),{tables:[{tableId:'event',humans:1,bots:1,unknown:0,seated:2,occupancyKey:'["a","b"]'}]});
 });
+
+test('Verified card-game counts use only the private summary for the displayed roster',async()=>{
+ const row={tableId:'card1',humans:1,bots:1,unknown:0,seated:2,occupancyKey:'["one","two"]'};
+ const table={authorityVersion:2,cardGameVersion:1,type:'ofc',clubId:'main',players:{one:{uid:'one'},two:{uid:'two'}}};
+ const privateData={seatCounts:{...row,privateExtra:'not for the client'},clubId:'main'};
+ const reads=[];
+ const store={doc:id=>({id}),collection:()=>({doc:id=>({id})}),getAll:async(...args)=>{
+  const privateRead=args[0].id.includes('/priv/');
+  if(privateRead)assert.deepEqual(args.at(-1),{fieldMask:['clubId','seatCounts']});
+  reads.push(args[0].id);
+  return [{exists:true,data:()=>privateRead?privateData:table}];
+ }};
+ const call=createCallable({onCall:(_,fn)=>fn,HttpsError,db:()=>store,isGodAuth:guard,CALL_OPTS:{}});
+ const data={clubId:'main',tableIds:['card1']};
+ await assert.rejects(call({auth:ordinary,data}),e=>e.code==='permission-denied');assert.deepEqual(reads,[]);
+ assert.deepEqual(await call({auth:auth(SUPERVISOR_A),data}),{tables:[row]});
+ assert.deepEqual(reads,['card1','tables/card1/priv/_engine']);
+ delete table.players.two;assert.deepEqual(await call({auth:auth(SUPERVISOR_A),data}),{tables:[]});
+});

@@ -259,7 +259,10 @@ function begin(t,now){
   t.attackerUid=ps.reduce((best,p)=>{const v=Math.min(99,...p.cards.filter(c=>c.suit===t.trumpSuit).map(c=>c.v));return v<best.v?{uid:p.uid,v}:best;},{uid:ps[0].uid,v:99}).uid;
   t.defenderUid=next(t,t.attackerUid);t.turnUid=t.attackerUid;t.roundCap=6;t.pot=cash(t.settings.buyIn*ps.length);
  }else{
-  ps.forEach(p=>Object.assign(p,{top:[],mid:[],bot:[],pending:[],disc:[],flC:p.flNext||0,flNext:0,left:false}));
+  for(const p of Object.values(t.players)){
+   Object.assign(p,{top:[],mid:[],bot:[],pending:[],disc:[],flC:0});
+   if(p.inHand)Object.assign(p,{flC:p.flNext||0,flNext:0,left:false});
+  }
   t.deck=ofcDeck();t.turnUid=ps[0].uid;ps[0].pending=t.deck.splice(0,ps[0].flC||5);
  }
  return t;
@@ -364,7 +367,7 @@ function autoMove(t,now){
 }
 // This is the sole bot input boundary: GOD data and other players' private
 // cards/deck order never reach a decision policy, including simulated futures.
-function botView(t,uid){const view=publish(t);Object.assign(view.players[uid],personal(t,uid));return view;}
+function botView(t,uid){const view=maskCards(t);Object.assign(view.players[uid],personal(t,uid));return view;}
 function leave(t,uid,now){
  const p=t.players[uid];if(!p)return;
  if(t.status!=='playing'||!p.inHand){delete t.players[uid];return;}
@@ -377,16 +380,17 @@ function leave(t,uid,now){
   t.pairs=[];const a=active(t)[0];t.attackerUid=a.uid;t.defenderUid=next(t,a.uid);t.turnUid=a.uid;t.roundCap=Math.min(6,t.players[t.defenderUid].cards.length);t.turnStartedAt=now;
  }
 }
-function publish(t){
+function maskCards(t){
  const pub=clone(t);delete pub.settlement;pub.deck=[];pub.deckCount=t.deck.length;
  if(t.type==='durak'&&!pub.deckCount)pub.trumpCard=null;
  const mask=(n,prefix)=>Array.from({length:n},(_,i)=>({id:prefix+i,hidden:true}));
  for(const p of Object.values(pub.players)){
-  if(t.type==='durak'){p.cardCount=p.cards.length;p.cards=mask(p.cards.length,'hidden-');}
-  else{p.pending=mask(p.pending.length,'pending-');p.disc=[];if(p.flC&&t.status==='playing')for(const row of ['top','mid','bot'])p[row]=mask(p[row].length,row+'-');}
+  if(t.type==='durak'){p.cardCount=(p.cards||[]).length;p.cards=mask(p.cardCount,'hidden-');}
+  else{p.pending=mask((p.pending||[]).length,'pending-');p.disc=[];if(p.flC&&t.status==='playing')for(const row of ['top','mid','bot'])p[row]=mask((p[row]||[]).length,row+'-');}
  }
  pub.pairs=(pub.pairs||[]).map((p,i)=>p.blind?{...p,a:{id:'blind-'+i,hidden:true}}:p);
  return pub;
 }
-function personal(t,uid){const p=t.players[uid];return{seq:t.seq,...(!p?{}:t.type==='durak'?{cards:p.cards}:{pending:p.pending,disc:p.disc,top:p.top,mid:p.mid,bot:p.bot})};}
+function publish(t){return require('./cardGameView').project(maskCards(t));}
+function personal(t,uid){const p=t.players[uid];return{seq:t.seq,handN:t.handN,...(!p||p.left||t.status==='playing'&&!p.inHand?{}:t.type==='durak'?{cards:p.cards}:{pending:p.pending,disc:p.disc,top:p.top,mid:p.mid,bot:p.bot})};}
 module.exports={newTable,begin,durakAction,ofcAction,autoMove,leave,publish,personal,clone,placed,split,ofcBoard,ofcSettle,endDurak,botView,ofcEval3,ofcEval5,ofcCmp,ofcRoyalTop,ofcRoyalMid,ofcRoyalBot};

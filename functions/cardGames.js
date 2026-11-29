@@ -4,7 +4,9 @@
 const crypto=require('node:crypto');
 const {onCall}=require('firebase-functions/v2/https');
 const {getFirestore}=require('firebase-admin/firestore');
+const {accessSecret,isGodAuth}=require('./godIdentity');
 const A=require('./pokerAuthority'),C=require('./cardGamesCore'),{prepareLedger}=require('./pokerLedger');
+const viewer=require('./cardGameView');
 const opts={region:'us-central1',timeoutSeconds:60,memory:'512MiB',cors:true};
 const RESULT_REVIEW_MS=5000;
 const THIRD_SEAT_GRACE_MS=3000;
@@ -24,7 +26,11 @@ async function load(tx,db,ref,pub){
  if(pub.cardGameVersion!==1||!['durak','ofc'].includes(pub.type))A.fail('failed-precondition','Reopen this legacy table from the lobby');
  const engine=await tx.get(ref.collection('priv').doc('_engine'));
  if(!engine.exists)A.fail('failed-precondition','The game state is unavailable');
- const t={...engine.data(),chat:pub.chat||[],chatMuted:!!pub.chatMuted,floorCall:pub.floorCall||null,closeRequested:pub.closeRequested||null};
+ return hydrate(engine.data(),pub);
+}
+function hydrate(data,pub){
+ const t={...data,chat:pub.chat||[],chatMuted:!!pub.chatMuted,floorCall:pub.floorCall||null,closeRequested:pub.closeRequested||null};
+ delete t.seatCounts;
  // Lifecycle controllers update the shared table independently of game commands.
  for(const field of ['archived','tournamentId','tournament']){
   if(Object.hasOwn(pub,field))t[field]=pub[field];
@@ -46,7 +52,7 @@ async function commit(tx,db,ref,t,effects,now,oldPlayers=[]){
  }
  if(t.status!=='playing')for(const [id,p]of Object.entries(t.players))if(p.left){if(t.type==='ofc'&&p.stack>0)effects.push({type:'credit',uid:A.payee(p),amount:p.stack});delete t.players[id];}
  t.seq++;const write=await prepareLedger(db,tx,t.clubId,effects,ref.id,now);write();for(const item of statistics)tx.update(item.ref,item.patch);
- tx.set(ref,C.publish(t));tx.set(ref.collection('priv').doc('_engine'),t);
+ tx.set(ref,C.publish(t));tx.set(ref.collection('priv').doc('_engine'),{...t,seatCounts:viewer.counts(ref.id,t)});
  for(const uid of new Set([...oldPlayers,...Object.keys(t.players)]))tx.set(ref.collection('priv').doc(uid),C.personal(t,uid));
 }
 async function closeTable(tx,db,ref,pub,uid,now){
@@ -61,6 +67,14 @@ async function advanceOfcStart(tx,db,t,now,clubChecked=false){
  if(t.type!=='ofc'||!['setup','showdown'].includes(t.status)||t.closeRequested||t.archived||t.tournamentId||t.tournament)return false;
  const funded=Object.values(t.players).filter(p=>!p.left&&p.stack>0).length;
  if(funded<2){
+  if(t.status==='showdown'&&Number.isFinite(t.showdownAt)&&now>=t.showdownAt+RESULT_REVIEW_MS){
+   // Preserve the scored hand summary and earned Fantasyland. The waiting
+   // table itself has no live board, cards to place or running turn clock.
+   for(const p of Object.values(t.players))Object.assign(p,{top:[],mid:[],bot:[],pending:[],disc:[],inHand:false,flC:0});
+   t.status='setup';t.deck=[];t.turnUid=null;t.turnStartedAt=null;t.street=0;t.showdownAt=null;
+   delete t.autoStartAt;
+   return true;
+  }
   if(t.autoStartAt==null)return false;
   delete t.autoStartAt;
   return true;
@@ -103,8 +117,12 @@ exports.pkCardTableCreate=onCall(opts,async r=>{
   await commit(tx,db,ref,t,[],now);return{ok:true,tableId:id};
  });
 });
-exports.pkCardGame=onCall(opts,async r=>{
+exports.pkCardGame=onCall({...opts,secrets:[accessSecret]},async r=>{
  require('./pokerSecurity').requirePokerAvailable();
+ if(r.data?.op==='addbot'||r.data?.op==='refillbots'){
+  A.uid(r);
+  if(!isGodAuth(r.auth))A.fail('permission-denied','Not allowed');
+ }
  return A.command(r,'card-game',async(tx,db,uid,now)=>{
   const ref=db.doc('tables/'+A.key(r.data.tableId)),snap=await tx.get(ref);if(!snap.exists)A.fail('not-found','The table closed');
   const pub=snap.data();await A.member(tx,db,pub.clubId,r);const op=r.data.op;
@@ -163,15 +181,54 @@ exports.pkCardGame=onCall(opts,async r=>{
   await commit(tx,db,ref,t,effects,now,oldPlayers);return{ok:true,seq:t.seq};
  });
 });
-const {accessSecret, isGodAuth}=require('./godIdentity');
 exports.pkCardPeek=onCall({...opts,secrets:[accessSecret]},async r=>{
  A.uid(r);
  if(!isGodAuth(r.auth))A.fail('permission-denied','Not allowed');
- const db=getFirestore(),ref=db.doc('tables/'+A.key(r.data.tableId));return db.runTransaction(async tx=>{const s=await tx.get(ref);if(!s.exists)A.fail('not-found','Table closed');await A.member(tx,db,s.data().clubId,r);const t=await load(tx,db,ref,s.data());if(t.seq!==r.data.seq)A.fail('failed-precondition','The turn changed');return{seq:t.seq,players:t.players,deck:t.deck,pairs:t.pairs};});
+ const db=getFirestore(),ref=db.doc('tables/'+A.key(r.data.tableId));return db.runTransaction(async tx=>{const s=await tx.get(ref);if(!s.exists)A.fail('not-found','Table closed');await A.member(tx,db,s.data().clubId,r);const t=await load(tx,db,ref,s.data());if(t.seq!==r.data.seq||(r.data.handN!=null&&t.handN!==r.data.handN))A.fail('failed-precondition','The turn changed');return{seq:t.seq,handN:t.handN,players:viewer.privilegedPlayers(t.players),deck:t.deck,pairs:t.pairs.map(p=>({...p,by:viewer.seatId(p.by)}))};});
 });
 async function tickTable(db,id){return db.runTransaction(async tx=>{
  const ref=db.doc('tables/'+id),s=await tx.get(ref);if(!s.exists||s.data().cardGameVersion!==1)return;
  const pub=s.data(),t=await load(tx,db,ref,pub),now=Date.now();
  return tickState(tx,db,ref,pub,t,t.closeRequested?.by||t.hostUid,now);
 });}
-exports.__cardInternals={settings,memberSeat,load,commit,closeTable,tickTable};
+// Rebuild both readable snapshots from the same transaction. The private
+// engine, hand clock, request receipts and wallets retain their current values.
+async function refreshViewerState(db,id){
+ const lobby=require('./tableLobbyView'),equal=lobby.isDeepStrictEqual;
+ const ref=db.doc('tables/'+id),dest=db.doc('tableLobbyViews/'+id);
+ return db.runTransaction(async tx=>{
+  const [source,prior]=await tx.getAll(ref,dest);
+  if(!source.exists){
+   if(prior.exists)tx.delete(dest);
+   return {status:'missing',published:false,lobby:prior.exists};
+  }
+  const pub=source.data(),isCard=['ofc','durak'].includes(pub.type);
+  const modern=isCard&&pub.authorityVersion===2&&pub.cardGameVersion===1;
+  const engineRef=ref.collection('priv').doc('_engine'),engine=modern?await tx.get(engineRef):null;
+  // A missing or unsupported engine must never expose legacy private cards.
+  let next=pub,occupancy=false;
+  if(modern&&engine.exists){
+   const t=hydrate(engine.data(),pub);
+   next=C.publish(t);
+   if(!engine.data().seatCounts){
+    for(const [uid,p] of Object.entries(t.players))if(!p.isBot)
+      tx.set(ref.collection('priv').doc(uid),C.personal(t,uid));
+   }
+   const counts=viewer.counts(id,t);occupancy=!equal(counts,engine.data().seatCounts);
+   if(occupancy)tx.update(engineRef,{seatCounts:counts});
+  }else if(isCard&&pub.authorityVersion===2){
+   const safe={...pub,players:{},pairs:[],trumpCard:null,deck:[],deckCount:0};
+   for(const [uid,p] of Object.entries(pub.players||{})){
+    if(p)safe.players[uid]={...p,cards:[],top:[],mid:[],bot:[],pending:[],disc:[]};
+   }
+   next=viewer.project(safe);
+  }
+  const published=!equal(next,pub);
+  if(published)tx.set(ref,next);
+  const row=lobby.project(next),changed=!equal(prior.exists?prior.data():null,row);
+  if(changed){if(row)tx.set(dest,row);else tx.delete(dest);}
+  const status=!isCard?'other':pub.authorityVersion!==2?'restricted-legacy':published||changed||occupancy?'refreshed':'current';
+  return {status,published,lobby:changed,occupancy,missingEngine:modern&&!engine.exists,legacyPublic:isCard&&pub.authorityVersion===2&&!modern};
+ });
+}
+exports.__cardInternals={refreshViewerState,settings,memberSeat,load,commit,closeTable,tickTable};

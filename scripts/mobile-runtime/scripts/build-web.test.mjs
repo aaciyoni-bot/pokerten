@@ -16,6 +16,12 @@ test('packaged app has local executable dependencies and excludes server files',
   assert.equal(transformed.includes('src="assets/js/app-update.js'), false);
   await buildWeb();
   const html = await readFile(new URL('../www/index.html', import.meta.url), 'utf8');
+  for (const orientation of ['portrait', 'landscape']) {
+    const strip = 'assets/design/rail-led-' + orientation + '.svg';
+    assert.ok(html.includes(strip));
+    assert.deepEqual(await readFile(new URL('../www/' + strip, import.meta.url)),
+      await readFile(new URL('../../' + strip, import.meta.url)));
+  }
   assert.doesNotMatch(html, /<script[^>]+src="https?:/);
   assert.match(html, /src="vendor\/firebase.js"/);
   // Literal image paths in React must exist inside the app, not just on the website.

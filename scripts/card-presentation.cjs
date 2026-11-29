@@ -8,7 +8,9 @@ function applyCardPresentation(source) {
     if (source.split(before).length !== 2) throw Error('Poker presentation template changed: '+before.slice(0,50));
     source = source.replace(before, () => after);
   }
-  replaceOne('poker-table-finish.css?v=1','poker-table-finish.css?v=4');
+  replaceOne('poker-table-finish.css?v=1','poker-table-finish.css?v=5');
+  replaceOne("src:desktopTable?'assets/design/desktop-rail-394.webp':'assets/design/table-blue-v333.webp'",
+    "src:desktopTable?'assets/design/rail-led-landscape.svg':'assets/design/rail-led-portrait.svg'");
   const size = '"data-card-size": size || \'md\',';
   replaceOne(size, size + '\n    "data-printed-face": CARD_VALUES.includes(String(card.val)) && SUITS.includes(card.suit) || undefined,\n    "aria-label": String(card.val) + card.suit,');
   const style = 'height: D.h,\n      // winning-combination';

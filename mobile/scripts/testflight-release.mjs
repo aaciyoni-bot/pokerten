@@ -66,7 +66,7 @@ export async function prepareBeta({ api, buildNumber, wait = sleep, log = consol
   let stage = 'test notes';
   try {
     const localizations = await api(`/v1/builds/${build.id}/betaBuildLocalizations`);
-    const notes = `Release 358 adds seven-card Pot-Limit Omaha (PLO7) to cash games and tournaments, with at most five players per table. Your seven cards appear as three centered cards above four by default. Exactly two hole cards and three board cards form the hand. There is no automatic combination highlighting.\n\nThis build also displays the selected profile avatar at cash and tournament tables. Verify PLO7 creation, registration, seven visible cards, the default two-row layout, reconnects and avatar changes. Fan remains an optional My Look preference.\n\nInstall build ${buildNumber} and verify the game shows v358 on the sign-in screen. Sign in with Player ID and personal PIN; native Google sign-in is not available on iPhone. Report the device model, iOS version and any error, without passwords or PINs.`;
+    const notes = 'The iPhone poker table now keeps seat details, actions and hand results visible above the home indicator. Please try folding, calling or raising at a table, and viewing a split pot.';
     const existing = localizations.data.find(item => item.attributes.locale === 'en-US');
     if (existing) {
       await api(`/v1/betaBuildLocalizations/${existing.id}`, 'PATCH', { data: { type: 'betaBuildLocalizations', id: existing.id, attributes: { whatsNew: notes } } });

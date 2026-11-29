@@ -105,6 +105,13 @@ w.document.exitFullscreen=async()=>{w.document.fullscreenElement=null;w.document
  assert.equal(doc.querySelector('.btn-call .poker-action-amount').textContent,'10');
  const hero=doc.querySelector('.poker-seat-hero');assert.equal(hero.querySelectorAll('.card-face').length,6);assert.equal(hero.querySelector('.poker-own-fan').children.length,6);assert.ok([...hero.querySelector('.poker-own-fan').children].every(c=>c.style.transform.includes('rotate(')));assert.ok(doc.querySelector('.poker-player-info .poker-seat-action'));
  if(process.env.CI||process.env.CHROME_BIN)require('./fan-browser-check.cjs')(html,hero.outerHTML);
+ if(process.env.CI||process.env.CHROME_BIN)await require('./iphone-footer-browser-check.cjs')(html,hero.closest('.poker-room').outerHTML);
+ for(const [ua,expected] of [['iPhone',true],['Android',false],['iPad',false]]){
+   Object.defineProperty(w.navigator,'userAgent',{value:ua,configurable:true});
+   await React.act(async()=>tableNext(snapshot()));
+   assert.equal(doc.querySelector('.poker-room').hasAttribute('data-iphone'),expected,ua);
+ }
+ delete w.navigator.userAgent;
  current.players.other.cards=cards;
  await React.act(async()=>tableNext(snapshot()));
  let opponent=doc.querySelector('.poker-seat:not(.poker-seat-hero) .poker-opponent-fan');

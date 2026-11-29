@@ -1,0 +1,65 @@
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require('playwright-core');
+
+module.exports = async function checkFooter(index, room) {
+  const root = path.resolve(__dirname, '../..');
+  const styles = index.match(/<style\b[^>]*>[\s\S]*?<\/style>|<link\b[^>]*href="assets\/css\/[^"]+"[^>]*>/gi).join('\n');
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
+    args: ['--no-sandbox', '--allow-file-access-from-files']
+  });
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'iphone-footer-'));
+  try {
+    const file = path.join(dir, 'table.html');
+    fs.writeFileSync(file, `<meta charset="utf-8"><base href="${pathToFileURL(root + '/')}">
+      ${styles}
+      <style>*{box-sizing:border-box}body{margin:0}.relative{position:relative}.absolute{position:absolute}
+      .h-full{height:100%}.w-full{width:100%}.flex{display:flex}.flex-col{flex-direction:column}
+      .items-center{align-items:center}.flex-1{flex:1}.shrink-0{flex-shrink:0}.w-9,.h-9{min-width:36px}
+      .grid{display:grid}.grid-cols-3{grid-template-columns:repeat(3,1fr)}
+      #root{height:100dvh;padding:0 0 var(--test-home,0px)}.poker-action-recap{display:block}</style>
+      <div id="root">${room}</div>`);
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(file).href);
+    for (const [width,height,home] of [[320,568,0],[390,645,34],[393,852,34]]) {
+      await page.setViewportSize({width,height});
+      const result = await page.evaluate(home => {
+        document.documentElement.style.setProperty('--test-home', home + 'px');
+        const table = document.querySelector('.poker-room');
+        table.dataset.iphone = 'true';
+        const buttons = table.querySelector('.poker-action-buttons');
+        const status = table.querySelector('.poker-action-meta [role="status"]');
+        status.innerHTML = '<span class="poker-action-recap">AZAM · CALL 226.3 · ALL-IN</span>Waiting for another player';
+        const seat = table.querySelector('.poker-seat-hero .poker-player-info');
+        function bounds() {
+          const message = status.getBoundingClientRect();
+          const player = seat.getBoundingClientRect();
+          return {
+            gap: message.top - player.bottom,
+            inside: message.bottom <= table.getBoundingClientRect().bottom && message.top >= 0,
+            inFlow: getComputedStyle(status).position === 'static'
+          };
+        }
+        const withActions = bounds();
+        const next = buttons.nextSibling, dock = buttons.parentNode;
+        buttons.remove();
+        const waiting = bounds();
+        delete table.dataset.iphone;
+        const standard = getComputedStyle(status).position;
+        dock.insertBefore(buttons, next);
+        return {withActions,waiting,standard};
+      },home);
+      for (const sample of [result.withActions,result.waiting]) {
+        assert.ok(sample.gap >= 0 && sample.inside && sample.inFlow, JSON.stringify({width,height,sample}));
+      }
+      assert.equal(result.standard,'absolute','other clients retain their existing waiting layout');
+    }
+  } finally {
+    await browser.close();
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+};

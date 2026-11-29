@@ -11,6 +11,8 @@ function applyCardPresentation(source) {
   replaceOne('poker-table-finish.css?v=1','poker-table-finish.css?v=5');
   replaceOne("src:desktopTable?'assets/design/desktop-rail-394.webp':'assets/design/table-blue-v333.webp'",
     "src:desktopTable?'assets/design/rail-led-landscape.svg':'assets/design/rail-led-portrait.svg'");
+  const seatCount = "'data-seat-count': layoutN,";
+  replaceOne(seatCount, seatCount + "\n    'data-omaha-fan': String(gs.currentGameType || setts.baseGameType || '').startsWith('Omaha') || undefined,");
   const size = '"data-card-size": size || \'md\',';
   replaceOne(size, size + '\n    "data-printed-face": CARD_VALUES.includes(String(card.val)) && SUITS.includes(card.suit) || undefined,\n    "aria-label": String(card.val) + card.suit,');
   const style = 'height: D.h,\n      // winning-combination';
@@ -47,11 +49,57 @@ function applyCardPresentation(source) {
 }
 
 function placeSeatLabels(field, base) {
-  for (const plaque of field.querySelectorAll('.poker-seat-plaque')) {
-    const bounds=plaque.getBoundingClientRect();
-    const previous=parseFloat(plaque.style.getPropertyValue('--plaque-shift')) || 0;
-    const shift=Math.round(Math.max(base.left+3-bounds.left+previous,Math.min(0,base.right-3-bounds.right+previous))*10)/10;
+  const plaques = Array.from(field.querySelectorAll('.poker-seat-plaque'));
+  const compact = base.height < 730 && Number(field.dataset.seatCount) >= 5 &&
+    !field.closest('[data-desktop-client]');
+  const hands = compact ? Array.from(field.querySelectorAll('.poker-hole-cards'), fan => {
+    const rectangles = [fan, ...fan.querySelectorAll('.card-face,.card-back')].map(n => n.getBoundingClientRect());
+    return {left:Math.min(...rectangles.map(r=>r.left)), right:Math.max(...rectangles.map(r=>r.right)),
+      top:Math.min(...rectangles.map(r=>r.top)), bottom:Math.max(...rectangles.map(r=>r.bottom))};
+  }) : [];
+  if (hands.length) {
+    const community=field.querySelector('.poker-community');
+    const translated=parseFloat(community?.style.getPropertyValue('--poker-board-shift')) || 0;
+    for (const row of community?.querySelectorAll('.poker-board,.poker-total-pot') || []) {
+      const r=row.getBoundingClientRect();
+      hands.push({left:r.left,right:r.right,top:r.top-translated,bottom:r.bottom-translated});
+    }
+  }
+  const positions = plaques.map(plaque => {
+    const bounds = plaque.getBoundingClientRect();
+    const previous = parseFloat(plaque.style.getPropertyValue('--plaque-shift')) || 0;
+    const previousY = parseFloat(plaque.style.getPropertyValue('--plaque-lift')) || 0;
+    const x = bounds.left - previous, y = bounds.top - previousY;
+    const left = Math.max(base.left+3, Math.min(x, base.right-3-bounds.width));
+    return {plaque, bounds, previous, previousY, x, y, left, right:left+bounds.width, top:y, bottom:y+bounds.height};
+  });
+  for (const pos of positions) {
+    const {plaque, bounds, previous, previousY, x, y} = pos;
+    if (hands.length && !plaque.closest('.poker-seat-hero')) {
+      // Test edges of the few obstacles near this seat. Moving the plaque a
+      // little vertically usually restores clearance while keeping the cards fixed.
+      const obstacles = [...hands, ...positions.filter(other=>other!==pos)]
+        .filter(o=>o.bottom>y-64 && o.top<pos.bottom+64 && o.right>pos.left-110 && o.left<pos.right+110);
+      const xs = [pos.left], ys = [y];
+      for (const o of obstacles) {
+        xs.push(o.left-bounds.width-2, o.right+2);
+        ys.push(o.top-bounds.height-2, o.bottom+2);
+      }
+      let best = Infinity, bestX = pos.left, bestY = y;
+      candidates: for (const top of ys) for (const left of xs) {
+        const dx=left-pos.left, dy=top-y, right=left+bounds.width, bottom=top+bounds.height;
+        if (Math.abs(dy)>64 || Math.abs(dx)>110 || left<base.left+2 || right>base.right-2) continue;
+        let score=dx*dx+dy*dy*2;
+        for (const o of obstacles) score+=1000*Math.max(0,Math.min(right+1,o.right)-Math.max(left-1,o.left))*
+          Math.max(0,Math.min(bottom+1,o.bottom)-Math.max(top-1,o.top));
+        if (score<best) {best=score; bestX=left; bestY=top;}
+        if (best===0) break candidates;
+      }
+      pos.left=bestX; pos.right=bestX+bounds.width; pos.top=bestY; pos.bottom=bestY+bounds.height;
+    }
+    const shift=Math.round((pos.left-x)*10)/10, lift=Math.round((pos.top-y)*10)/10;
     if (shift!==previous) plaque.style.setProperty('--plaque-shift',shift+'px');
+    if (lift!==previousY) plaque.style.setProperty('--plaque-lift',lift+'px');
     const hero=plaque.closest('.poker-seat-hero');
     if (!hero) continue;
     for (const label of hero.querySelectorAll('.poker-hand-status,.poker-bet-hero,.poker-result-meta:not(:empty)')) {

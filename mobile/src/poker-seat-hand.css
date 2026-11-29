@@ -1,0 +1,36 @@
+/* Enlarge the photo within its seat grid, keeping the clock and balance in
+   their own columns. Compact vertical padding keeps the fan close to the rail. */
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat {
+    --portrait-size: clamp(30px,8cqw,32px);
+    --plaque-width: clamp(96px,26.2cqw,146px);
+}
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat-hero {
+    --portrait-size: 36px;
+    --plaque-width: clamp(121px,33cqw,158px);
+}
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat .poker-seat-plaque {
+    min-height: calc(var(--portrait-size) + 4px);
+    padding-block: 1px !important;
+}
+.poker-room[data-table-finish] .poker-seat .poker-player-info.poker-seat-plaque {
+    translate: var(--plaque-shift,0px) var(--plaque-lift,0px) !important;
+}
+@media (max-width: 520px) {
+    .poker-room[data-table-finish] .poker-table:is([data-seat-count="8"],[data-seat-count="9"]) .poker-seat:not(.poker-seat-hero) {
+        --portrait-size: 30px;
+        --plaque-width: clamp(80px,23.6cqw,102px);
+    }
+    .poker-room[data-table-finish]:not([data-desktop-client]) .poker-table:is([data-seat-count="8"],[data-seat-count="9"]) .poker-seat:not(.poker-seat-hero) .poker-seat-plaque {
+        min-height: 32px;
+        padding-block: 0 !important;
+    }
+}
+
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-table[data-omaha-fan] .poker-seat-hero:not([data-hand-layout="rows"]) {
+    --poker-fan-step: .46;
+}
+/* A common pivot below the card stock gives the Omaha cards a shallow arc.
+   The two-card Texas layout continues to use its original pivot. */
+.poker-room[data-table-finish] .poker-table[data-omaha-fan] .poker-hole-cards:not([data-hand-layout="rows"]) > span.inline-block {
+    transform-origin: 50% 124% !important;
+}

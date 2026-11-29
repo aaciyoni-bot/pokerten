@@ -32,11 +32,13 @@ function applyCardPresentation(source) {
   replaceOne(name,'}, '+portrait+', React.createElement("div", {\n      className: "poker-player-name');
   const fan="    for (const [fan, shift] of adjustments) fan.style.setProperty('--poker-fan-x',shift+'px');";
   replaceOne(fan,fan+'\n    ('+placeSeatLabels.toString()+')(field,base);');
+  const title = "const tableTitle = setts.tableName || setts.name || tableVariant;";
+  replaceOne(title,title + "\n  const feltTitle = setts.tableName || setts.name || tableState.name || tour?.name || tableVariant;");
   const branding = "React.createElement('strong', {className:'poker-felt-wordmark'}, 'POKERTEN')";
-  replaceOne(branding, `desktopTable && React.createElement('span',{className:'poker-felt-table-line',dir:'auto',title:[tableTitle,tableClubName].filter(Boolean).join(' · ')},
-    [tableTitle,tableClubName].filter(Boolean).join(' · ')),
+  replaceOne(branding, `desktopTable && React.createElement('span',{className:'poker-felt-table-line',dir:'auto',title:[feltTitle,tableClubName].filter(Boolean).join(' · ')},
+    [feltTitle,tableClubName].filter(Boolean).join(' · ')),
     desktopTable && React.createElement('span',{className:'poker-felt-game-line',dir:'ltr'},
-    [tableTitle===tableVariant?'':tableVariant,tableStakes].filter(Boolean).join(' · ')), ` + branding);
+    [feltTitle===tableVariant?'':tableVariant,tableStakes].filter(Boolean).join(' · ')), ` + branding);
   const rows = "community.querySelectorAll('.poker-board,.poker-total-pot')";
   replaceOne(rows,"community.querySelectorAll('.poker-board,.poker-total-pot,.poker-table-caption:has(.poker-felt-table-line)')");
   return source;

@@ -2,49 +2,37 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { JSDOM } = require('jsdom');
-const html = fs.readFileSync(path.join(__dirname, '../../index.html'), 'utf8');
-const block = html.slice(html.indexOf('<div id="orizis-intro"'), html.indexOf('<!-- ═══ /ORIZIS INTRO ═══ -->'));
-const script = block.match(/<script>([\s\S]*?)<\/script>/)[1];
-
-async function check(mode) {
-  const w = new JSDOM(block, {url:'https://pokerten.com', runScripts:'outside-only'}).window;
-  const video = w.document.querySelector('video'), el = w.document.getElementById('orizis-intro');
-  const timers = new Map();
-  let plays = 0, pauses = 0, sequence = 0;
-  w.matchMedia = () => ({matches:mode === 'reduced'});
-  w.setTimeout = (fn, ms) => { timers.set(++sequence, {fn, ms}); return sequence; };
-  w.clearTimeout = id => timers.delete(id);
-  video.play = () => { plays++; return mode === 'blocked' ? Promise.reject(Error('blocked')) : Promise.resolve(); };
-  video.pause = () => { pauses++; };
-  w.localStorage.setItem('pkIntroSeen', '1');
-  w.sessionStorage.setItem('pkIntroSeen', '1');
-  if (mode === 'desktop') w.document.documentElement.classList.add('pt-desktop');
-  w.eval(script);
-  if (mode !== 'reduced') assert.equal(video.getAttribute('src'), mode === 'desktop' ? 'assets/video/pokerten-desktop-394.mp4' : 'assets/video/pokerten-orizis-intro.mp4');
-  await Promise.resolve();
-  assert.equal(el.classList.contains('oi-out'), false);
-  assert.equal(plays, mode === 'reduced' ? 0 : 1);
-  const fire = ms => [...timers.values()].find(entry => entry.ms === ms).fn();
-  if (mode === 'normal' || mode === 'desktop') {
-    assert.equal(video.muted, true);
-    el.querySelector('[data-intro-sound]').click();
-    assert.equal(video.muted, false);
-    video.dispatchEvent(new w.Event('ended'));
-  } else if (mode === 'skip') el.querySelector('[data-intro-skip]').click();
-  else if (mode === 'escape') w.document.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape'}));
-  else if (mode === 'timeout') fire(6500);
-  else {
-    if (mode === 'error') video.dispatchEvent(new w.Event('error'));
-    assert.ok(el.querySelector('[data-intro-sound]').hidden);
-    fire(700);
-  }
-  assert.equal(pauses, 1);
-  fire(260);
-  assert.equal(w.document.getElementById('orizis-intro'), null);
-  w.close();
-}
-(async () => {
-  for (const mode of ['normal','desktop','skip','escape','error','timeout','blocked','reduced']) await check(mode);
-  console.log('PASS Classic launch for returning users, sound, skip, motion preference and video failure.');
-})().catch(error => { console.error(error); process.exitCode = 1; });
+const {JSDOM} = require('jsdom');
+const {englishEntry} = require('../../scripts/locales/english.cjs');
+const {version} = require('../../assets/release.json');
+const source = fs.readFileSync(path.join(__dirname,'../../index.html'),'utf8');
+const html = englishEntry(source, version);
+assert.equal(englishEntry(html, version), html, 'packaging twice keeps one launch screen');
+const dom = new JSDOM(html);
+const screen = dom.window.document.querySelector('#root > .pokerten-launch');
+assert.equal(screen.textContent.trim(), 'BY Orizis Technology');
+assert.equal(screen.querySelector('img').alt, 'POKERTEN');
+assert.equal(screen.querySelector('img').getAttribute('src'), 'assets/brand/pokerten-launch-wordmark.png');
+assert.equal(dom.window.document.querySelector('#orizis-intro, [data-intro-skip], [data-intro-sound]'), null);
+assert.doesNotMatch(html,/pokerten-orizis-intro\.mp4|pokerten-desktop-394\.mp4|className:'blue-launch-icon'|className:'login-icon'/);
+const boot = html.slice(html.indexOf('function PokerLaunchBrand('), html.indexOf('root.render(React.createElement(PokerLaunch))'));
+const states=[], effects=[];
+const React={createElement:(type,props,...children)=>({type,props,children})};
+let index=0, response, poll;
+const window={fb:{fx:async()=>{if(response instanceof Error)throw response;return response;}},addEventListener(){},removeEventListener(){}};
+const App=function App(){};
+const launch=new Function('window','React','App','useState','useEffect','setInterval','clearInterval',boot+';return PokerLaunch;')(
+  window,React,App,initial=>{const key=index++;if(!(key in states))states[key]=initial;return [states[key],v=>{states[key]=v;}];},
+  f=>{if(!effects.length)effects.push(f);}, f=>{poll=f;return 1;},()=>{});
+function draw(){index=0;return launch();}
+(async()=>{
+  const pending=draw();assert.equal(pending.props.notice,'');
+  const brand=pending.type(pending.props);
+  assert.equal(brand.children[0].props.dangerouslySetInnerHTML.__html,screen.querySelector(".launch-brand").innerHTML);
+  response={available:false};effects[0]();await new Promise(setImmediate);
+  assert.match(draw().props.notice,/update is being installed/i);
+  response=Error('offline');await poll();assert.match(draw().props.notice,/retry/i);
+  response={available:true};await poll();assert.equal(draw().type,App);
+  console.log('PASS single static launch on initial paint, connection, retry and entry.');
+  dom.window.close();
+})().catch(e=>{console.error(e);process.exitCode=1;});

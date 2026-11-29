@@ -423,11 +423,7 @@
 .poker-room[data-table-finish]:not([data-desktop-client]) .poker-table[data-omaha-fan] .poker-seat-hero:not([data-hand-layout="rows"]) {
     --poker-fan-step: .46;
 }
-/* A common pivot below the card stock gives the Omaha cards a shallow arc.
-   The two-card Texas layout continues to use its original pivot. */
-.poker-room[data-table-finish] .poker-table[data-omaha-fan] .poker-hole-cards:not([data-hand-layout="rows"]) > span.inline-block {
-    transform-origin: 50% 124% !important;
-}
+
 .poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat-hero:not([data-cards-spread="true"]) .poker-own-fan:not([data-hand-layout="rows"]) {
     left: 50% !important;
     top: calc(var(--plaque-offset) - var(--poker-fan-width) * .28 - 4px) !important;
@@ -540,4 +536,32 @@
 }
 .poker-room[data-iphone-home] > .pt-stage {
     bottom: calc(clamp(52px,150px - 11dvh,84px) + env(safe-area-inset-bottom,0px));
+}
+
+
+/* Omaha cards radiate from one pivot. Their lower edges tuck behind the
+   plaque while the printed ranks and suits remain above it. */
+.poker-room[data-table-finish] .poker-table[data-omaha-fan]:not(:has(.poker-own-fan[data-hand-layout="rows"])) .poker-hole-cards[data-omaha-count]:not([data-hand-layout="rows"]) {
+    width: var(--poker-fan-width);
+    gap: 0 !important;
+}
+.poker-room[data-table-finish] .poker-table[data-omaha-fan]:not(:has(.poker-own-fan[data-hand-layout="rows"])) .poker-hole-cards[data-omaha-count]:not([data-hand-layout="rows"]) > span.inline-block {
+    transform: rotate(var(--omaha-card-angle)) !important;
+    transform-origin: 50% 220% !important;
+}
+.poker-room[data-table-finish] .poker-table[data-omaha-fan]:not(:has(.poker-own-fan[data-hand-layout="rows"])) .poker-hole-cards[data-omaha-count]:not([data-hand-layout="rows"]) > span.inline-block + span.inline-block {
+    margin-left: calc(0px - var(--poker-fan-width)) !important;
+}
+.poker-room[data-table-finish] .poker-table[data-omaha-fan]:not(:has(.poker-own-fan[data-hand-layout="rows"])) .poker-seat-hero:not([data-cards-spread="true"]) .poker-own-fan[data-omaha-count]:not([data-hand-layout="rows"]) {
+    left: 50% !important;
+    right: auto !important;
+    top: calc(var(--plaque-offset) - 2px) !important;
+    transform: translate(-50%,-100%) !important;
+}
+.poker-room[data-table-finish] .poker-table[data-omaha-fan]:not(:has(.poker-own-fan[data-hand-layout="rows"])) .poker-seat:not(.poker-seat-hero) .poker-opponent-fan[data-omaha-count] {
+    left: 50% !important;
+    right: auto !important;
+    top: calc(var(--plaque-offset) - var(--poker-fan-width) * 1.4 - 4px) !important;
+    translate: var(--poker-fan-x,0px) var(--omaha-seat-lift,0px) !important;
+    transform: translateX(-50%) !important;
 }

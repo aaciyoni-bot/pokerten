@@ -25,6 +25,7 @@ on:
       - 'scripts/mobile-update-source.json'
       - 'scripts/mobile-runtime/**'
       - 'scripts/verify-public-update.cjs'
+      - 'scripts/reuse-published-android.cjs'
       - 'scripts/package-public-site.cjs'
       - 'scripts/locales/**'
       - 'CNAME'
@@ -57,17 +58,36 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Read pinned Android web runtime
+      - name: Read pinned mobile release settings
         id: runtime
-        run: node -e "const r=require('./scripts/mobile-update-source.json'); if(!/^[a-f0-9]{40}$/.test(r.commit))throw Error('Invalid runtime pin'); require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'commit='+r.commit+'\n');"
+        run: |
+          node - <<'JS'
+          const source = require('./scripts/mobile-update-source.json');
+          const web = require('./assets/release.json');
+          if (!/^[a-f0-9]{40}$/.test(source.commit)) throw Error('Invalid runtime pin');
+          const pin = source.retainPublished;
+          const keep = pin?.forWebVersion === web.version;
+          if (keep && !/^[a-f0-9]{64}$/.test(pin.manifestSha256)) throw Error('Invalid Android manifest pin');
+          require('node:fs').appendFileSync(process.env.GITHUB_OUTPUT,
+            'commit=' + source.commit + '\nmanifest=' + (keep ? pin.manifestSha256 : '') + '\n');
+          JS
+
+      - name: Keep the published Android package for an iPhone-only change
+        if: steps.runtime.outputs.manifest != ''
+        run: node scripts/reuse-published-android.cjs "${{ steps.runtime.outputs.manifest }}"
+
+      - name: Install web packaging dependencies
+        run: npm ci --prefix scripts/locales --ignore-scripts --no-audit --no-fund
 
       - name: Check out reviewed native web builder
+        if: steps.runtime.outputs.manifest == ''
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.runtime.outputs.commit }}
           path: .native-runtime
 
       - name: Prepare compatible Android game update
+        if: steps.runtime.outputs.manifest == ''
         timeout-minutes: 10
         run: |
           cp -R .native-runtime/mobile mobile
@@ -80,7 +100,6 @@ jobs:
           release.version='0.'+web.version+'.'+(Number(process.env.GITHUB_RUN_NUMBER)+1);
           fs.writeFileSync(file,JSON.stringify(release,null,2)+'\n');
           JS
-          npm ci --prefix scripts/locales --ignore-scripts --no-audit --no-fund
           npm ci --prefix mobile --no-audit --no-fund
           npm run verify --prefix mobile
           node mobile/scripts/package-update.mjs

@@ -11,6 +11,24 @@ function applyCardPresentation(source) {
   replaceOne('poker-table-finish.css?v=1','poker-table-finish.css?v=5');
   replaceOne("src:desktopTable?'assets/design/desktop-rail-394.webp':'assets/design/table-blue-v333.webp'",
     "src:desktopTable?'assets/design/rail-led-landscape.svg':'assets/design/rail-led-portrait.svg'");
+  const iphone = "'data-iphone': onIPhone ? 'true' : undefined,";
+  replaceOne(iphone, iphone + "\n    'data-iphone-home': onIPhone && !window.__POKERTEN_NATIVE__ && (navigator.standalone === true || isInstalledAppDisplay()) || undefined,");
+  const toolbar = "document.body), isSeated && gs.phase === 'showdown' && (srvEngine ? myPrivCards";
+  const startShow = source.indexOf(toolbar);
+  const endShow = source.indexOf(')), canShowBuyIn && setts.spinMode', startShow);
+  if (startShow < 0 || endShow < 0) throw Error('Show-hand toolbar changed');
+  source = source.slice(0,startShow) + 'document.body)' + source.slice(endShow+1);
+  const award = 'function AnimatedPotAward(';
+  replaceOne(award, ShowHandButton.toString() + '\n' + award);
+  const footer = 'className: "fa-solid fa-comment-dots"\n  })), React.createElement("div", {\n    role:\'status\',';
+  replaceOne(footer, footer.replace('})), React.createElement', ` })), isSeated && gs.phase === 'showdown' &&
+    myCards.length > 0 && (myPlayer.reveal || myPlayer.mucked || myPlayer.status === 'folded' ||
+    (gs.earlyWin && myPlayer.status === 'active')) && React.createElement(ShowHandButton, {
+      key: tableDocId + ':' + handKey, count:myCards.length, shown:!!myPlayer.reveal,
+      reportError:()=>showToast('Could not show your hand. Try again before the next deal.', 'error'),
+      onShow:()=>srvEngine ? window.fb.fx('pkReveal',{tableId:tableDocId}) :
+        window.fb.updateDoc(tblRef(),{[\`players.\${user.uid}.reveal\`]:true,[\`players.\${user.uid}.mucked\`]:false})
+    }), React.createElement`));
   const seatCount = "'data-seat-count': layoutN,";
   replaceOne(seatCount, seatCount + "\n    'data-omaha-fan': String(gs.currentGameType || setts.baseGameType || '').startsWith('Omaha') || undefined,");
   const size = '"data-card-size": size || \'md\',';
@@ -46,6 +64,25 @@ function applyCardPresentation(source) {
   const rows = "community.querySelectorAll('.poker-board,.poker-total-pot')";
   replaceOne(rows,"community.querySelectorAll('.poker-board,.poker-total-pot,.poker-table-caption:has(.poker-felt-table-line)')");
   return source;
+}
+
+function ShowHandButton({count, shown, onShow, reportError}) {
+  const inFlight = React.useRef(false);
+  const [busy,setBusy] = React.useState(false);
+  if (shown) return React.createElement('span',{className:'poker-footer-shown'},'✓ SHOWN');
+  async function reveal() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try { await onShow(); }
+    catch (_) { reportError(); }
+    finally { inFlight.current = false; setBusy(false); }
+  }
+  return React.createElement('button',{
+    type:'button',className:'poker-footer-show',disabled:busy,onClick:reveal,
+    'aria-label':'Show all '+count+' of your cards to the table'
+  }, React.createElement('strong',null,busy ? 'SHOWING…' : 'SHOW HAND'),
+     React.createElement('small',null,count+' cards'));
 }
 
 function placeSeatLabels(field, base) {

@@ -104,8 +104,12 @@ function positionPokerCommunity(field) {
 
 function applyHandClearance(source) {
   const before = 'const positionPokerCommunity = field => {', after = 'const usePokerFlightPoints =';
-  if (source.split(before).length !== 2 || source.split(after).length !== 2) throw Error('Poker hand layout changed');
-  return source.replace(before, 'const positionPokerBoardAndSeats = field => {')
+  const obstacles = 'obstacles:[...holes,...panels]';
+  if ([before,after,obstacles].some(marker=>source.split(marker).length !== 2)) throw Error('Poker hand layout changed');
+  // Lay out seats and board before fitting private hands into the remaining
+  // space. Their original positions must not push a board onto a live clock.
+  return source.replace(obstacles, "obstacles:field.closest('.poker-room[data-table-finish]') ? panels : [...holes,...panels]")
+    .replace(before, 'const positionPokerBoardAndSeats = field => {')
     .replace(after, () => fitPokerHand.toString()+'\n'+positionPokerCommunity.toString()+'\n'+after);
 }
 module.exports={applyHandClearance};

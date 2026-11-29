@@ -476,3 +476,68 @@
     gap: 0;
     padding-block: 0 max(6px, env(safe-area-inset-bottom, 0px));
 }
+
+
+/* The voluntary reveal shares the footer with table chat. Only a published
+   reveal becomes SHOWN. Keep the result readable on a narrow display. */
+.poker-room .poker-action-dock .poker-action-meta:has(.poker-footer-show,.poker-footer-shown) {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 46px;
+    background: #0c1018;
+}
+.poker-room .poker-action-dock .poker-action-meta:has(.poker-footer-show,.poker-footer-shown) [role="status"] {
+    position: static !important;
+    inset: auto !important;
+    transform: none !important;
+    flex: 1 1 0;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    max-height: 56px;
+    padding: 2px 4px;
+    overflow: auto;
+    pointer-events: auto;
+    white-space: normal;
+}
+.poker-room .poker-action-meta:has(.poker-footer-show,.poker-footer-shown) > .w-9:last-child {display: none}
+.poker-footer-show,.poker-footer-shown {
+    flex: none;
+    color: #eafffc;
+    background: #153b41;
+    border: 1px solid #6caeb1;
+    border-radius: 9px;
+    text-align: center;
+    font: 650 11px/1.15 system-ui,sans-serif;
+}
+.poker-footer-show {min-height: 44px; padding: 3px 7px; touch-action: manipulation}
+.poker-footer-show strong,.poker-footer-show small {display: block}
+.poker-footer-show small {margin-top: 2px; font-size: 10px; color: #bfe4de}
+.poker-footer-show:disabled {opacity: .75}
+.poker-footer-show:focus-visible {outline: 2px solid white; outline-offset: 1px}
+.poker-footer-shown {padding: 6px; background: #162b28; border-color: #50766b}
+
+/* At showdown the reserved betting-button grid is empty. Size the dock
+   to the reveal row on short Android screens as well as tall ones. */
+.poker-room[data-table-finish]:not([data-iphone]):not([data-desktop-client]) > .poker-action-dock:has(.poker-footer-show,.poker-footer-shown) {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    min-height: 0;
+    padding-block: 0 max(4px,env(safe-area-inset-bottom,0px));
+}
+
+/* Fill the installed iPhone window behind its home indicator. Reserve the
+   bottom inset once, inside the dock, so the controls stay above gestures. */
+#root:has(.poker-room[data-iphone-home]) {
+    padding-bottom: 0 !important;
+    background: linear-gradient(#071322,#0c1018) !important;
+}
+.poker-room[data-iphone-home] > .poker-action-dock {
+    padding-bottom: env(safe-area-inset-bottom,0px) !important;
+    background: #0c1018 !important;
+}
+.poker-room[data-iphone-home] > .pt-stage {
+    bottom: calc(clamp(52px,150px - 11dvh,84px) + env(safe-area-inset-bottom,0px));
+}

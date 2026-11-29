@@ -16,7 +16,8 @@ let current={id:'t',settings:{serverEngine:true,maxPlayers:6,baseGameType:'NLH',
 const snapshot=()=>({id:'t',exists:()=>true,data:()=>structuredClone(current),metadata:{fromCache:false}});
 let next;const ref=(...a)=>({id:a.at(-1),path:a.slice(1).join('/')});
 w.fb={db:{},doc:ref,collection:ref,query:r=>r,where:()=>({}),fx:async(name,args)=>{calls.push({name,args});return{};},getDoc:async()=>({exists:()=>false}),getDocs:async()=>({docs:[]}),onSnapshot:(r,opts,callback)=>{const cb=typeof opts==='function'?opts:callback;if(r.path==='tables/t'){next=cb;queueMicrotask(()=>cb(snapshot()));}else if(r.path==='tables/t/priv/me')queueMicrotask(()=>cb({exists:()=>true,data:()=>({cards,handN:1})}));else queueMicrotask(()=>cb({exists:()=>false,docs:[]}));return()=>{};}};
-const html=fs.readFileSync(path.join(__dirname,'../../index.html'),'utf8');
+const {englishEntry}=require('../../scripts/locales/english.cjs');
+const html=englishEntry(fs.readFileSync(path.join(__dirname,'../../index.html'),'utf8'),require('../../assets/release.json').version);
 const source=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].find(m=>m[1].includes('function PokerTable('))[1].replace(/const root = ReactDOM.createRoot[\s\S]*$/,'window.TableTest=PokerTable;');w.eval(source);
 const root=ReactDOM.createRoot(w.document.getElementById('root'));
 const props={tableDocId:'t',user:{uid:'me',role:'player'},clubSettings:{name:'Fixture'},onLeave(){},showToast(){}};
@@ -68,7 +69,10 @@ const stack=uid=>w.document.querySelector('[data-player-uid="'+uid+'"] .poker-st
  const trips=new Map();
  w.Element.prototype.animate=function(frames,options){
    const animation={cancel(){}};
-   if(options.duration===620)trips.set(this.dataset.awardUid,animation);
+   if (this.classList.contains('poker-award-flight') && frames[0].transform) {
+     assert.equal(options.duration,2000);assert.equal(options.easing,'linear');
+     trips.set(this.dataset.awardUid,animation);
+   }
    return animation;
  };
  current.gameState={...current.gameState,phase:'river',handN:3,activeTurnUid:'other',showdownAt:null,lastAwards:[]};

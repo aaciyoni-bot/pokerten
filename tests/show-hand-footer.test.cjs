@@ -43,3 +43,19 @@ test('the release puts one voluntary reveal beside chat and handles busy, retry 
     assert.match(document.querySelector('.poker-footer-shown').textContent,/SHOWN/);
   } finally {await React.act(()=>root.unmount());dom.window.close();}
 });
+
+test('a participant sees the real publication state even while the private card listener reconnects', () => {
+  const html=englishEntry(fs.readFileSync(path.join(__dirname,'../index.html'),'utf8'),414);
+  const start=html.indexOf('function showdownHand('),end=html.indexOf('function ShowHandButton(');
+  const state=require('node:vm').runInNewContext('('+html.slice(start,end).trim()+')');
+  const cards=Array(6).fill({val:'A',suit:'♣'}),seat={status:'active',cardCount:6,cards:[]};
+  const game={phase:'showdown'};
+  assert.equal(state({...seat,mucked:true},game,true).shown,false);
+  assert.equal(state({...seat,cards},game,true).shown,true);
+  assert.equal(state({...seat,status:'folded',cards},game,false).shown,false);
+  assert.equal(state({...seat,status:'folded',reveal:true,cards},game,true).shown,true);
+  assert.equal(state(seat,{...game,earlyWin:true},true).count,6);
+  for (const p of [null,{...seat,status:'sitout'},{...seat,left:true},{...seat,cardCount:0}])
+    assert.equal(state(p,game,true),null);
+  assert.equal(state(seat,{phase:'preflop'},true),null);
+});

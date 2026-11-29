@@ -66,7 +66,7 @@ export async function prepareBeta({ api, buildNumber, wait = sleep, log = consol
   let stage = 'test notes';
   try {
     const localizations = await api(`/v1/builds/${build.id}/betaBuildLocalizations`);
-    const notes = 'Check the iPhone card fan, seat countdown and subtle blue rail highlights. At showdown, watch each small stack of chips and its light trail travel to the winner. Each displayed balance updates when its chips arrive, including split pots.';
+    const notes = 'Check the ivory card faces, readable ranks in the fan, seat countdown and blue rail highlights on iPhone. At showdown, watch each small stack of chips and its light trail travel to the winner. Each displayed balance updates when its chips arrive, including split pots.';
     const existing = localizations.data.find(item => item.attributes.locale === 'en-US');
     if (existing) {
       await api(`/v1/betaBuildLocalizations/${existing.id}`, 'PATCH', { data: { type: 'betaBuildLocalizations', id: existing.id, attributes: { whatsNew: notes } } });

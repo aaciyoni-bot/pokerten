@@ -27,7 +27,10 @@ test('packaged app has local executable dependencies and excludes server files',
   for (const name of ['pokerten-orizis-intro.mp4', 'pokerten-orizis-poster.webp']) {
     assert.deepEqual(await readFile(new URL('../www/assets/video/' + name, import.meta.url)), await readFile(new URL('../../assets/video/' + name, import.meta.url)));
   }
-  assert.match(html, /href="assets\/css\/poker-iphone\.css\?v=5"/);
+  assert.match(html, /href="assets\/css\/poker-iphone\.css\?v=7"/);
+  assert.match(html, /href="assets\/css\/poker-table-finish\.css\?v=1"/);
+  assert.equal(await readFile(new URL('../www/assets/css/poker-table-finish.css', import.meta.url), 'utf8'),
+    await readFile(new URL('../../assets/css/poker-table-finish.css', import.meta.url), 'utf8'));
   assert.equal(await readFile(new URL('../www/assets/css/poker-iphone.css', import.meta.url), 'utf8'),
     await readFile(new URL('../../assets/css/poker-iphone.css', import.meta.url), 'utf8'));
   const updater = await readFile(new URL('../www/assets/js/native-update.js', import.meta.url), 'utf8');

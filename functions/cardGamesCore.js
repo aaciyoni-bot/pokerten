@@ -379,6 +379,7 @@ function leave(t,uid,now){
 }
 function publish(t){
  const pub=clone(t);delete pub.settlement;pub.deck=[];pub.deckCount=t.deck.length;
+ if(t.type==='durak'&&!pub.deckCount)pub.trumpCard=null;
  const mask=(n,prefix)=>Array.from({length:n},(_,i)=>({id:prefix+i,hidden:true}));
  for(const p of Object.values(pub.players)){
   if(t.type==='durak'){p.cardCount=p.cards.length;p.cards=mask(p.cards.length,'hidden-');}

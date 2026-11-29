@@ -31,7 +31,12 @@ function fixture(seed=20261027){
 }
 test('Real Firestore transactions: create/join/start/play/cash-out both games with funded bots and duplicate protection',async()=>{
  for(const seed of [1,7,42,20261027])for(const type of ['durak','ofc']){
-  const f=fixture(seed),created=await f.run('pkCardTableCreate',{clubId:'club',type,settings:{maxPlayers:3,buyIn:100}}),id=created.tableId,command=(op,data={},uid='owner')=>f.run('pkCardGame',{tableId:id,op,...data},uid);
+  const f=fixture(seed);
+  if(seed===1){
+   f.records.set('settlementClubs/club',{currentCycleId:'night'});
+   f.records.set('settlementClubs/club/cycles/night',{id:'night',status:'open'});
+  }
+  const created=await f.run('pkCardTableCreate',{clubId:'club',type,settings:{maxPlayers:3,buyIn:100,tableName:'Thursday night'}}),id=created.tableId,command=(op,data={},uid='owner')=>f.run('pkCardGame',{tableId:id,op,...data},uid);
   assert.equal(f.balance('owner'),1000,'Opening alone never debits balance');assert.equal(f.pub(id).authorityVersion,2);assert.equal(f.pub(id).cardGameVersion,1);
   const joinId='same_join_request_000000';await command('join',{requestId:joinId},'alice');await command('join',{requestId:joinId},'alice');assert.equal(f.balance('alice'),type==='ofc'?900:1000);
   await command('join',{},'bob');await command('addbot');const bot=Object.values(f.engine(id).players).find(p=>p.isBot);assert.ok(bot);assert.equal(bot.fundingUid,'owner');
@@ -54,6 +59,11 @@ test('Real Firestore transactions: create/join/start/play/cash-out both games wi
   }
   if(type==='durak'){assert.ok(humanTimeouts>0);assert.ok(humanMoves>0);assert.ok(botTicks>0);}
   assert.equal(f.engine(id).status,'showdown');assert.ok(f.pub(id).lastResults);const settled=clone(f.all());await command('tick');
+  if(seed===1){
+   const sessions=[...f.records].filter(([path])=>path.startsWith('settlementClubs/club/sessions/')).map(([,v])=>v);
+   assert.equal(sessions.length,2);
+   assert.ok(sessions.every(row=>row.tableId===id&&row.tableName==='Thursday night'&&row.gameType===type&&row.hands===1));
+  }
   const wealth=()=>['owner','alice','bob'].reduce((n,u)=>n+f.balance(u),0)+Object.values(f.engine(id).players).reduce((n,p)=>n+(type==='ofc'?p.stack:0),0);
   assert.ok(Math.abs(wealth()-3000)<.001,'Wallets, stacks and rake allocation conserve all chips');
   assert.equal(f.balance('outsider'),1000);
@@ -113,4 +123,139 @@ test('Durak/OFC heartbeat updates chosen appearance in public and private seats 
   assert.deepEqual({...next,avatarSeed:before.avatarSeed,photo:before.photo,lastSeen:before.lastSeen,stayAt:before.stayAt},{...before,stayAt:before.stayAt});
   assert.equal(f.balance('alice'),balance);
  }
+});
+
+async function ofcFixture(maxPlayers){
+ const f=fixture(),{tableId:id}=await f.run('pkCardTableCreate',{clubId:'club',type:'ofc',settings:{maxPlayers,buyIn:100}});
+ const game=(op,uid,params={})=>f.run('pkCardGame',{tableId:id,op,...params},uid);
+ return {...f,id,game,table:()=>f.engine(id),drive:()=>f.mod.__cardInternals.tickTable(f.db,id)};
+}
+
+test('OFC automatically deals the second funded seat once, including after reconnects and older Start requests',async()=>{
+ const f=await ofcFixture(2);
+ await f.game('join','alice');await f.game('wait','owner');await f.game('tick','owner');await f.drive();
+ assert.equal(f.table().status,'setup');assert.equal(f.table().handN,0);assert.equal(f.balance('owner'),1000);
+ // A failed debit for the final seat must roll back both the seat and the deal.
+ f.records.get('memberships/bob_club').balance=20;
+ await assert.rejects(f.game('join','bob'),/Insufficient/);assert.equal(f.table().handN,0);assert.deepEqual(Object.keys(f.table().players),['alice']);
+ f.records.get('memberships/bob_club').balance=1000;
+ const req={requestId:'final_seat_request_001'};await f.game('join','bob',req);
+ const first=clone(f.table());assert.equal(first.handN,1);assert.equal(first.status,'playing');assert.equal(first.players.alice.pending.length,5);
+ assert.equal(f.pub(f.id).players.alice.pending.every(c=>c.hidden===true),true);
+ await f.game('join','bob',req);await f.game('join','bob');await f.game('start','alice');await f.drive();await f.game('tick','owner');
+ assert.deepEqual(f.table(),first);assert.equal(f.balance('alice'),900);assert.equal(f.balance('bob'),900);assert.equal(f.balance('owner'),1000);
+});
+
+test('OFC three-seat grace admits a third seat, cancels after a departure, and recovers waiting legacy state server-side',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(3);await f.game('join','alice');await f.game('join','bob');
+ assert.equal(f.table().autoStartAt,now+3000);assert.equal(f.pub(f.id).autoStartAt,now+3000);
+ now+=2999;await f.drive();assert.equal(f.table().status,'setup');await f.game('leave','bob');assert.equal(f.balance('bob'),1000);assert.equal(f.table().autoStartAt,undefined);
+ now+=10000;await f.drive();assert.equal(f.table().handN,0);await f.game('join','bob');assert.equal(f.table().autoStartAt,now+3000);
+ await f.game('join','owner');assert.equal(f.table().handN,1);assert.equal(f.table().autoStartAt,undefined);assert.equal(Object.values(f.table().players).filter(p=>p.inHand).length,3);
+ const old=await ofcFixture(3);await old.game('join','alice');await old.game('join','bob');
+ delete old.table().autoStartAt;delete old.pub(old.id).autoStartAt;
+ await old.drive();assert.equal(old.table().autoStartAt,now+3000);now+=3000;
+ await old.drive();assert.equal(old.table().handN,1);await old.drive();assert.equal(old.table().handN,1);assert.equal(old.balance('alice'),900);assert.equal(old.balance('bob'),900);
+});
+
+test('OFC result review keeps boards visible and preserves Fantasyland, buy-ins and settlement records on the next deal',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(2);await f.game('join','alice');await f.game('join','bob');
+ for(let i=0;f.table().status==='playing'&&i<20;i++){now+=45000;await f.drive();}
+ assert.equal(f.table().status,'showdown');const settlement=clone(f.pub(f.id).lastResults);
+ const stacks=Object.values(f.table().players).map(p=>p.stack),logs=clone([...f.records].filter(([key])=>key.startsWith('gameLog/')));
+ assert.ok(logs.length>0);f.table().players.alice.flNext=14;
+ now+=4999;await f.drive();assert.deepEqual(f.pub(f.id).lastResults,settlement);assert.equal(f.table().handN,1);
+ now++;await f.drive();await f.game('tick','owner');assert.equal(f.table().handN,2);assert.equal(f.table().players.alice.flC,14);assert.equal(f.table().players.alice.pending.length,14);
+ assert.deepEqual(Object.values(f.table().players).map(p=>p.stack),stacks);assert.deepEqual([...f.records].filter(([key])=>key.startsWith('gameLog/')),logs);
+});
+
+test('OFC delays new hands for closing clubs, unfunded or departed seats and processes queued closures before dealing',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(3);await f.game('join','alice');await f.game('join','bob');now+=3000;
+ f.records.get('clubs/club').archived=true;await f.drive();assert.equal(f.table().handN,0);delete f.records.get('clubs/club').archived;
+ f.records.get('clubs/club').settlementClosing={status:'closing'};await f.drive();assert.equal(f.table().handN,0);delete f.records.get('clubs/club').settlementClosing;
+ f.pub(f.id).tournamentId='scheduled';await f.drive();assert.equal(f.table().handN,0);delete f.pub(f.id).tournamentId;
+ f.table().players.bob.stack=0;await f.drive();assert.equal(f.table().autoStartAt,undefined);assert.equal(f.table().handN,0);
+ await f.game('topup','bob',{amount:5});assert.equal(f.table().autoStartAt,now+3000);assert.equal(f.balance('bob'),895);
+ await f.game('leave','alice');assert.equal(f.table().autoStartAt,undefined);assert.equal(f.balance('alice'),1000);
+ await f.game('join','owner');now+=3000;f.pub(f.id).closeRequested={by:'owner',at:now};await f.drive();
+ assert.equal(f.pub(f.id),undefined);assert.equal(f.balance('owner'),1000);assert.equal(f.balance('bob'),900);
+});
+
+test('A third seat racing the opening deadline rechecks the winner of the Firestore transaction before charging',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(3);await f.game('join','alice');await f.game('join','bob');now+=3000;
+ // The driver wins the conflict after the last join reads the old waiting state.
+ // The Firestore SDK retries the join from the newly committed two-player hand.
+ const request=f.db.request;let conflict=false;
+ f.db.request=async(method,args)=>{
+  if(!conflict&&method==='commit'&&args.writes.some(w=>w.update?.name.endsWith('/memberships/owner_club'))){
+   conflict=true;await f.drive();throw Object.assign(new Error('Concurrent table commit'),{code:10});
+  }
+  return request(method,args);
+ };
+ await assert.rejects(f.game('join','owner'),/current hand/);assert.equal(conflict,true);
+ assert.equal(f.table().handN,1);assert.deepEqual(Object.keys(f.table().players).sort(),['alice','bob']);assert.equal(f.balance('owner'),1000);
+ assert.equal(f.balance('alice'),900);assert.equal(f.balance('bob'),900);
+});
+
+test('A player can cash out during OFC result review and the remaining seat waits for a funded replacement',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(2);await f.game('join','alice');await f.game('join','bob');
+ for(let i=0;f.table().status==='playing'&&i<20;i++){now+=45000;await f.drive();}
+ const refund=f.table().players.bob.stack;assert.equal(f.table().status,'showdown');
+ await f.game('leave','bob');assert.equal(f.balance('bob'),900+refund);now+=10000;await f.drive();assert.equal(f.table().handN,1);
+ const walletBefore=f.balance('owner');await f.game('join','owner');assert.equal(f.table().handN,2);assert.deepEqual(Object.keys(f.table().players).sort(),['alice','owner']);assert.equal(f.balance('owner'),walletBefore-100);
+});
+
+test('Creating named card tables preserves the reviewed rules, opens empty and replays without a second table', async () => {
+ for (const type of ['durak','ofc']) {
+  const f=fixture();
+  const settings={tableName:'  Thursday night  ',buyIn:180.50,maxPlayers:3,rakePercent:0,
+    ...(type==='ofc'?{stake:.25}:{deckSize:52,variant:'perevodnoy',bluff:true})};
+  const payload={clubId:'club',type,settings,requestId:'same_named_table_0001'};
+  const {tableId}=await f.run('pkCardTableCreate',payload);
+  const after=f.all();
+  assert.equal((await f.run('pkCardTableCreate',payload)).tableId,tableId);
+  assert.deepEqual(f.all(),after);
+  const t=f.pub(tableId);
+  assert.equal(t.settings.tableName,'Thursday night');assert.equal(t.settings.buyIn,180.5);
+  assert.equal(t.settings.rakePercent,6, 'Rake is fixed by the club');
+  assert.equal(t.settings.maxPlayers,3);assert.equal(t.status,'setup');
+  assert.deepEqual(Object.keys(t.players||{}),[]);assert.equal(f.balance('owner'),1000);
+  if(type==='ofc')assert.equal(t.settings.stake,.25);
+  else {assert.equal(t.settings.deckSize,52);assert.equal(t.settings.variant,'perevodnoy');assert.equal(t.settings.bluffEnabled,true);}
+  for(const change of [{tableName:'x'.repeat(61)},{tableName:{}},{buyIn:1.001},type==='ofc'?{stake:181}:{deckSize:48}]) {
+   await assert.rejects(f.run('pkCardTableCreate',{clubId:'club',type,settings:{...settings,...change}}),e=>e.code==='invalid-argument');
+   assert.deepEqual(f.all(),after);
+  }
+ }
+});
+
+test('Lifecycle markers on the shared table survive ordinary commands and keep tournament and archived tables off the cash timer',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(3);await f.game('join','alice');await f.game('join','bob');now+=3000;
+ for(const [field,value] of [['archived',true],['tournamentId','tour'],['tournament',{id:'tour',finished:false}]]){
+  f.pub(f.id)[field]=value;await f.game('heartbeat','alice');assert.deepEqual(f.pub(f.id)[field],value);
+  await f.drive();assert.equal(f.table().handN,0);delete f.pub(f.id)[field];
+ }
+ await f.drive();assert.equal(f.table().handN,1);assert.equal(f.table().tournament,undefined);
+});
+
+test('The table driver repairs an existing empty-stock Durak snapshot without advancing the clock or writing a new hand',async()=>{
+ const f=fixture(),{tableId:id}=await f.run('pkCardTableCreate',{clubId:'club',type:'durak',settings:{maxPlayers:6}});
+ for(let i=0;i<6;i++)await f.run('pkCardGame',{tableId:id,op:'addbot'});
+ await f.run('pkCardGame',{tableId:id,op:'start'});
+ const original=clone(f.engine(id));assert.equal(f.pub(id).trumpCard,null);f.pub(id).trumpCard=clone(original.trumpCard);
+ await f.mod.__cardInternals.tickTable(f.db,id);
+ assert.equal(f.pub(id).trumpCard,null);assert.deepEqual(f.engine(id),original);assert.equal(f.pub(id).trumpSuit,original.trumpSuit);
+});
+
+test('Card game seat management rejects regular members and charges an approved manager’s added seat to its sponsor',async()=>{
+ const f=await ofcFixture(2);await assert.rejects(f.game('addbot','alice'),e=>e.code==='permission-denied');await assert.rejects(f.game('refillbots','alice'),e=>e.code==='permission-denied');
+ assert.equal(f.balance('alice'),1000);assert.deepEqual(f.table().players,{});
+ f.records.get('memberships/bob_club').role='manager';await f.game('addbot','bob');const seat=Object.values(f.table().players)[0];assert.equal(seat.fundingUid,'owner');
+ assert.equal(f.balance('bob'),1000);assert.equal(f.balance('owner'),900);
 });

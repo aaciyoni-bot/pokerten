@@ -1136,6 +1136,7 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
 <link rel="stylesheet" href="assets/css/club-orbital.css?v=315">
 <link rel="stylesheet" href="assets/css/reference-shell.css?v=324">
 <link rel="stylesheet" href="assets/css/card-games-reference.css?v=324">
+<link rel="stylesheet" href="assets/css/card-table-setup.css?v=401">
 <link rel="stylesheet" href="assets/css/lobby-game-colors.css?v=397">
 <link rel="stylesheet" href="assets/css/club-cashier.css?v=347">
 <script src="assets/js/hand-archive.js?v=386"></script>
@@ -1145,6 +1146,8 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
 <link rel="stylesheet" href="assets/sounds/sound-library.css?v=333">
 <script src="assets/js/poker-sound-pack.js?v=348"></script>
 <link rel="stylesheet" href="assets/css/reference-experience.css?v=399">
+<link rel="stylesheet" href="assets/css/durak-table.css?v=401">
+<link rel="stylesheet" href="assets/css/ofc-table.css?v=401">
 <link rel="stylesheet" href="assets/css/club-classic-features.css?v=382">
 <link rel="stylesheet" href="assets/css/login-reference.css?v=376">
 <script>
@@ -7243,6 +7246,24 @@ function myClubTables(tables,tournaments,user) {
       return true;
     });
 }
+function CardLobbyRow({table,user,title,subtitle,onOpen,onDelete,deleteBusy,counts,variant,deck}) {
+  const h=React.createElement, s=table.settings||{},seats=Object.values(table.players||{}).filter(p=>!p.left);
+  const seated=seats.some(p=>p.uid===user.uid), name=s.tableName||s.name;
+  const status=table.closeRequested?'Closing':table.status==='playing'?'Playing':table.status==='showdown'?'Results':'Waiting';
+  const action=seated?'Return to table':'Watch table';
+  return h('div',{className:'tbl-row reference-table-row card-lobby-row','data-lobby-game':table.type,
+    'data-durak-variant':variant,'data-durak-deck':deck,onClick:()=>onOpen(table)},
+    h('div',{className:'tbl-main'},h('strong',{className:'tbl-stakes',title:name||title},name||title),
+      h('span',{className:'card-lobby-state','data-live':table.status==='playing'},status),
+      (subtitle||name)&&h('span',{className:'card-lobby-rules'},[name&&title,subtitle].filter(Boolean).join(' · ')),
+      isGodUser(user)&&window.PokerGodLobby&&h(window.PokerGodLobby.Badge,{user,table,counts,isGodUser})),
+    h('div',{className:'tbl-seats'},h('small',null,'Players'),h('span',null,seats.length,'/',s.maxPlayers||(table.type==='ofc'?2:4))),
+    h('div',{className:'tbl-buyin'},h('small',{className:'tbl-buyin-label'},table.type==='ofc'?'Stack':'Buy-in'),h('span',{className:'tbl-buyin-val'},formatMoney(s.buyIn))),
+    h('button',{type:'button',className:'card-lobby-watch','aria-label':action+' · '+(name||title),
+      onClick:e=>{e.stopPropagation();onOpen(table);}},action,h('span',{'aria-hidden':true},' ›')),
+    onDelete&&h(BlueTableActions,null,h('button',{type:'button',className:'tbl-del',disabled:!!(deleteBusy||table.closeRequested),
+      'aria-label':'Delete table',onClick:e=>onDelete(e,table)},h('i',{className:'fa-solid fa-trash','aria-hidden':true}))));
+}
 function ReferenceLobbyHeader({club, tables, user, balance, onCashier, onSettlement, onClubs, onRanks, onManage, onProfile, onInstall, showInstall}) {
   const h=React.createElement;
   const [noticeOpen,setNoticeOpen]=useState(false);
@@ -7262,6 +7283,105 @@ function ReferenceLobbyHeader({club, tables, user, balance, onCashier, onSettlem
       h('button',{type:'button',className:'reference-club-notice','aria-expanded':noticeOpen,onClick:()=>setNoticeOpen(v=>!v)},icon('fa-clipboard-list'),h('strong',null,'Notice'),h('span',null,notice||'Club information'),icon('fa-chevron-right')),
       noticeOpen&&h('p',{className:'reference-notice-body'},notice||'No club notice has been posted. Open the club menu for your account and club services.')));
 }
+function CardTableSetup({type, clubId, clubRake, draft, setDraft, busy, onOpen, onCancel, showToast}) {
+  const h = React.createElement;
+  const ofc = type === 'ofc';
+  const game = ofc ? 'Chinese poker' : 'Durak';
+  const storageKey = (ofc ? 'ofcTpl_' : 'durakTpl_') + clubId;
+  const [templates, setTemplates] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      return Array.isArray(saved) ? saved.filter(t => typeof t?.name === 'string' && t.opts && typeof t.opts === 'object') : [];
+    } catch { return []; }
+  });
+  const [templateName, setTemplateName] = useState('');
+  const update = (key, value) => setDraft(previous => ({...previous, [key]:value}));
+  const buyIn = Number(draft.buyIn), stake = Number(draft.stake), seats = Number(draft.maxPlayers);
+  const validChips = (n, min, max) => Number.isFinite(n) && n >= min && n <= max && Math.abs(n - Math.round(n * 100) / 100) < 1e-7;
+  const validBuy = validChips(buyIn, 1, 1000000);
+  const validStake = !ofc || validChips(stake, .25, buyIn);
+  const validSeats = Number.isInteger(seats) && seats >= 2 && seats <= (ofc ? 3 : 6);
+  const validRules = ofc || ([36,52].includes(Number(draft.deckSize)) && ['podkidnoy','classic','perevodnoy'].includes(draft.variant));
+  const ready = validBuy && validStake && validSeats && validRules;
+  const tableName = String(draft.tableName || '').trim();
+  const settings = {
+    tableName, buyIn, maxPlayers:seats,
+    ...(ofc ? {stake} : {deckSize:Number(draft.deckSize), variant:draft.variant, bluff:!!draft.bluff})
+  };
+  const chips = n => n.toLocaleString('en-US', {maximumFractionDigits:2});
+  const pointValue = Math.max(.01, Math.round(stake / 10 * 100) / 100);
+  function persist(next) {
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); setTemplates(next); return true; }
+    catch { showToast('Could not save templates on this device.', 'error'); return false; }
+  }
+  const save = () => {
+    const name = templateName.trim() || tableName || (game + ' · ' + chips(buyIn) + ' · ' + seats + ' seats');
+    if (persist([...templates.filter(t => t.name !== name), {name, opts:settings}])) {
+      setTemplateName(''); showToast('Template saved', 'success');
+    }
+  };
+  function load(template) {
+    const opts = template.opts;
+    setDraft({
+      tableName:typeof opts.tableName === 'string' ? opts.tableName.slice(0,60) : '',
+      buyIn:opts.buyIn ?? (ofc ? 100 : 500), maxPlayers:opts.maxPlayers ?? (ofc ? 2 : 4),
+      ...(ofc ? {stake:opts.stake ?? 5} : {
+        deckSize:opts.deckSize ?? 36, variant:opts.variant === 'perevodnoy' ? 'perevodnoy' : 'podkidnoy',
+        bluff:opts.bluff === true || opts.bluffEnabled === true
+      })
+    });
+    showToast('Template loaded', 'info');
+  }
+  const field = (label, control) => h('label', {className:'card-setup-field'}, h('span',null,label), control);
+  const money = (key, min, max) => h('input', {
+    type:'number', min, max, step:.01, required:true, value:draft[key], onChange:e=>update(key,e.target.value)
+  });
+  const choose = (key, options) => h('select', {value:draft[key], onChange:e=>update(key,e.target.value)},
+    options.map(([value,label])=>h('option',{value,key:value},label)));
+  const fact = (label,value) => h('div',null,h('dt',null,label),h('dd',null,value));
+  return h('form', {id:type+'-table-setup', className:'card-table-setup', onSubmit:e=>{
+    e.preventDefault(); if (ready && !busy) onOpen(type,settings);
+  }}, h('fieldset',{disabled:busy, className:'card-setup-body'},
+    h('legend',null,'New '+game+' table'),
+    h('div',{className:'card-setup-columns'},
+      h('div',{className:'card-setup-fields'},
+        field('Table name (optional)',h('input',{type:'text',maxLength:60,value:draft.tableName || '',placeholder:game,
+          onChange:e=>update('tableName',e.target.value)})),
+        field('Seats',choose('maxPlayers',(ofc ? [2,3] : [2,3,4,5,6]).map(n=>[n,n]))),
+        field(ofc ? 'Starting stack (chips)' : 'Buy-in per game (chips)',money('buyIn',1,1000000)),
+        ofc ? field('Match value (chips)',money('stake',.25,buyIn || 1000000)) : field('Deck',choose('deckSize',[[36,'36 cards'],[52,'52 cards']])),
+        !ofc && field('Rules',choose('variant',[['podkidnoy','Classic (throw-in)'],['perevodnoy','Transfer']])),
+        !ofc && h('label',{className:'card-setup-check'},h('input',{type:'checkbox',checked:!!draft.bluff,onChange:e=>update('bluff',e.target.checked)}),'Allow bluffs')
+      ),
+      h('section',{className:'card-setup-preview','aria-label':'Table preview'},
+        h('h3',null,tableName || game),
+        h('dl',null,
+          fact('Seats',seats),
+          fact('Club rake',chips(Number(clubRake ?? DEFAULT_RAKE_PCT))+'%'),
+          ofc ? fact('Starting stack',validBuy ? chips(buyIn)+' chips' : '—') : fact('Buy-in',validBuy ? chips(buyIn)+' chips per player' : '—'),
+          ofc ? fact('Value per point',validStake ? chips(pointValue)+' chips' : '—')
+              : fact('Rules',(draft.variant === 'perevodnoy' ? 'Transfer' : 'Classic')+' · '+draft.deckSize+' cards'+(draft.bluff ? ' · Bluff' : ''))
+        ),
+        h('p',null,ofc ? (seats === 3 ? 'Starts with two funded seats after a short wait for the third. A full table starts immediately.' : 'Starts automatically when both players buy in.')
+                          : 'A seated player can start with two or more players. Each pays the buy-in when the game starts.'),
+        h('p',null,ofc ? 'Opening or watching is free. Players buy their stack when they sit down.' : 'Opening or watching is free.')
+      )
+    ),
+    h('details',{className:'card-setup-templates'},h('summary',null,'Saved setups'),
+      templates.length>0 && h('ul',null,templates.map(t=>h('li',{key:t.name},
+        h('button',{type:'button',onClick:()=>load(t)},t.name),
+        h('button',{type:'button','aria-label':'Delete template '+t.name,onClick:()=>persist(templates.filter(item=>item.name!==t.name))},'×')))),
+      h('div',{className:'card-setup-save'},field('Template name (optional)',h('input',{type:'text',maxLength:60,value:templateName,onChange:e=>setTemplateName(e.target.value)})),
+        h('button',{type:'button',disabled:!ready,onClick:save},'Save as template'))
+    ),
+    !ready && h('p',{role:'status',className:'card-setup-error'},!validBuy ? 'Enter 1 to 1,000,000 chips, with up to two decimal places.' :
+      !validStake ? 'Enter a match value from 0.25 chips up to the starting stack, with up to two decimal places.' : 'Choose valid table settings.'),
+    h('div',{className:'card-setup-actions'},
+      h('button',{type:'button',onClick:onCancel},'Cancel'),
+      h('button',{type:'submit',className:'card-setup-open',disabled:!ready || busy,'aria-busy':busy},busy ? 'Opening…' : 'Open table'))
+  ));
+}
+
 function LobbyView({
   tablesLoaded,
   tablesError = '',
@@ -7298,47 +7418,13 @@ function LobbyView({
   };
   const [showCreateDurak, setShowCreateDurak] = useState(false);
   const [durakOpts, setDurakOpts] = useState({
+    tableName: '',
     deckSize: 36,
     variant: 'podkidnoy',
     buyIn: 500,
     maxPlayers: 4,
     bluff: false
   });
-  // Durak templates — same mechanism as the poker create form (local, per club)
-  const DTPL_KEY = 'durakTpl_' + CLUB_ID;
-  const [dTpls, setDTpls] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(DTPL_KEY) || '[]');
-    } catch (e) {
-      return [];
-    }
-  });
-  const [dTplName, setDTplName] = useState('');
-  const persistDTpls = arr => {
-    setDTpls(arr);
-    try {
-      localStorage.setItem(DTPL_KEY, JSON.stringify(arr));
-    } catch (e) {}
-  };
-  const saveDurakTpl = () => {
-    const nm = dTplName.trim() || `Durak ${durakOpts.deckSize} · ${formatShort(Number(durakOpts.buyIn) || 0)} · ${durakOpts.maxPlayers}p`;
-    persistDTpls([...dTpls.filter(x => x.name !== nm), {
-      name: nm,
-      opts: {
-        ...durakOpts
-      }
-    }]);
-    setDTplName('');
-    showToast('Template saved: ' + nm, 'success');
-  };
-  const loadDurakTpl = tp => {
-    setDurakOpts(prev => ({
-      ...prev,
-      ...tp.opts
-    }));
-    showToast('Loaded template: ' + tp.name, 'info');
-  };
-  const delDurakTpl = nm => persistDTpls(dTpls.filter(x => x.name !== nm));
   const GAME_ORDER = ['NLH', 'Pineapple', 'Omaha 4', 'Omaha 5', 'Omaha 6', 'Omaha 7'];
   const gtRank = t => {
     const idx = GAME_ORDER.indexOf((t.settings || {}).baseGameType || 'NLH');
@@ -7407,17 +7493,22 @@ function LobbyView({
   const ofcTables = tables.filter(t => t.type === 'ofc' && !t.tournamentId && (t.clubId || 'main') === CLUB_ID).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   const [showCreateOfc, setShowCreateOfc] = useState(false);
   const [ofcOpts, setOfcOpts] = useState({
+    tableName: '',
     buyIn: 100,
     stake: 5,
     maxPlayers: 2
   });
   const [openingCardGame,setOpeningCardGame]=useState('');
   const cardCreateLock=useRef(false);
+  const cardCreateRequest=useRef(null);
   const createCardTable=async(type,settings)=>{
-    if(cardCreateLock.current)return;
+    if(cardCreateLock.current || !canManageGame(user,type))return;
+    const key=JSON.stringify([user.uid,CLUB_ID,type,settings]);
+    if(cardCreateRequest.current?.key!==key)cardCreateRequest.current={key,requestId:crypto.randomUUID()};
     cardCreateLock.current=true;setOpeningCardGame(type);
     try{
-      const result=await pokerCommand('pkCardTableCreate',{clubId:CLUB_ID,type,settings});
+      const result=await pokerCommand('pkCardTableCreate',{clubId:CLUB_ID,type,settings,requestId:cardCreateRequest.current.requestId});
+      cardCreateRequest.current=null;
       if(type==='durak')setShowCreateDurak(false);else setShowCreateOfc(false);
       showToast(type==='durak'?'Durak table opened!':'Chinese poker table opened!','success');
       const table={docId:result.tableId,id:result.tableId,type,clubId:CLUB_ID};
@@ -7425,7 +7516,6 @@ function LobbyView({
     }catch(e){showToast(e.message||'Could not open the table. Please try again.','error');}
     finally{cardCreateLock.current=false;setOpeningCardGame('');}
   };
-  const createOfc=()=>createCardTable('ofc',{...ofcOpts,buyIn:Number(ofcOpts.buyIn),stake:Number(ofcOpts.stake),maxPlayers:Number(ofcOpts.maxPlayers)});
   const bwConf = clubSettings?.bonusWheel || {};
   // Bonus games (wheel + scratch card) are OFF in the build. A club setting is
   // not enough: this club's doc still says enabled:true from before, and the
@@ -7616,7 +7706,7 @@ function LobbyView({
       showToast(typeof e === 'string' ? e : "Bonus error", "error");
     }
   };
-  const handleCreateDurak=()=>createCardTable('durak',{...durakOpts,buyIn:Number(durakOpts.buyIn),maxPlayers:Number(durakOpts.maxPlayers),deckSize:Number(durakOpts.deckSize)});
+
   const [deletingTables,setDeletingTables]=useState({});
   const deleteTableLocks=useRef(new Set());
   const handleDelete = async (e,t) => {
@@ -7975,134 +8065,26 @@ function LobbyView({
     className: "flex justify-between items-center mb-5"
   }, React.createElement("h2", {
     className: "text-xl font-black text-white"
-  }, "Tables Chinese Poker (OFC) OFC"), canManageGame(user, 'ofc') && React.createElement("button", {
-    onClick: () => setShowCreateOfc(!showCreateOfc),
+  }, "Chinese Poker"), canManageGame(user, 'ofc') && React.createElement("button", {
+    'aria-expanded': showCreateOfc, 'aria-controls':'ofc-table-setup', disabled:!!openingCardGame,
+    onClick: () => {cardCreateRequest.current=null;setShowCreateOfc(!showCreateOfc);},
     className: "bg-gradient-to-b from-teal-500 to-teal-700 hover:from-teal-400 text-white px-5 py-2.5 rounded-xl font-bold shadow-[0_6px_20px_rgba(20,184,166,0.3)] text-sm"
   }, React.createElement("i", {
     className: "fa-solid fa-plus ml-2"
-  }), "New table")), showCreateOfc && React.createElement("div", {
-    className: "glass-panel rounded-3xl p-5 mb-6 border border-teal-500/30 animate-fade-in"
-  }, React.createElement("div", {
-    className: "flex items-end gap-3 flex-wrap"
-  }, React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block"
-  }, "Table buy-in - stack (₪)"), React.createElement("input", {
-    type: "number",
-    min: "1",
-    step: "1",
-    value: ofcOpts.buyIn,
-    onChange: e => setOfcOpts({
-      ...ofcOpts,
-      buyIn: e.target.value
-    }),
-    className: "w-32 bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-teal-500 font-bold",
-    dir: "ltr"
-  })), React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block"
-  }, "Stake value (₪)"), React.createElement("input", {
-    type: "number",
-    min: "0.25",
-    step: "0.25",
-    value: ofcOpts.stake,
-    onChange: e => setOfcOpts({
-      ...ofcOpts,
-      stake: e.target.value
-    }),
-    className: "w-32 bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-teal-500 font-bold",
-    dir: "ltr"
-  })), React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block"
-  }, "Players"), React.createElement("select", {
-    value: ofcOpts.maxPlayers,
-    onChange: e => setOfcOpts({
-      ...ofcOpts,
-      maxPlayers: parseInt(e.target.value)
-    }),
-    className: "w-28 bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-teal-500 font-bold"
-  }, [2, 3].map(n => React.createElement("option", {
-    key: n,
-    value: n
-  }, n)))), React.createElement("button", {
-    onClick: createOfc,
-    disabled: !!openingCardGame,
-    "aria-busy": openingCardGame==='ofc',
-    className: "bg-gradient-to-b from-teal-500 to-teal-700 hover:from-teal-400 text-white px-8 py-3 rounded-xl font-black shadow-lg"
-  }, "Open table")), React.createElement("p", {
-    className: "text-xs text-slate-500 font-bold mt-2"
-  }, "Like poker: buy a stack on entry and play hands on it · point = a tenth of the stake value (5 ₪ stake = half a ₪ per point) · stand up whenever you like and the stack returns to your wallet · Fantasyland QQ=14 KK=15 AA=16 · Jokers")), React.createElement("div", {
+  }), "New table")), showCreateOfc && canManageGame(user,'ofc') && React.createElement(CardTableSetup, {
+    key:'ofc:'+CLUB_ID, type:'ofc', clubId:CLUB_ID, clubRake:clubSettings?.rakePct, draft:ofcOpts, setDraft:setOfcOpts,
+    busy:!!openingCardGame, onOpen:createCardTable, showToast, onCancel:()=>{cardCreateRequest.current=null;setShowCreateOfc(false);}
+  }), React.createElement("div", {
     className: "flex flex-col gap-2.5"
-  }, ofcTables.map(t => {
-    const seated = Object.values(t.players || {}).filter(p=>p&&!p.left&&p.status!=='left').length;
-    const cap = (t.settings || {}).maxPlayers || 2;
-    return React.createElement("div", {
-      key: t.docId,
-      className: "tbl-row",
-      "data-lobby-game": "ofc",
-      onClick: () => onJoinOfc(t)
-    }, React.createElement("div", {
-      className: "tbl-spine spine-ofc"
-    }, "OFC"), React.createElement("div", {
-      className: "tbl-seats"
-    }, React.createElement("svg", {
-      viewBox: "0 0 44 44",
-      className: "tbl-ring"
-    }, React.createElement("circle", {
-      cx: "22",
-      cy: "22",
-      r: "19",
-      fill: "none",
-      stroke: "rgba(148,163,184,0.18)",
-      strokeWidth: "3.5"
-    }), React.createElement("circle", {
-      cx: "22",
-      cy: "22",
-      r: "19",
-      fill: "none",
-      stroke: seated > 0 ? '#2dd4bf' : 'rgba(148,163,184,0.28)',
-      strokeWidth: "3.5",
-      strokeDasharray: `${119 * seated / cap} 119`,
-      strokeLinecap: "round",
-      transform: "rotate(-90 22 22)"
-    })), React.createElement("span", {
-      dir: "ltr"
-    }, seated, React.createElement("span", {
-      className: "seat-cap"
-    }, "/", cap))), React.createElement("div", {
-      className: "tbl-main"
-    }, React.createElement("div", {
-      className: "tbl-name"
-    }, "Chinese Poker (OFC)", t.players && t.players[user.uid] && React.createElement("span", {
-      className: "tbl-me"
-    }, "You're seated")), React.createElement("div", {
-      className: "tbl-stakes",
-      dir: "ltr"
-    }, formatShort((t.settings || {}).stake || 5), " / pt"), React.createElement("div", {
-      className: "tbl-sub"
-    }, t.status === 'playing' ? React.createElement("span", {
-      className: "tbl-live"
-    }, React.createElement("span", {
-      className: "tbl-live-dot"
-    }), "Running") : 'Waiting'), window.PokerGodLobby && React.createElement(window.PokerGodLobby.Badge, {user, table: t, counts: godLobbyCounts, isGodUser})), React.createElement("div", {
-      className: "tbl-buyin",
-      dir: "ltr"
-    }, React.createElement("span", {
-      className: "tbl-buyin-label"
-    }, "Stack"), React.createElement("span", {
-      className: "tbl-buyin-val",
-      "data-long": formatMoney((t.settings || {}).buyIn).length > 9 ? "true" : undefined
-    }, formatMoney((t.settings || {}).buyIn))), canManageGame(user, 'ofc') && React.createElement("button", {
-      onClick: e => handleDelete(e, t),
-      disabled:!!(deletingTables[t.docId||t.id]||t.closeRequested),
-      'aria-label':'Delete table',
-      title:t.closeRequested||deletingTables[t.docId||t.id]==='queued'?'Closing after this hand':'Delete table',
-      className: "tbl-del disabled:opacity-40"
-    }, React.createElement("i", {
-      className: "fa-solid fa-trash"
-    })));
-  }), ofcTables.length === 0 && !tablesLoaded && React.createElement("div", { className: "space-y-2" }, [0, 1].map(i2 => React.createElement("div", { key: i2, className: "h-[72px] rounded-2xl bg-slate-900/60 border border-white/5 animate-pulse" }))), ofcTables.length === 0 && tablesLoaded && React.createElement(EmptyState, {
+  }, ofcTables.map(t => React.createElement(CardLobbyRow, {
+    key: t.docId || t.id, table: t, user, title: 'Pineapple OFC',
+    subtitle: formatMoney(Math.max(0.01, round2((Number(t.settings?.stake) || 5) / 10))) + ' / point',
+    onOpen: onJoinOfc, onDelete: canManageGame(user, 'ofc') ? handleDelete : null,
+    deleteBusy: !!deletingTables[t.docId || t.id], counts: godLobbyCounts
+  })), ofcTables.length === 0 && !tablesLoaded && React.createElement("div", { className: "space-y-2" }, [0, 1].map(i2 => React.createElement("div", { key: i2, className: "h-[72px] rounded-2xl bg-slate-900/60 border border-white/5 animate-pulse" }))), ofcTables.length === 0 && tablesLoaded && React.createElement(EmptyState, {
     suit: "♣",
     title: "No open Chinese Poker (OFC) tables",
-    sub: "Open one above and challenge a friend — tables appear here live for the whole club."
+    sub: "Tables appear here when they open."
   }))), tab === 'tours' && React.createElement("div", {
     className: "animate-fade-in"
   }, React.createElement(TournamentsTab, {
@@ -8391,200 +8373,21 @@ function LobbyView({
   }, React.createElement("h2", {
     className: "text-xl font-black text-white"
   }, "Durak"), canManageGame(user, 'durak') && React.createElement("button", {
-    onClick: () => setShowCreateDurak(!showCreateDurak),
+    'aria-expanded': showCreateDurak, 'aria-controls':'durak-table-setup', disabled:!!openingCardGame,
+    onClick: () => {cardCreateRequest.current=null;setShowCreateDurak(!showCreateDurak);},
     className: "bg-gradient-to-b from-blue-500 to-blue-700 hover:from-blue-400 text-white px-5 py-2.5 rounded-xl font-bold shadow-[0_6px_20px_rgba(59,130,246,0.3)] text-sm"
   }, React.createElement("i", {
     className: "fa-solid fa-plus ml-2"
-  }), "New table")), showCreateDurak && React.createElement("div", {
-    className: "glass-panel p-6 rounded-2xl mb-6 border border-blue-500/30 animate-pop-in"
-  }, dTpls.length > 0 && React.createElement("div", {
-    className: "flex flex-wrap gap-2 items-center pb-4 mb-4 border-b border-white/8"
-  }, React.createElement("span", {
-    className: "text-[11px] font-black text-sky-300 uppercase tracking-widest shrink-0"
-  }, React.createElement("i", {
-    className: "fa-solid fa-bookmark ml-1"
-  }), "Templates"), dTpls.map(tp => React.createElement("span", {
-    key: tp.name,
-    className: "inline-flex items-center gap-1 bg-slate-800 border border-sky-500/30 rounded-full pr-1 pl-3 py-1"
-  }, React.createElement("button", {
-    onClick: () => loadDurakTpl(tp),
-    className: "text-xs font-black text-sky-200 hover:text-white"
-  }, tp.name), React.createElement("button", {
-    onClick: () => delDurakTpl(tp.name),
-    className: "w-5 h-5 rounded-full text-slate-500 hover:text-rose-400 text-[10px] flex items-center justify-center"
-  }, React.createElement("i", {
-    className: "fa-solid fa-xmark"
-  }))))), React.createElement("div", {
-    className: "grid grid-cols-2 sm:grid-cols-4 gap-4 mb-4"
-  }, React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block uppercase tracking-widest"
-  }, "Deck"), React.createElement("select", {
-    value: durakOpts.deckSize,
-    onChange: e => setDurakOpts({
-      ...durakOpts,
-      deckSize: parseInt(e.target.value)
-    }),
-    className: "w-full bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-blue-500 font-bold"
-  }, React.createElement("option", {
-    value: 36
-  }, "36 cards (6-A)"), React.createElement("option", {
-    value: 52
-  }, "52 cards"))), React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block uppercase tracking-widest"
-  }, "Type"), React.createElement("select", {
-    value: durakOpts.variant,
-    onChange: e => setDurakOpts({
-      ...durakOpts,
-      variant: e.target.value
-    }),
-    className: "w-full bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-blue-500 font-bold"
-  }, React.createElement("option", {
-    value: "podkidnoy"
-  }, "Classic (Podkidnoy)"), React.createElement("option", {
-    value: "perevodnoy"
-  }, "Transfer (Perevodnoy)"))), React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block uppercase tracking-widest"
-  }, "Buy-in (any amount)"), React.createElement("input", {
-    type: "number",
-    inputMode: "decimal",
-    min: "1",
-    step: "any",
-    value: durakOpts.buyIn,
-    onChange: e => setDurakOpts({
-      ...durakOpts,
-      buyIn: e.target.value
-    }),
-    className: "w-full bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-blue-500 font-bold",
-    dir: "ltr"
-  })), React.createElement("div", null, React.createElement("label", {
-    className: "text-slate-400 text-xs font-bold mb-1 block uppercase tracking-widest"
-  }, "Players"), React.createElement("select", {
-    value: durakOpts.maxPlayers,
-    onChange: e => setDurakOpts({
-      ...durakOpts,
-      maxPlayers: parseInt(e.target.value)
-    }),
-    className: "w-full bg-slate-900 text-white border border-slate-700 rounded-xl p-3 outline-none focus:border-blue-500 font-bold"
-  }, [2, 3, 4, 5, 6].map(n => React.createElement("option", {
-    key: n,
-    value: n
-  }, n, " Players"))))), React.createElement("div", {
-    className: "flex justify-between items-center pt-3 border-t border-white/5"
-  }, React.createElement("label", {
-    className: "flex items-center gap-2 cursor-pointer bg-slate-900/70 border border-rose-500/30 rounded-xl px-3 py-2"
-  }, React.createElement("input", {
-    type: "checkbox",
-    checked: !!durakOpts.bluff,
-    onChange: e => setDurakOpts({
-      ...durakOpts,
-      bluff: e.target.checked
-    }),
-    className: "accent-rose-500 w-4 h-4"
-  }), React.createElement("span", {
-    className: "text-rose-300 text-xs font-black"
-  }, "🎭 Bluff mode"), React.createElement("span", {
-    className: "text-slate-500 text-[10px] font-bold hidden sm:inline"
-  }, "Attack with a face-down card, defender doubts or accepts")), React.createElement("span", {
-    className: "text-xs text-slate-500 font-bold"
-  }, "The loser (the Durak) pays the winners"), React.createElement("div", {
-    className: "flex gap-3 items-center flex-wrap"
-  }, React.createElement("input", {
-    value: dTplName,
-    onChange: e => setDTplName(e.target.value),
-    placeholder: "Template name (optional)",
-    className: "bg-slate-900 text-white border border-white/10 rounded-xl px-3 py-2 text-xs font-bold outline-none focus:border-sky-500/60 w-40"
-  }), React.createElement("button", {
-    onClick: saveDurakTpl,
-    className: "bg-slate-800 hover:bg-slate-700 border border-sky-500/40 text-sky-200 px-4 py-2 rounded-xl font-black text-xs"
-  }, React.createElement("i", {
-    className: "fa-solid fa-bookmark ml-1"
-  }), " Save as template"), React.createElement("button", {
-    onClick: () => setShowCreateDurak(false),
-    className: "px-6 py-2 text-slate-400 hover:text-white font-bold"
-  }, "Cancel"), React.createElement("button", {
-    onClick: handleCreateDurak,
-    disabled: !!openingCardGame,
-    "aria-busy": openingCardGame==='durak',
-    className: "bg-blue-600 hover:bg-blue-500 text-white px-8 py-2 rounded-xl font-bold shadow-lg"
-  }, "Confirm & open")))), React.createElement("div", {
+  }), "New table")), showCreateDurak && canManageGame(user,'durak') && React.createElement(CardTableSetup, {
+    key:'durak:'+CLUB_ID, type:'durak', clubId:CLUB_ID, clubRake:clubSettings?.rakePct, draft:durakOpts, setDraft:setDurakOpts,
+    busy:!!openingCardGame, onOpen:createCardTable, showToast, onCancel:()=>{cardCreateRequest.current=null;setShowCreateDurak(false);}
+  }), React.createElement("div", {
     className: "flex flex-col gap-2.5"
-  }, durakTables.map(t => {
-    const s = t.settings || {};
-    const variant = s.variant === 'perevodnoy' ? 'transfer' : 'classic';
-    const deck = Number(s.deckSize) === 52 ? 52 : 36;
-    const seated = Object.keys(t.players || {}).length;
-    const cap = s.maxPlayers || 6;
-    return React.createElement("div", {
-      key: t.docId,
-      className: "tbl-row",
-      "data-lobby-game": "durak",
-      "data-durak-variant": variant,
-      "data-durak-deck": deck,
-      onClick: () => onJoinDurak(t)
-    }, React.createElement("div", {
-      className: "tbl-spine spine-durak"
-    }, "DRK"), React.createElement("div", {
-      className: "tbl-seats"
-    }, React.createElement("svg", {
-      viewBox: "0 0 44 44",
-      className: "tbl-ring"
-    }, React.createElement("circle", {
-      cx: "22",
-      cy: "22",
-      r: "19",
-      fill: "none",
-      stroke: "rgba(148,163,184,0.18)",
-      strokeWidth: "3.5"
-    }), React.createElement("circle", {
-      cx: "22",
-      cy: "22",
-      r: "19",
-      fill: "none",
-      stroke: seated > 0 ? '#60a5fa' : 'rgba(148,163,184,0.28)',
-      strokeWidth: "3.5",
-      strokeDasharray: `${119 * seated / cap} 119`,
-      strokeLinecap: "round",
-      transform: "rotate(-90 22 22)"
-    })), React.createElement("span", {
-      dir: "ltr"
-    }, seated, React.createElement("span", {
-      className: "seat-cap"
-    }, "/", cap))), React.createElement("div", {
-      className: "tbl-main"
-    }, React.createElement("div", {
-      className: "tbl-name durak-variant-name"
-    }, React.createElement("span", {
-      className: "lobby-game-badge"
-    }, variant === 'transfer' ? 'Transfer' : 'Classic', " · ", deck, " cards"), (s.bluffEnabled || s.bluff) && React.createElement("span", {
-      className: "durak-rule-badge"
-    }, "Bluff"), t.players && t.players[user.uid] && React.createElement("span", {
-      className: "tbl-me"
-    }, "You're seated")), React.createElement("div", {
-      className: "tbl-stakes",
-      dir: "ltr"
-    }, formatMoney(s.buyIn)), React.createElement("div", {
-      className: "tbl-sub"
-    }, t.status === 'playing' ? React.createElement("span", {
-      className: "tbl-live"
-    }, React.createElement("span", {
-      className: "tbl-live-dot"
-    }), "Running") : 'Waiting'), window.PokerGodLobby && React.createElement(window.PokerGodLobby.Badge, {user, table: t, counts: godLobbyCounts, isGodUser})), React.createElement("div", {
-      className: "tbl-buyin",
-      dir: "ltr"
-    }, React.createElement("span", {
-      className: "tbl-buyin-label"
-    }, "Buy-in"), React.createElement("span", {
-      className: "tbl-buyin-val",
-      "data-long": formatMoney(s.buyIn).length > 9 ? "true" : undefined
-    }, formatMoney(s.buyIn))), canManageGame(user, 'durak') && React.createElement("button", {
-      onClick: e => handleDelete(e, t),
-      disabled:!!(deletingTables[t.docId||t.id]||t.closeRequested),
-      'aria-label':'Delete table',
-      title:t.closeRequested||deletingTables[t.docId||t.id]==='queued'?'Closing after this hand':'Delete table',
-      className: "tbl-del disabled:opacity-40"
-    }, React.createElement("i", {
-      className: "fa-solid fa-trash"
-    })));
+  }, durakTables.map(t=>{
+    const s=t.settings||{},transfer=s.variant==='perevodnoy',deck=Number(s.deckSize)===52?52:36;
+    return React.createElement(CardLobbyRow,{key:t.docId,table:t,user,title:(transfer?'Transfer':'Classic')+' · '+deck+' cards',
+      subtitle:s.bluffEnabled||s.bluff?'Bluff enabled':'',variant:transfer?'transfer':'classic',deck,
+      onOpen:onJoinDurak,onDelete:canManageGame(user,'durak')?handleDelete:null,deleteBusy:deletingTables[t.docId],counts:godLobbyCounts});
   }), durakTables.length === 0 && !tablesLoaded && React.createElement("div", { className: "space-y-2" }, [0, 1].map(i2 => React.createElement("div", { key: i2, className: "h-[72px] rounded-2xl bg-slate-900/60 border border-white/5 animate-pulse" }))), durakTables.length === 0 && tablesLoaded && React.createElement(EmptyState, {
     suit: "♦",
     title: "No open Durak tables right now",
@@ -15000,11 +14803,18 @@ function useCardGame(tableDocId,user,showToast,onLeave,wantPeek=false){
       if(t.cardGameVersion!==1){setError('This is a legacy table. Open a new table from the lobby.');return;}
       current.current=t;setPublic(t);
     },fail);
-    const priv=window.fb.onSnapshot(window.fb.doc(window.fb.db,'tables',tableDocId,'priv',user.uid),snap=>{
-      if(watching)setPrivate(snap.exists()?{tableId:tableDocId,uid:user.uid,data:snap.data()}:null);
-    },fail);
-    return()=>{watching=false;pub();priv();};
+    return()=>{watching=false;pub();};
   },[tableDocId,user.uid]);
+  const ownSeat=publicState?.id===tableDocId && publicState.players?.[user.uid] && !publicState.players[user.uid].left && publicState.players[user.uid].status!=='left';
+  useEffect(()=>{
+    setPrivate(null);
+    if(!ownSeat)return;
+    let active=true;
+    const stop=window.fb.onSnapshot(window.fb.doc(window.fb.db,'tables',tableDocId,'priv',user.uid),snap=>{
+      if(active)setPrivate(snap.exists()?{tableId:tableDocId,uid:user.uid,data:snap.data()}:null);
+    },e=>{if(active)showToast(e.message||'Unable to load your cards','error');});
+    return()=>{active=false;stop();};
+  },[tableDocId,user.uid,!!ownSeat]);
   useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(timer);},[]);
   useEffect(()=>{
     setPeek(null);
@@ -15024,7 +14834,7 @@ function useCardGame(tableDocId,user,showToast,onLeave,wantPeek=false){
     const t={...publicState,players:{...publicState.players},deck:Array.from({length:publicState.deckCount||0},(_,i)=>({id:'stock-'+i,hidden:true}))};
     if(t.players[user.uid]){
       const p={...t.players[user.uid]};
-      if(privateState?.uid===user.uid && privateState.tableId===tableDocId && privateState.data.seq===t.seq)Object.assign(p,privateState.data);
+      if(!p.left && p.status!=='left' && privateState?.uid===user.uid && privateState.tableId===tableDocId && privateState.data.seq===t.seq)Object.assign(p,privateState.data);
       else if(t.type==='durak')p.cards=[];else p.pending=[];
       t.players[user.uid]=p;
     }
@@ -15037,11 +14847,14 @@ function useCardGame(tableDocId,user,showToast,onLeave,wantPeek=false){
     catch(e){showToast(e.message||'The action failed. Please try again.','error');return false;}
     finally{lock.current=false;setBusy(false);}
   };
+  const waitingForOfcDeal=publicState?.type==='ofc' && !publicState.tournamentId && !publicState.tournament &&
+    ['setup','showdown'].includes(publicState.status) &&
+    Object.values(publicState.players||{}).filter(p=>!p.left && p.stack>0).length>=2;
   useEffect(()=>{
-    if(!publicState||publicState.status!=='playing'&&!publicState.closeRequested)return;
+    if(!ownSeat || publicState.status!=='playing' && !publicState.closeRequested && !waitingForOfcDeal)return;
     let pending=false;const tick=async()=>{if(pending||lock.current)return;pending=true;try{await pokerCommand('pkCardGame',{tableId:tableDocId,op:'tick'});}catch(e){}finally{pending=false;}};
     const iv=setInterval(tick,2000);return()=>clearInterval(iv);
-  },[publicState?.status,!!publicState?.closeRequested,tableDocId]);
+  },[!!ownSeat,publicState?.status,!!publicState?.closeRequested,waitingForOfcDeal,tableDocId]);
   return{table,godView,error,busy,run,timeLeft:Math.max(0,(publicState?.type==='durak'?30:45)-Math.floor((clock-(publicState?.turnStartedAt||clock))/1000))};
 }
 function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
@@ -15051,6 +14864,10 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
   const isSeated=!!me&&!me.left,isHost=T.hostUid===user.uid,isGod=isGodUser(user),isSuperAdmin=canManageGame(user,'durak'),godView=game.godView,timeLeft=game.timeLeft;
   const pairs=T.pairs||[],undefPairs=pairs.filter(x=>!x.d),iAmDefender=T.defenderUid===user.uid,iAmAttackerMain=T.attackerUid===user.uid,myTurn=T.turnUid===user.uid&&T.status==='playing'&&!game.busy;
   const ch=useTableChat(tableState,tableDocId,user,'durak',showToast);
+  const h=React.createElement;
+  const cap=Math.max(2,Math.min(6,Number(setts.maxPlayers)||4));
+  const list=Object.values(players).filter(p=>!p.left).sort((a,b)=>a.seatIndex-b.seatIndex);
+  const available=Object.keys(players).length<cap && !T.closeRequested;
   const onWaitNext=(T.waitlist||[]).some(w=>w.uid===user.uid);
   const startGame=()=>game.run('start'),handleJoin=()=>game.run('join'),handleAddBot=()=>game.run('addbot');
   const playCard=(uid,cardId,blind)=>game.run('play',{cardId,blind}),takeCards=()=>game.run('take'),passAttack=()=>game.run('pass'),acceptBlind=()=>game.run('accept'),challengeBlind=()=>game.run('challenge');
@@ -15058,28 +14875,21 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
   const handleLeave=async()=>{if(isSeated&&T.status==='playing'&&!me.out&&!window.confirm('Leaving during the game forfeits this buy-in. Leave?'))return;if(!isSeated||await game.run('leave'))onLeave();};
   const [dOffline,setOffline]=useState(navigator.onLine===false);
   useEffect(()=>{const on=()=>setOffline(false),off=()=>setOffline(true);window.addEventListener('online',on);window.addEventListener('offline',off);return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off);};},[]);
-  useEffect(()=>setResHide(false),[T.status]);
-  useEffect(()=>{if(onWaitNext&&!isSeated&&['setup','showdown'].includes(T.status))game.run('join');},[onWaitNext,isSeated,T.status]);
+  useEffect(()=>setResHide(!isSeated),[T.status,isSeated]);
+  useEffect(()=>{if(onWaitNext&&!me&&available&&['setup','showdown'].includes(T.status))game.run('join');},[onWaitNext,!!me,available,T.status,tableDocId]);
   if(game.error)return React.createElement('div',{className:'card-game-error'},game.error,React.createElement('button',{onClick:onLeave},'Back to lobby'));
   if (loading || !tableState) return React.createElement("div", {
     className: "h-full flex items-center justify-center text-blue-400"
   }, React.createElement("i", {
     className: "fa-solid fa-spinner fa-spin text-3xl"
   }));
-  const list = Object.values(players).sort((a, b) => a.seatIndex - b.seatIndex);
-  let displayList = list;
-  if (isSeated) {
-    const myIdx = list.findIndex(p => p.uid === user.uid);
-    displayList = [...list.slice(myIdx), ...list.slice(0, myIdx)];
-  }
-  const N = Math.max(displayList.length, 2);
-  const seatPos = i => {
-    const ang = Math.PI / 2 + i * 2 * Math.PI / N;
-    return {
-      left: `${50 + 40 * Math.cos(ang)}%`,
-      top: `${50 + 40 * Math.sin(ang)}%`
-    };
+  const seatPos=seatIndex=>{
+    const index=(seatIndex-(isSeated?me.seatIndex:0)+cap)%cap;
+    const angle=Math.PI/2+index*2*Math.PI/cap;
+    return {left:(50+37*Math.cos(angle))+'%',top:(52+32*Math.sin(angle))+'%'};
   };
+  const occupied=new Set(list.map(p=>p.seatIndex));
+  const tableVariant=(setts.variant==='perevodnoy'?'Transfer':'Classic')+' · '+(setts.deckSize||36)+' cards';
   const trumpCol = SUIT_COLORS[T.trumpSuit] || '#f8fafc';
   const canIDefend = iAmDefender && myTurn && undefPairs.length > 0;
   const allDefended = pairs.length > 0 && undefPairs.length === 0;
@@ -15088,112 +14898,36 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
   const blindPending = iAmDefender && myTurn && undefPairs.some(x => x.blind);
   const canBluff = setts.bluffEnabled && isSeated && !iAmDefender && !me?.out && T.status === 'playing' && pairs.length > 0 && allDefended && myTurn;
   const res = T.lastResults;
+  const openingStatus = T.closeRequested ? 'Table closing' : list.length>=2 ? 'Ready to start' : 'Waiting for players';
+  const reviewSeconds = T.showdownAt ? Math.max(0,Math.ceil((T.showdownAt+5000-Date.now())/1000)) : 0;
   return React.createElement("div", {
     className: "card-game-room durak-room h-full w-full flex flex-col bg-slate-950 font-sans overflow-hidden select-none",
     "aria-busy":game.busy,
     "data-god-view":godView,
+    "data-phase":T.status,
+    "data-watching":!isSeated,
     dir: "ltr",
     style: {
       background: 'radial-gradient(ellipse at 50% 0%, #1a2436 0%, #05070f 60%)'
     }
-  }, React.createElement("div", {
-    className: "h-14 bg-slate-900/80 backdrop-blur-md border-b border-white/5 flex justify-between items-center px-3 shrink-0 z-40"
-  }, React.createElement("div", {
-    className: "flex items-center gap-2"
-  }, React.createElement("button", {
-    onClick: handleLeave,
-    className: "px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:bg-rose-700 hover:text-white text-xs font-bold border border-white/10"
-  }, React.createElement("i", {
-    className: "fa-solid fa-door-open ml-1"
-  }), isSeated ? 'Stand up' : 'Leave'), isGod && React.createElement("button", {
-    onClick: () => setGodView(!godViewRequested),
-    'aria-label': 'GOD MODE',
-    'aria-pressed': godView,
-    className: `px-3 py-1.5 rounded-lg text-[10px] font-black border transition-all ${godView ? 'bg-purple-600 text-white border-purple-400 shadow-[0_0_12px_purple]' : 'bg-slate-800 text-purple-400 border-white/10'}`
-  }, React.createElement("i", {
-    className: "fa-solid fa-eye ml-1"
-  }), "GOD"), isSuperAdmin && ['setup', 'showdown'].includes(T.status) && React.createElement("button", {
-    onClick: handleAddBot,
-    className: "px-2.5 py-1.5 rounded-lg bg-slate-800 text-purple-300 text-[10px] font-black border border-white/10",
-    title: "Add bot"
-  }, React.createElement("i", {
-    className: "fa-solid fa-robot"
-  }))), React.createElement("div", {
-    className: "flex-1 min-w-0 flex flex-col items-center px-1"
-  }, React.createElement("span", {
-    className: "text-blue-300 font-black text-sm tracking-wider"
-  }, "Durak ", setts.variant === 'perevodnoy' ? '· Transfer' : ''), React.createElement("span", {
-    className: "text-slate-400 text-[10px] font-bold",
-    dir: "ltr"
-  }, setts.deckSize, " cards")), React.createElement("div", {
-    className: "flex items-center gap-2"
-  }, T.trumpSuit && T.status !== 'setup' && React.createElement("div", {
-    className: "bg-slate-950/80 border border-white/10 rounded-xl px-2.5 py-1 text-center"
-  }, React.createElement("span", {
-    className: "text-[9px] text-slate-400 font-bold block leading-none mb-0.5"
-  }, "Trump"), React.createElement("span", {
-    className: "font-black text-lg leading-none",
-    style: {
-      color: trumpCol,
-      textShadow: '0 0 8px rgba(255,255,255,0.2)'
-    }
-  }, T.trumpSuit)), React.createElement("div", {
-    className: "bg-slate-950/80 border border-amber-500/30 rounded-xl px-3 py-1 text-center"
-  }, React.createElement("span", {
-    className: "text-[9px] text-amber-300 font-bold block leading-none mb-0.5"
-  }, "POT"), React.createElement("span", {
-    className: "text-amber-400 font-black text-sm leading-none",
-    dir: "ltr"
-  }, formatShort(T.status === 'showdown' ? res?.pot || 0 : T.pot || 0))))), React.createElement("div", {
-    className: "card-game-playfield flex-1 relative flex items-center justify-center p-3 sm:p-5 min-h-0 pt-16"
-  }, T.status === 'playing' && React.createElement("div", {
-    className: "absolute top-1 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 sm:gap-4 bg-slate-950/85 border border-white/10 rounded-2xl px-4 py-1.5 backdrop-blur shadow-2xl"
-  }, React.createElement("div", {
-    className: "flex items-center gap-2"
-  }, React.createElement("span", {
-    className: "text-[9px] text-slate-400 font-bold"
-  }, "Trump"), T.trumpCard && (T.deck || []).length > 0 ? React.createElement("div", {
-    className: "relative",
-    style: {
-      width: '4.6rem',
-      height: '3.3rem'
-    }
-  }, React.createElement("div", {
-    className: "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 drop-shadow-xl"
-  }, React.createElement(PCard, {
-    card: T.trumpCard,
-    size: "lg"
-  }))) : React.createElement("span", {
-    className: "font-black text-4xl leading-none px-2 drop-shadow",
-    style: {
-      color: trumpCol
-    }
-  }, T.trumpSuit)), React.createElement("div", {
-    className: "w-px h-10 bg-white/10"
-  }), React.createElement("div", {
-    className: "flex items-center gap-2.5"
-  }, (T.deck || []).length > 0 && React.createElement("div", {
-    className: "relative w-9 shrink-0",
-    style: {
-      height: '3.3rem'
-    }
-  }, React.createElement("div", {
-    className: "w-9 card-back absolute inset-0",
-    style: {
-      height: '3.3rem'
-    }
-  }), React.createElement("div", {
-    className: "absolute inset-0 flex items-center justify-center"
-  }, React.createElement("span", {
-    className: "text-white font-black text-sm bg-black/60 rounded px-1 shadow"
-  }, (T.deck || []).length))), React.createElement("span", {
-    className: "text-[10px] text-slate-400 font-bold bg-black/40 px-2 py-1 rounded-full whitespace-nowrap"
-  }, "🗑 ", T.discard || 0))), React.createElement("div", {
-    className: "poker-table pt-flat w-full max-w-[440px] h-full max-h-[calc(100dvh-265px)] relative"
-  }, React.createElement("div", {
-    className: "pt-felt3d"
-  }), T.status === 'playing' && React.createElement("div", {
-    className: "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-wrap justify-center items-center gap-x-5 gap-y-4 w-[62%] z-10",
+  }, h('header',{className:'durak-header'},
+    h('button',{type:'button',className:'durak-back','aria-label':'Back to lobby',onClick:onLeave},'‹ Lobby'),
+    h('div',{className:'durak-table-title'},h('strong',null,setts.tableName||'Durak'),h('span',null,tableVariant)),
+    h('div',{className:'durak-header-tools'},isSeated&&h('button',{type:'button',onClick:handleLeave},'Stand up'),
+      isGod&&h('button',{type:'button','aria-label':'GOD MODE','aria-pressed':godView,onClick:()=>setGodView(!godViewRequested)},'GOD'),
+      isGod&&isSuperAdmin&&available&&['setup','showdown'].includes(T.status)&&h('button',{type:'button',onClick:handleAddBot,disabled:game.busy,'aria-label':'Add bot',title:'Add bot'},'+ Seat'))),
+    h('div',{className:'card-game-playfield durak-stage'
+  }, T.status==='playing' && h('div',{className:'durak-stock',dir:'ltr'},
+    h('span',null,'Trump ',h('b',{className:'durak-trump-card'},T.trumpCard&&T.deck.length?T.trumpCard.val:'',T.trumpSuit||'—')),
+    h('span',null,'Stock ',h('b',null,T.deck.length)),h('span',null,'Discard ',h('b',null,T.discard||0)),
+    h('span',null,'Pot ',h('b',null,formatShort(T.pot||0)))),
+    h('div',{className:'durak-felt','aria-label':'Durak table','data-capacity':cap},h('div',{className:'durak-felt-art','aria-hidden':true}),
+    (T.status==='setup'||resHide&&T.status==='showdown') && h('div',{className:'durak-center'},
+      h('img',{src:'assets/brand/login-wordmark-v336.webp',alt:'POKERTEN',width:1100,height:367}),
+      h('strong',{role:'status'},T.status==='setup'?openingStatus:((res?.winners||[]).join(', ')||'Hand complete'))),
+    Array.from({length:cap},(_,i)=>!occupied.has(i)&&h('div',{key:'open'+i,className:'durak-open-seat',style:seatPos(i),
+      'aria-label':'Open seat '+(i+1)},h('span',{'aria-hidden':true},'♧'),'Open seat')), T.status === 'playing' && React.createElement("div", {
+    className: "durak-battlefield", "data-pairs":pairs.length,
     dir: "ltr"
   }, pairs.map((x, i) => React.createElement("div", {
     key: i,
@@ -15226,15 +14960,12 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     size: "md"
   })))), pairs.length === 0 && React.createElement("span", {
     className: "text-emerald-200/20 font-black text-xs tracking-[0.25em] uppercase pointer-events-none"
-  }, "POKERTEN")), displayList.map((p, i) => {
+  }, h('img',{className:'durak-felt-logo',src:'assets/brand/login-wordmark-v336.webp',alt:'POKERTEN'}))), list.map(p => {
     const isMe = p.uid === user.uid;
     const isTurn = T.turnUid === p.uid && T.status === 'playing';
     const isAtt = T.attackerUid === p.uid && T.status === 'playing';
     const isDef = T.defenderUid === p.uid && T.status === 'playing';
-    const topSeat = parseFloat(seatPos(i).top) < 34;
-    const seatXv = parseFloat(seatPos(i).left);
-    const fanBelow = !isMe && (topSeat || seatXv <= 20 || seatXv >= 80);
-    const inX = -(seatXv - 50) / 50;
+    const topSeat = parseFloat(seatPos(p.seatIndex).top) < 34;
     const timerPct = isTurn ? Math.max(0, timeLeft / DURAK_TIME) : 0;
     const showAll = godView && !isMe;
     const oppFan = !isMe && !p.out && (p.cards || []).length > 0 && T.status === 'playing';
@@ -15242,9 +14973,9 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       key: p.uid,
       // a talking player's whole seat lifts above the bet stacks (z-35) —
       // the bubble's own z is trapped inside the seat's stacking context
-      className: "absolute " + (ch.bubbles[p.uid] ? "z-[60]" : "z-20"),
+      className: "durak-occupied-seat absolute " + (ch.bubbles[p.uid] ? "z-[60]" : "z-20"),
       style: {
-        ...seatPos(i),
+        ...seatPos(p.seatIndex),
         transform: 'translate(-50%, -50%)'
       }
     }, isTurn && React.createElement("div", {
@@ -15255,7 +14986,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       className: "chat-bubble"
     }, React.createElement("span", {
       className: "cb-text"
-    }, ch.bubbles[p.uid])), ch.gifts.filter(g => g.to === p.uid).map((g, gi) => React.createElement("div", {
+    }, h('strong',null,p.name,' · '),ch.bubbles[p.uid])), ch.gifts.filter(g => g.to === p.uid).map((g, gi) => React.createElement("div", {
       key: 'g' + gi,
       className: "gift-fx"
     }, g.giftE)), isAtt && !p.out && React.createElement("div", {
@@ -15265,7 +14996,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     }, "🛡 Defender"), p.out && React.createElement("div", {
       className: "action-badge badge-call"
     }, "✓ Done"), oppFan && !topSeat && React.createElement("div", {
-      className: "flex mb-[-8px] z-0",
+      className: "durak-opponent-fan flex mb-[-8px] z-0",
       dir: "ltr"
     }, (showAll ? p.cards : p.cards.slice(0, 6)).map((c, ci) => React.createElement("div", {
       key: ci,
@@ -15300,8 +15031,8 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     }, isMe ? 'You' : p.name), React.createElement("div", {
       className: "stack-capsule text-slate-200 font-black text-[10px]",
       dir: "ltr"
-    }, "🂠 ", (p.cards || []).length), oppFan && topSeat && React.createElement("div", {
-      className: "flex mt-1 z-20",
+    }, T.status==='playing' ? (p.cardCount??(p.cards||[]).length)+' cards' : 'Seated'), oppFan && topSeat && React.createElement("div", {
+      className: "durak-opponent-fan flex mt-1 z-20",
       dir: "ltr"
     }, (showAll ? p.cards : p.cards.slice(0, 6)).map((c, ci) => React.createElement("div", {
       key: ci,
@@ -15313,39 +15044,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       hidden: !showAll,
       size: "sm"
     }))))));
-  })), T.status === 'setup' && React.createElement("div", {
-    className: "absolute inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-  }, React.createElement("div", {
-    className: "card-game-dialog glass-panel rounded-3xl p-6 w-full max-w-sm text-center animate-pop-in border border-blue-500/40"
-  }, React.createElement("i", {
-    className: "fa-solid fa-chess-king text-4xl text-blue-400 mb-2"
-  }), React.createElement("h3", {
-    className: "text-xl font-black text-white mb-1"
-  }, "Waiting for players..."), React.createElement("p", {
-    className: "text-slate-400 text-xs font-bold mb-4",
-    dir: "ltr"
-  }, "Buy-in: ", formatMoney(setts.buyIn), " · ", Object.keys(players).length, "/", setts.maxPlayers || 6), React.createElement("div", {
-    className: "flex justify-center gap-3 mb-5 flex-wrap"
-  }, list.map(p => React.createElement("div", {
-    key: p.uid,
-    className: "flex flex-col items-center"
-  }, React.createElement("img", {
-    src: avatarUrl(p),
-    className: `w-12 h-12 rounded-xl bg-slate-800 border-2 ${p.isBot ? 'border-purple-500' : 'border-blue-500'}`
-  }), React.createElement("span", {
-    className: "text-[10px] text-white font-bold mt-1 max-w-[60px] truncate"
-  }, p.name)))), !isSeated && React.createElement("button", {
-    onClick: handleJoin,
-    className: "w-full bg-gradient-to-b from-blue-500 to-blue-700 hover:from-blue-400 text-white py-3.5 rounded-2xl font-black shadow-lg mb-2"
-  }, "Join (", formatMoney(setts.buyIn), ")"), (isHost || isSuperAdmin || isSeated) && Object.keys(players).length >= 2 && React.createElement("button", {
-    onClick: startGame,
-    className: "w-full bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 text-white py-3.5 rounded-2xl font-black shadow-lg mb-2"
-  }, React.createElement("i", {
-    className: "fa-solid fa-play ml-2"
-  }), "Start game"), isSuperAdmin && list.length<setts.maxPlayers && React.createElement("button",{onClick:handleAddBot,className:"w-full bg-slate-800 text-sky-200 py-3 rounded-xl mb-2"},"Add bot"), React.createElement("button", {
-    onClick: handleLeave,
-    className: "text-slate-400 hover:text-white text-xs font-bold underline"
-  }, "Back to lobby"))), T.status === 'showdown' && resHide && React.createElement('button',{onClick:()=>setResHide(false),className:'absolute bottom-16 left-1/2 -translate-x-1/2 z-[80] card-game-primary px-5 py-2'},'Results / next hand'), T.status === 'showdown' && res && !resHide && React.createElement("div", {
+  })), T.status === 'showdown' && resHide && React.createElement('button',{onClick:()=>setResHide(false),className:'absolute bottom-16 left-1/2 -translate-x-1/2 z-[80] card-game-primary px-5 py-2'},'Results / next hand'), T.status === 'showdown' && res && !resHide && React.createElement("div", {
     className: "absolute inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
   }, React.createElement("div", {
     className: "card-game-dialog glass-panel rounded-3xl p-6 w-full max-w-sm text-center animate-pop-in border border-amber-500/40"
@@ -15369,10 +15068,10 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     dir: "ltr"
   }, "+", formatMoney(res.winnerAmounts?.[i] ?? res.share))))), React.createElement("div", {
     className: "flex gap-3"
-  }, (isHost || isSuperAdmin || isSeated) && !tableState.tournamentId && Object.keys(players).length >= 2 && React.createElement("button", {
-    onClick: startGame,
+  }, (isHost || isSuperAdmin || isSeated) && !T.tournamentId && !T.tournament && !T.closeRequested && list.length >= 2 && React.createElement("button", {
+    type:'button', onClick:startGame, disabled:game.busy||reviewSeconds>0,
     className: "flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-xl font-black"
-  }, "New game"), !isSeated && list.length<setts.maxPlayers && React.createElement('button',{onClick:handleJoin,className:'card-game-primary px-4 py-2'},'Join next game'), isSeated && React.createElement("button", {
+  }, reviewSeconds>0?'New game in '+reviewSeconds+'s':'New game · '+formatMoney(setts.buyIn)), !me && available && React.createElement('button',{onClick:handleJoin,className:'card-game-primary px-4 py-2'},'Join next game'), isSeated && React.createElement("button", {
     onClick: () => {
       game.run('stay');
       setResHide(true);
@@ -15395,23 +15094,21 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     className: "card-game-dock shrink-0 bg-slate-900/95 backdrop-blur-md border-t border-white/5 px-3 pt-2 pb-3 z-40 min-h-[135px] flex flex-col justify-end gap-2"
   }, godView && T.status === 'playing' && T.deck.length > 0 && React.createElement('details',{className:'card-game-god-stock'},
     React.createElement('summary',null,'GOD · next draws (',T.deck.length,')'),
-    React.createElement('div',{className:'card-game-god-cards',dir:'ltr'},[...T.deck].reverse().map((card,i)=>React.createElement('div',{key:card.id,title:'Draw '+(i+1)},React.createElement(PCard,{card,size:'sm'}))))), !isSeated && T.status === 'playing' && React.createElement("div", {
-    className: "flex items-center justify-center gap-3 py-3"
-  }, React.createElement("span", {
-    className: "text-gold-400 text-xs font-black"
-  }, "👁 Spectating · game in progress"), onWaitNext ? React.createElement("button", {
-    onClick: leaveNextGame,
-    className: "bg-slate-800 hover:bg-slate-700 border border-sky-500/40 text-sky-200 px-4 py-2.5 rounded-xl font-black text-xs"
-  }, "🪑 In queue for the next game ✓ · tap to cancel") : React.createElement("button", {
-    onClick: joinNextGame,
-    className: "bg-gradient-to-b from-sky-500 to-sky-700 hover:from-sky-400 text-white px-5 py-2.5 rounded-xl font-black text-xs shadow-lg"
-  }, "🪑 Join the next game (", formatMoney(setts.buyIn), ")")), isSeated && T.status === 'playing' && !me.out && React.createElement("div", {
-    className: "flex justify-center",
+    React.createElement('div',{className:'card-game-god-cards',dir:'ltr'},[...T.deck].reverse().map((card,i)=>React.createElement('div',{key:card.id,title:'Draw '+(i+1)},React.createElement(PCard,{card,size:'sm'}))))), (T.status==='setup'||!isSeated)&&h('div',{className:'durak-observer-dock'},
+    h('div',{className:'durak-observer-caption'},h('strong',null,isSeated?'Your seat':'Spectating'),
+      h('span',null,list.length+'/'+cap+' players · Buy-in '+formatMoney(setts.buyIn))),
+    !isSeated&&!me&&(onWaitNext?h('button',{type:'button',onClick:leaveNextGame,disabled:game.busy},'Cancel waiting list'):
+      T.closeRequested?h('span',null,'Table closing'):
+      T.status==='playing'||!available?h('button',{type:'button',onClick:joinNextGame,disabled:game.busy},'Join next game'):
+      h('button',{type:'button',className:'card-game-primary',onClick:handleJoin,disabled:game.busy},'Take a seat · '+formatMoney(setts.buyIn))),
+    T.status==='setup'&&(isHost||isSuperAdmin||isSeated)&&list.length>=2&&!T.closeRequested&&h('button',{type:'button',className:'card-game-primary',onClick:startGame,disabled:game.busy},'Start game')),
+    isSeated && T.status === 'playing' && !me.out && React.createElement("div", {
+    className: "durak-hand",
     dir: "ltr"
   }, [...(me.cards || [])].sort((a, b) => (a.suit === T.trumpSuit ? 100 : 0) + a.v - ((b.suit === T.trumpSuit ? 100 : 0) + b.v)).map((c, ci) => {
     const clickable = canIDefend || canIAdd || canTransfer;
-    return React.createElement("div", {
-      key: c.id,
+    return React.createElement("button", {
+      key: c.id,type:'button',disabled:!clickable,'aria-label':'Play '+c.val+c.suit,
       onClick: () => {
         if (!clickable) return;
         playCard(user.uid, c.id, bluffMode && canBluff);
@@ -15427,7 +15124,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       size: "lg"
     }));
   })), React.createElement("div", {
-    className: "flex justify-center items-center gap-2.5 min-h-[44px]"
+    className: "durak-moves flex justify-center items-center gap-2.5 min-h-[44px]"
   }, T.status === 'playing' && !me?.out && isSeated ? React.createElement(React.Fragment, null, blindPending && React.createElement(React.Fragment, null, React.createElement("button", {
     onClick: () => challengeBlind(user.uid),
     className: "bg-gradient-to-b from-rose-500 to-rose-700 hover:from-rose-400 text-white px-6 py-3 rounded-xl font-black text-sm shadow-[0_0_15px_rgba(244,63,94,0.4)] active:scale-95 transition-transform"
@@ -15449,8 +15146,8 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
   }, blindPending ? '🎭 A face-down card was played! Doubt it (and flip it) or take it' : bluffMode && canBluff ? '🎭 Bluff mode active - tap any card to play it face-down' : canIDefend ? canTransfer ? 'Defend the cards, pass with a card of the same rank, or take' : 'Tap a card that beats the Attack, or take' : canIAdd ? pairs.length === 0 ? '⚔ You open - tap a card to attack' : 'You can add a card of a rank on the table' : T.turnUid ? `Waiting for ${players[T.turnUid]?.name || '...'}` : '')) : React.createElement("span", {
     className: "text-[11px] font-bold text-slate-500"
   }, T.status === 'playing' && me?.out ? '✓ You finished your cards - waiting for the game to end' : T.status === 'setup' ? '' : ''))), React.createElement("button", {
-    onClick: () => ch.setChatOpen(!ch.chatOpen),
-    className: "absolute bottom-[150px] left-3 z-[60] w-11 h-11 rounded-2xl glass-panel text-slate-300 hover:text-white shadow-xl"
+    type:'button','aria-label':'Table chat',onClick: () => ch.setChatOpen(!ch.chatOpen),
+    className: "durak-chat-trigger glass-panel"
   }, React.createElement("i", {
     className: "fa-solid fa-comment-dots"
   })), ch.chatOpen && React.createElement(ChatPanel, {
@@ -15458,7 +15155,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     meUid: user.uid,
     onSend: ch.sendChat,
     onClose: () => ch.setChatOpen(false),
-    className: "bottom-[150px] left-3",
+    className: "durak-chat-panel",
     targets: Object.values(players).filter(p => p.uid !== user.uid).map(p => ({
       uid: p.uid,
       name: p.name
@@ -15470,7 +15167,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     onToggleTableMute: ch.toggleTableMute
   }), React.createElement(HelpButton, {
     game: "durak",
-    cls: "bottom-[150px] right-3"
+    cls: "durak-help-trigger"
   }));
 }
 const SHOWDOWN_GRACE = 15;
@@ -15994,6 +15691,8 @@ function OFCTable({
   useEffect(() => setGodView(false), [user.uid]);
   const [showSeen, setShowSeen] = useState(false);
   const [drag, setDrag] = useState(null);
+  const pointer = useRef(null);
+  const suppressClick = useRef(false);
   const [rainbow, setRainbow] = useState(false);
   const [sortMode, setSortMode] = useState('rank');
   const prevFlC = useRef(0);
@@ -16004,24 +15703,43 @@ function OFCTable({
   const T = tableState || {};
   const setts = T.settings || {};
   const players = T.players || {};
-  const list = Object.values(players).sort((a, b) => (a.seatIndex || 0) - (b.seatIndex || 0));
+  const list = Object.values(players).filter(Boolean).sort((a, b) => (a.seatIndex || 0) - (b.seatIndex || 0));
   const me = players[user.uid];
-  const isSeated = !!me && !me.left;
+  const isSeated = !!me && !me.left && me.status !== 'left';
   const isHost = T.hostUid === user.uid;
   const isSuperAdmin = canManageGame(user,'ofc');
   const isGod = isGodUser(user);
-  const isMyTurn = T.status === 'playing' && T.turnUid === user.uid && !game.busy;
+  const isMyTurn = isSeated && T.status === 'playing' && T.turnUid === user.uid && !game.busy;
   const maxP = Number(setts.maxPlayers) || 2;
-  const aloneWithBots = isSeated && Object.values(players).filter(p => !p.isBot && p.uid !== user.uid).length === 0;
-  const canStart = isHost || isSuperAdmin || isSeated;
+  const seats = list.filter(p => !p.left && p.status !== 'left');
+  const inHand = list.filter(p => p.inHand !== false);
+  const sittingOut = T.status === 'playing' ? seats.filter(p => p.inHand === false) : [];
+  const ownBoard = isSeated && me.inHand !== false;
+  const funded = seats.filter(p => Number(p.stack) > 0).length;
+  const isTournament = !!(T.tournamentId || T.tournament);
+  const betweenHands = T.status === 'setup' || T.status === 'showdown';
+  const closing = !!(T.closeRequested || T.archived);
+  const canSit = betweenHands && !isTournament && !closing && !me && list.length < maxP;
+  const canAddPlayer = betweenHands && isGod && isSuperAdmin && !closing && list.length < maxP;
+  const canTopUp = betweenHands && !isTournament && !closing && isSeated && Number(me.stack) <= 0;
+  const canRefill = betweenHands && !isTournament && !closing && isGod && isSuperAdmin && seats.some(p => p.isBot && Number(p.stack) <= 0);
+  const canStartTournament = isTournament && betweenHands && !closing && (isHost || isSuperAdmin || isSeated) && funded >= 2;
+  const pointValue = formatMoney(Math.max(0.01, round2((Number(setts.stake) || 5) / 10)));
+  const phaseText = closing ? 'Table closing' : isTournament ? 'Tournament table' :
+    funded < 2 ? (seats.length > funded ? 'Waiting for two funded players' :
+      funded === 1 ? 'Waiting for a second player' : 'Starts automatically with two players') :
+    T.status === 'showdown' ? 'Next hand starts after review' : 'Starting hand…';
   const ch = useTableChat(tableState, tableDocId, user, 'ofc', showToast);
   useEffect(() => {
-    setResHide(false);
-  }, [tableState && tableState.status]);
+    setResHide(!isSeated);
+  }, [tableDocId, T.status, isSeated]);
   useEffect(() => {
     setStage({});
     setSelCard(null);
-  }, [T.turnUid, T.street, T.status]);
+    setDrag(null);
+    pointer.current = null;
+    suppressClick.current = false;
+  }, [tableDocId, T.handN, T.turnUid, T.street, T.status]);
 
   const placedCount = p => (p.top || []).length + (p.mid || []).length + (p.bot || []).length;
   const targetFor = (p, street) => p.flC ? 13 : 5 + 2 * street;
@@ -16103,42 +15821,30 @@ function OFCTable({
     setSelCard(null);
     playSnd('tile');
   };
-  const startDrag = (e, card) => {
-    if (!isMyTurn) return;
-    setSelCard(card.id);
-    setDrag({
-      id: card.id,
-      x: e.clientX,
-      y: e.clientY,
-      card
-    });
+  const startPointer = (e, card) => {
+    if (!isMyTurn || !e.isPrimary || e.button !== 0) return;
+    suppressClick.current = false;
+    pointer.current = {pointerId:e.pointerId, card, x:e.clientX, y:e.clientY, moved:false};
+    e.currentTarget.setPointerCapture(e.pointerId);
   };
-  useEffect(() => {
-    if (!drag) return;
-    const move = e => {
-      e.preventDefault();
-      setDrag(d => d ? {
-        ...d,
-        x: e.clientX,
-        y: e.clientY
-      } : d);
-    };
-    const up = e => {
-      const el = document.elementFromPoint(e.clientX, e.clientY);
-      const rowEl = el && el.closest ? el.closest('[data-ofc-row]') : null;
-      if (rowEl) placeInRow(drag.id, rowEl.getAttribute('data-ofc-row'));
-      setDrag(null);
-    };
-    window.addEventListener('pointermove', move, {
-      passive: false
-    });
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', () => setDrag(null));
-    return () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-    };
-  }, [drag && drag.id]);
+  const movePointer = e => {
+    const origin = pointer.current;
+    if (!origin || origin.pointerId !== e.pointerId) return;
+    if (!origin.moved && Math.hypot(e.clientX - origin.x, e.clientY - origin.y) < 6) return;
+    origin.moved = true;
+    setDrag({id: origin.card.id, card: origin.card, x:e.clientX, y:e.clientY});
+  };
+  const endPointer = e => {
+    const origin = pointer.current;
+    if (!origin || origin.pointerId !== e.pointerId) return;
+    pointer.current = null;
+    if (!origin.moved) return;
+    suppressClick.current = true;
+    setDrag(null);
+    if (e.type === 'pointercancel') return;
+    const row = document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-ofc-row]');
+    if (row) placeInRow(origin.card.id, row.dataset.ofcRow);
+  };
   useEffect(() => {
     const flc = me && me.flC || 0;
     if (flc > 0 && prevFlC.current === 0) {
@@ -16147,11 +15853,12 @@ function OFCTable({
     }
     prevFlC.current = flc;
   }, [me && me.flC]);
-  const handleJoin=()=>game.run('join'),handleAddBot=()=>game.run('addbot'),startGame=()=>game.run('start');
+  const handleJoin = () => canSit && game.run('join');
+  const handleAddBot = () => canAddPlayer && game.run('addbot');
   const doConfirm=async(uid,stage)=>{if(await game.run('confirm',{stage})){setStage({});setSelCard(null);playSnd('chip');}};
-  const handleLeave=async()=>{if(isSeated&&T.status==='playing'&&!window.confirm('Leaving now marks this hand as a foul. Your remaining stack returns when the hand finishes. Leave?'))return;if(!isSeated||await game.run('leave'))onLeave();};
-  const OCard = ({
-    c,
+  const handleLeave=async()=>{if(ownBoard&&T.status==='playing'&&!window.confirm('Leaving now marks this hand as a foul. Your remaining stack returns when the hand finishes. Leave?'))return;if(!isSeated||await game.run('leave'))onLeave();};
+  const renderCard = ({
+    key, c,
     sel,
     dim,
     onClick,
@@ -16160,7 +15867,7 @@ function OFCTable({
   }) => {
     const jk = c.v === 0;
     return React.createElement("div", {
-      onClick: onClick,
+      key, onClick,
       className: `relative ${tiny ? 'w-8 h-11 text-[11px] rounded gap-0' : 'w-11 h-[3.85rem] sm:w-14 sm:h-[4.9rem] text-base sm:text-lg rounded-lg gap-0.5'} ${jk ? 'bg-gradient-to-b from-amber-100 to-amber-200 border border-amber-400 ring-1 ring-amber-300/60 rounded-lg' : 'card-face'} ${wildResolved ? 'ring-2 ring-amber-400/80' : ''} shadow-md flex flex-col items-center justify-center font-black shrink-0 transition-transform ${sel ? '-translate-y-2 ring-2 ring-amber-400 border-amber-400' : ''} ${dim ? 'opacity-35' : ''} ${onClick ? 'cursor-pointer hover:-translate-y-1' : ''} ${jk ? 'text-amber-800' : c.suit === '♥' || c.suit === '♦' ? 'text-rose-600' : 'text-slate-900'}`
     }, wildResolved && React.createElement("span", {
       className: `absolute -top-1 -right-1 ${tiny ? 'text-[8px]' : 'text-[10px]'} leading-none bg-amber-400 text-amber-900 rounded-full px-1 font-black shadow`,
@@ -16178,12 +15885,11 @@ function OFCTable({
       size: "1.15em"
     }))));
   };
-  const Back = ({
-    tiny
-  }) => React.createElement("div", {
+  const renderBack = ({key,tiny}) => React.createElement("div", {
+    key,
     className: `${tiny ? 'w-8 h-11' : 'w-11 h-[3.85rem] sm:w-14 sm:h-[4.9rem]'} card-back shrink-0`
   });
-  const RowSlots = ({
+  const renderRow = ({
     p,
     row,
     size,
@@ -16194,31 +15900,22 @@ function OFCTable({
     const hidden = p.flC > 0 && T.status === 'playing' && !godView && p.uid !== user.uid;
     return React.createElement("div", {
       "data-ofc-row": mine ? row : undefined,
+      "data-public-row": mine ? undefined : {top:'Front',mid:'Middle',bot:'Back'}[row],
       className: `flex gap-1 justify-center ${mine && isMyTurn ? 'cursor-pointer rounded-lg' : ''} ${mine && drag ? 'ring-2 ring-teal-400/70 bg-teal-500/10' : ''}`,
-      onClick: mine && isMyTurn && selCard ? () => {
-        const total = placedRow.length + stagedHere.length;
-        if (total >= size) {
-          flashErr("The row is full");
-          return;
-        }
-        if (stagedCount >= needPlace && !stage[selCard]) {
-          flashErr(`You already placed ${needPlace}`);
-          return;
-        }
-        setStage({
-          ...stage,
-          [selCard]: row
-        });
-        setSelCard(null);
-        playSnd('tile');
-      } : null
+      role: mine && isMyTurn && selCard ? 'button' : undefined,
+      tabIndex: mine && isMyTurn && selCard ? 0 : undefined,
+      'aria-label': mine ? {top:'Front row',mid:'Middle row',bot:'Back row'}[row] : undefined,
+      onClick: mine && isMyTurn && selCard ? () => placeInRow(selCard,row) : undefined,
+      onKeyDown: mine && isMyTurn && selCard ? e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); placeInRow(selCard,row); }
+      } : undefined
     }, placedRow.map(c => {
-      if (hidden) return React.createElement(Back, {
+      if (hidden || c.hidden) return renderBack({
         key: c.id,
         tiny: !mine
       });
       const rz = (jokerViz[p.uid] || {})[c.id];
-      if (c.v === 0 && rz) return React.createElement(OCard, {
+      if (c.v === 0 && rz) return renderCard({
         key: c.id,
         c: {
           ...rz,
@@ -16227,17 +15924,21 @@ function OFCTable({
         tiny: !mine,
         wildResolved: true
       });
-      return React.createElement(OCard, {
+      return renderCard({
         key: c.id,
         c: c,
         tiny: !mine
       });
-    }), stagedHere.map(c => React.createElement(OCard, {
+    }), stagedHere.map(c => renderCard({
       key: c.id,
       c: c,
       sel: true,
       onClick: e => {
         e.stopPropagation();
+        if (selCard && selCard !== c.id) {
+          placeInRow(selCard,row);
+          return;
+        }
         const st = {
           ...stage
         };
@@ -16258,11 +15959,11 @@ function OFCTable({
       if (!c) return;
       if (c.v === 0) jokers++;else set.add(c.suit + c.v);
     };
-    list.forEach(p => {
+    inHand.forEach(p => {
       const hidden = p.flC > 0 && T.status === 'playing' && !godView && p.uid !== user.uid;
       if (!hidden) [...(p.top || []), ...(p.mid || []), ...(p.bot || [])].forEach(add);
     });
-    if (me) {
+    if (ownBoard) {
       (me.pending || []).forEach(add);
       (me.disc || []).forEach(add);
     }
@@ -16277,59 +15978,55 @@ function OFCTable({
   }, React.createElement("i", {
     className: "fa-solid fa-spinner fa-spin text-3xl"
   }));
-  return React.createElement("div", {
-    className: "card-game-room ofc-room h-full w-full flex flex-col bg-slate-950 font-sans overflow-hidden select-none",
-    "aria-busy":game.busy,
-    "data-god-view":godView,
-    dir: "ltr",
-    style: {
-      background: 'radial-gradient(ellipse at 50% 0%, #122a2a 0%, #05070f 60%)'
-    }
-  }, React.createElement("div", {
-    className: "min-h-[3.5rem] bg-slate-900/80 backdrop-blur-md border-b border-white/5 flex justify-between items-center gap-1.5 px-2 sm:px-3 py-1.5 shrink-0 z-40"
-  }, React.createElement("div", {
-    className: "flex items-center gap-1.5 sm:gap-2 flex-wrap shrink-0"
-  }, (() => {
-    const flLocked = false;
-    return React.createElement("button", {
-      onClick: handleLeave,
-      title: flLocked ? "Fantasyland locks folding until your chips run out" : '',
-      className: `px-3 py-1.5 rounded-lg text-xs font-bold border ${flLocked ? 'bg-slate-900 text-slate-500 border-fuchsia-500/30 cursor-not-allowed' : 'bg-slate-800 text-slate-300 hover:bg-rose-700 hover:text-white border-white/10'}`
-    }, React.createElement("i", {
-      className: `fa-solid ${flLocked ? 'fa-lock' : 'fa-door-open'} ml-1`
-    }), flLocked ? 'Fantasyland' : isSeated ? 'Stand up' : 'Leave');
-  })(), isSuperAdmin && ['setup', 'showdown'].includes(T.status) && React.createElement("button", {
-    onClick: handleAddBot,
-    className: "px-2.5 py-1.5 rounded-lg bg-slate-800 text-purple-300 text-[10px] font-black border border-white/10"
-  }, React.createElement("i", {
-    className: "fa-solid fa-robot"
-  })), isGod && React.createElement("button", {
-    onClick: () => setGodView(!godViewRequested),
-    'aria-label': 'GOD MODE',
-    'aria-pressed': godView,
-    className: `px-3 py-1.5 rounded-lg text-[10px] font-black border ${godView ? 'bg-purple-600 text-white border-purple-400' : 'bg-slate-800 text-purple-400 border-white/10'}`
-  }, React.createElement("i", {
-    className: "fa-solid fa-eye ml-1"
-  }), "GOD")), React.createElement("div", {
-    className: "flex-1 min-w-0 flex flex-col items-center px-1"
-  }, React.createElement("span", {
-    className: "text-teal-300 font-black text-xs sm:text-sm tracking-wider truncate max-w-full"
-  }, "Chinese Poker ", T.status === 'playing' ? `· round ${(T.street || 0) + 1}/5 · 🂠${(T.deck || []).length}` : ''), React.createElement("span", {
-    className: "text-slate-400 text-[9px] sm:text-[10px] font-bold truncate max-w-full",
-    dir: "ltr"
-  }, "Match ", formatMoney(Number(setts.stake) || 5), " · 1pt = ", formatMoney(Math.max(0.01, round2((Number(setts.stake) || 5) / 10))))), React.createElement("div", {
-    className: "bg-slate-950/80 border border-teal-500/30 rounded-xl px-2.5 sm:px-3 py-1 text-center shrink-0"
-  }, React.createElement("span", {
-    className: "text-[9px] text-teal-300 font-bold block leading-none mb-0.5"
-  }, "My Stack"), React.createElement("span", {
-    className: "text-teal-300 font-black text-sm leading-none",
-    dir: "ltr"
-  }, formatShort(me ? me.stack || 0 : 0)))), React.createElement("div", {
-    className: "ofc-playfield flex-1 relative min-h-0 flex flex-col p-2 gap-1.5 overflow-y-auto"
-  }, React.createElement("div", {
+  const h = React.createElement;
+  const heroSeat = isSeated ? Number(me.seatIndex || 0) : 0;
+  const orderedSeats = Array.from({length: maxP}, (_, index) => {
+    const railSeat = (index + heroSeat) % maxP;
+    return seats.find(p => Number(p.seatIndex || 0) === railSeat);
+  });
+  const statusLine = h('div', {className: 'ofc-phase-copy', role: 'status'},
+    h('strong', null, phaseText),
+    h('span', null, seats.length, ' / ', maxP, ' seats · Stack ', formatMoney(setts.buyIn)));
+  const joinButton = canSit && h('button', {type: 'button', className: 'card-game-primary ofc-sit', onClick: handleJoin, disabled: game.busy},
+    'Sit with stack ', formatMoney(setts.buyIn));
+  const topUpButton = canTopUp && h('button', {type: 'button', className: 'card-game-primary ofc-sit', onClick: () => game.run('topup'), disabled: game.busy},
+    'Add chips (', formatMoney(setts.buyIn), ')');
+  const tournamentStart = canStartTournament && h('button', {type: 'button', className: 'card-game-primary ofc-sit', onClick: () => game.run('start'), disabled: game.busy},
+    T.status === 'setup' ? 'Start game' : 'New match');
+  return h('div', {
+    className: 'card-game-room ofc-room h-full w-full flex flex-col overflow-hidden select-none',
+    'aria-busy': game.busy, 'data-god-view': godView, 'data-phase': T.status,
+    'data-observer': !isSeated, dir: 'ltr'
+  }, h('header', {className: 'ofc-mast'},
+    h('button', {type: 'button', 'aria-label':'Back to lobby', className: 'ofc-back', onClick: onLeave},
+      h('i', {className:'fa-solid fa-chevron-left', 'aria-hidden':true}), ' Lobby'),
+    h('div', {className:'ofc-title'},
+      h('h1', null, setts.tableName || 'Chinese Poker'),
+      h('p', null, 'Pineapple OFC · ', pointValue, ' / point')),
+    h('div', {className:'ofc-role'},
+      h('i', {className: isSeated ? 'fa-solid fa-coins' : 'fa-regular fa-eye', 'aria-hidden':true}),
+      h('span', null, isSeated ? 'My stack' : 'Watching'), isSeated && h('b', null, formatShort(me.stack || 0))),
+    (isSeated || isGod) && h('details', {className:'ofc-options'}, h('summary', {'aria-label':'Table options',title:'Table options'}, h('i', {className:'fa-solid fa-ellipsis', 'aria-hidden':true})),
+      h('div', null,
+        isGod && h('button', {type:'button','aria-label':'GOD MODE','aria-pressed':godView,onClick:()=>setGodView(!godViewRequested)}, 'GOD'),
+        canAddPlayer && h('button', {type:'button',onClick:handleAddBot,disabled:game.busy}, 'Add bot'),
+        canRefill && h('button', {type:'button',onClick:()=>game.run('refillbots'),disabled:game.busy}, 'Refill bot stacks'),
+        isSeated && h('button', {type:'button',onClick:handleLeave,disabled:game.busy}, 'Stand up')))),
+    h('main', {
+      className:'ofc-playfield flex-1 relative min-h-0 flex flex-col p-2 gap-1.5 overflow-y-auto',
+      'aria-label':'Chinese Poker table'
+    }, T.status === 'setup' && h('section', {className:'ofc-waiting-felt','aria-label':'Table seats','data-capacity':maxP},
+      h('div', {className:'ofc-felt-mark'}, h('img',{src:'assets/brand/login-wordmark-v336.webp', alt:'PokerTen'}), h('span',null,'Pineapple OFC')),
+      orderedSeats.map((p,index) => h('div',{key:index,className:'ofc-rail-seat','data-seat':index,'data-occupied':!!p},
+        p ? h('img',{src:avatarUrl(p),alt:''}) : h('span',{className:'ofc-vacancy','aria-hidden':true},h('i',{className:'fa-solid fa-chair'})),
+        h('strong',null,p ? p.name : 'Open seat'), p && h('span',{className:'ofc-rail-stack'},formatShort(p.stack || 0))))),
+    T.status !== 'setup' && h('div',{className:'ofc-hand-status'},h('i',{className:'fa-solid fa-layer-group','aria-hidden':true}),T.status === 'playing' ? 'Round ' + ((T.street || 0) + 1) + ' of 5' : 'Completed hand'),
+    sittingOut.length > 0 && h('p',{className:'ofc-sitting-out'},'Sitting out · ',sittingOut.map(p=>p.name).join(', ')),
+    T.status !== 'setup' && React.createElement("div", {
     className: "ofc-opponents flex justify-center gap-3 flex-wrap"
-  }, list.filter(p => p.uid !== user.uid).map(p => React.createElement("div", {
+  }, inHand.filter(p => !isSeated || p.uid !== user.uid).map(p => React.createElement("div", {
     key: p.uid,
+    "data-turn": T.status === 'playing' && T.turnUid === p.uid,
     className: `ofc-opponent bg-slate-900/70 rounded-2xl p-2 border relative ${T.turnUid === p.uid && T.status === 'playing' ? 'border-amber-400/70' : 'border-white/8'} ${p.left ? 'opacity-40' : ''}`
   }, ch.bubbles[p.uid] && React.createElement("div", {
     className: "chat-bubble"
@@ -16345,21 +16042,21 @@ function OFCTable({
   }, p.name), React.createElement("span", {
     className: "text-[9px] font-black text-emerald-300",
     dir: "ltr"
-  }, "💰", formatShort(p.stack || 0)), p.flC > 0 && React.createElement("span", {
+  }, formatShort(p.stack || 0)), p.flC > 0 && React.createElement("span", {
     className: "text-[8px] font-black text-fuchsia-300 border border-fuchsia-500/50 rounded-full px-1.5 bg-fuchsia-500/10"
   }, "🌈 Fantasy ", p.flC), T.turnUid === p.uid && T.status === 'playing' && React.createElement("span", {
     className: "text-amber-300 font-mono font-black text-[10px]"
-  }, timeLeft)), React.createElement("div", {
-    className: "space-y-1"
-  }, React.createElement(RowSlots, {
+  }, timeLeft, "s")), React.createElement("div", {
+    className: "ofc-public-rows space-y-1"
+  }, renderRow({
     p: p,
     row: "top",
     size: 3
-  }), React.createElement(RowSlots, {
+  }), renderRow({
     p: p,
     row: "mid",
     size: 5
-  }), React.createElement(RowSlots, {
+  }), renderRow({
     p: p,
     row: "bot",
     size: 5
@@ -16372,7 +16069,7 @@ function OFCTable({
   }, "👁 In hand:"), React.createElement("span", {
     className: "flex gap-0.5 flex-wrap",
     dir: "ltr"
-  }, p.pending.map(c => React.createElement(OCard, {
+  }, p.pending.map(c => renderCard({
     key: c.id,
     c: c,
     tiny: true
@@ -16383,7 +16080,7 @@ function OFCTable({
   }, "🗑 Discarded:"), React.createElement("span", {
     className: "flex gap-0.5 flex-wrap",
     dir: "ltr"
-  }, p.disc.map(c => React.createElement(OCard, {
+  }, p.disc.map(c => renderCard({
     key: c.id,
     c: c,
     tiny: true
@@ -16405,7 +16102,7 @@ function OFCTable({
       zIndex: 100000,
       pointerEvents: 'none'
     }
-  }, React.createElement(OCard, {
+  }, renderCard({
     c: drag.card,
     sel: true
   })), document.body), T.status === 'playing' && React.createElement("div", {
@@ -16441,7 +16138,7 @@ function OFCTable({
     className: `w-6 h-6 rounded flex items-center justify-center text-xs border ${i < seenSet.jokers ? 'bg-amber-500/25 border-amber-400/70 line-through' : 'bg-slate-950/70 border-white/8 opacity-40'}`
   }, "🃏")))), React.createElement("div", {
     className: "text-center text-[8px] text-slate-600 font-bold mt-1"
-  }, "Marked = already on the boards, in your hand, or in your discards"))), godView && isGod && godFutureOfc.length > 0 && React.createElement("div", {
+  }, isSeated ? "Shown on the boards, in your hand or in your discards" : "Cards shown on the table"))), godView && isGod && godFutureOfc.length > 0 && React.createElement("div", {
     className: "mb-2 mx-auto w-full max-w-md bg-purple-950/85 border border-purple-500/50 rounded-2xl p-2.5 backdrop-blur shadow-xl animate-fade-in"
   }, React.createElement("div", {
     className: "flex items-center gap-2 mb-1.5"
@@ -16453,12 +16150,12 @@ function OFCTable({
   }), "GOD · your upcoming cards (", godFutureOfc.length, ")")), React.createElement("div", {
     className: "flex flex-wrap gap-1 justify-center",
     dir: "ltr"
-  }, godFutureOfc.map((c, i) => React.createElement(OCard, {
+  }, godFutureOfc.map((c, i) => renderCard({
     key: i,
     c: c,
     tiny: true
-  })))), isSeated && React.createElement("div", {
-    className: `mt-auto bg-slate-900/80 rounded-3xl p-3 border ${isMyTurn ? 'border-teal-400/60 shadow-[0_0_25px_rgba(45,212,191,0.15)]' : 'border-white/8'}`
+  })))), T.status !== 'setup' && ownBoard && React.createElement("div", {
+    className: `ofc-own-board mt-auto bg-slate-900/80 rounded-3xl p-3 border ${isMyTurn ? 'border-teal-400/60 shadow-[0_0_25px_rgba(45,212,191,0.15)]' : 'border-white/8'}`
   }, React.createElement("div", {
     className: "flex items-center justify-center gap-2 mb-2 flex-wrap"
   }, React.createElement("span", {
@@ -16489,21 +16186,21 @@ function OFCTable({
       className: `ofc-hero-board space-y-1.5 mb-2 transition-transform ${me.flC > 0 ? 'ofc-fantasy-board' : ''}`
     }, React.createElement("div", {
       className: "flex items-center justify-center gap-2"
-    }, React.createElement(RowSlots, {
+    }, renderRow({
       p: me,
       row: "top",
       size: 3,
       mine: true
     }), lbl(tE, !!tE, true, foulTM)), React.createElement("div", {
       className: "flex items-center justify-center gap-2"
-    }, React.createElement(RowSlots, {
+    }, renderRow({
       p: me,
       row: "mid",
       size: 5,
       mine: true
     }), lbl(mE, !!mE, false, foulTM || foulMB)), React.createElement("div", {
       className: "flex items-center justify-center gap-2"
-    }, React.createElement(RowSlots, {
+    }, renderRow({
       p: me,
       row: "bot",
       size: 5,
@@ -16520,7 +16217,7 @@ function OFCTable({
   }), "Discarded (", (me.disc || []).length, ")"), React.createElement("div", {
     className: "flex gap-0.5 flex-wrap justify-center rounded-lg bg-slate-950/50 border border-white/10 px-1.5 py-1",
     dir: "ltr"
-  }, (me.disc || []).map(c => React.createElement(OCard, {
+  }, (me.disc || []).map(c => renderCard({
     key: c.id,
     c: c,
     tiny: true,
@@ -16548,17 +16245,22 @@ function OFCTable({
     }, "🎨 By color")), React.createElement("div", {
       className: "flex justify-center gap-1.5 flex-wrap mb-2",
       dir: "ltr"
-    }, sortedHand.map(c => React.createElement("div", {
+    }, sortedHand.map(c => React.createElement("button", {
       key: c.id,
-      onPointerDown: e => startDrag(e, c),
-      style: {
-        touchAction: 'none',
-        opacity: drag && drag.id === c.id ? 0.3 : 1
-      }
-    }, React.createElement(OCard, {
-      c: c,
-      sel: selCard === c.id,
-      onClick: () => setSelCard(selCard === c.id ? null : c.id)
+      type: 'button',
+      'aria-pressed': selCard === c.id,
+      'aria-label': c.v === 0 ? 'Select joker' : 'Select ' + ofcName(c.v) + ' ' + c.suit,
+      onPointerDown: e => startPointer(e, c),
+      onPointerMove: movePointer,
+      onPointerUp: endPointer,
+      onPointerCancel: endPointer,
+      onClick: e => {
+        if (suppressClick.current && e.detail !== 0) { suppressClick.current=false; return; }
+        setSelCard(current => current === c.id ? null : c.id);
+      },
+      style: {touchAction:'none', opacity:drag?.id === c.id ? 0.3 : 1}
+    }, renderCard({
+      c, sel: selCard === c.id
     }))), handCards.length === 0 && React.createElement("span", {
       className: "text-slate-600 text-[10px] font-bold py-3"
     }, "All cards placed")), React.createElement("div", {
@@ -16578,54 +16280,17 @@ function OFCTable({
     }), "Reset to hand"), T.street > 0 && !me.flC && React.createElement("span", {
       className: "text-[9px] text-slate-500 font-bold"
     }, "The third card was discarded")));
-  })()), T.status === 'setup' && React.createElement("div", {
-    className: "absolute inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-  }, React.createElement("div", {
-    className: "card-game-dialog glass-panel rounded-3xl p-6 w-full max-w-sm text-center animate-pop-in border border-teal-500/40"
-  }, React.createElement("i", {
-    className: "fa-solid fa-table-cells text-4xl text-teal-400 mb-2"
-  }), React.createElement("h3", {
-    className: "text-xl font-black text-white mb-1"
-  }, "Chinese Poker (OFC) - waiting"), React.createElement("p", {
-    className: "text-slate-400 text-xs font-bold mb-1",
-    dir: "ltr"
-  }, "Stack: ", formatMoney(setts.buyIn), " · Match: ", formatMoney(Number(setts.stake) || 5), " · ", list.length, "/", maxP), React.createElement("p", {
-    className: "text-[10px] text-slate-500 font-bold mb-4"
-  }, "3 rows (3/5/5) · Pineapple: get 3, place 2 · Foul = top row stronger than allowed · Royalties · progressive Fantasyland QQ+"), React.createElement("div", {
-    className: "flex justify-center gap-3 mb-5 flex-wrap"
-  }, list.map(p => React.createElement("div", {
-    key: p.uid,
-    className: "flex flex-col items-center"
-  }, React.createElement("img", {
-    src: avatarUrl(p),
-    className: `w-11 h-11 rounded-xl bg-slate-800 border-2 ${p.isBot ? 'border-purple-500' : 'border-teal-500'}`
-  }), React.createElement("span", {
-    className: "text-[10px] text-white font-bold mt-1 max-w-[64px] truncate"
-  }, p.name), p.flNext > 0 && React.createElement("span", {
-    className: "text-[8px] font-black text-fuchsia-300"
-  }, "🌈 Fantasy ", p.flNext)))), !isSeated && list.length < maxP && React.createElement("button", {
-    onClick: handleJoin,
-    className: "w-full bg-gradient-to-b from-teal-500 to-teal-700 hover:from-teal-400 text-white py-3.5 rounded-2xl font-black shadow-lg mb-2"
-  }, "Sit with stack ", formatMoney(setts.buyIn)), isSuperAdmin && list.length < maxP && React.createElement("button", {
-    onClick: handleAddBot,
-    className: "w-full bg-slate-800 hover:bg-slate-700 text-purple-300 py-2.5 rounded-xl font-bold text-sm border border-white/10 mb-2"
-  }, React.createElement("i", {
-    className: "fa-solid fa-robot ml-1"
-  }), "Add bot (", list.length, "/", maxP, ")"), canStart && list.length >= 2 && React.createElement("button", {
-    onClick: startGame,
-    className: "w-full bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 text-white py-3.5 rounded-2xl font-black shadow-lg mb-2"
-  }, React.createElement("i", {
-    className: "fa-solid fa-play ml-2"
-  }), "Start game"), me && me.stack<=0 && React.createElement("button", {onClick:()=>game.run('topup'),className:"card-game-primary"},"Add chips (",formatMoney(setts.buyIn),")"), React.createElement("button", {
-    onClick: handleLeave,
-    className: "text-slate-400 hover:text-white text-xs font-bold underline"
-  }, "Back to lobby"))), T.status === 'showdown' && resHide && React.createElement('button',{onClick:()=>setResHide(false),className:'absolute bottom-16 left-1/2 -translate-x-1/2 z-[80] card-game-primary px-5 py-2'},'Results / next hand'), T.status === 'showdown' && res && !resHide && (() => {
+  })()), betweenHands && h('footer', {className:'ofc-rail-dock'},
+    statusLine, h('div', {className:'ofc-dock-actions'}, joinButton, topUpButton, tournamentStart,
+      T.status === 'showdown' && res && resHide && h('button',{type:'button',onClick:()=>setResHide(false),className:'ofc-secondary'},'Results / next hand'))),
+    T.status === 'showdown' && res && !resHide && (() => {
     const rows = res.rows || [];
     const topPts = rows.length ? Math.max(...rows.map(r => r.pts)) : 0;
     return React.createElement("div", {
-      className: "absolute inset-0 z-[70] flex items-center justify-center p-2 pointer-events-none"
+      className: "ofc-result-wrap absolute inset-0 z-[70] flex items-center justify-center p-2 pointer-events-none"
     }, React.createElement("div", {
-      className: "pointer-events-auto rounded-3xl p-4 sm:p-5 w-full max-w-sm text-center animate-pop-in border-2 border-amber-400/40 shadow-[0_0_45px_rgba(251,191,36,0.25)]",
+      role: "dialog", "aria-label": "Hand results",
+      className: "ofc-result-sheet pointer-events-auto rounded-3xl p-4 sm:p-5 w-full max-w-sm text-center animate-pop-in border-2 border-amber-400/40 shadow-[0_0_45px_rgba(251,191,36,0.25)]",
       style: {
         background: 'radial-gradient(ellipse at 50% 0%, rgba(18,42,42,0.97) 0%, rgba(5,7,15,0.97) 70%)'
       }
@@ -16673,29 +16338,14 @@ function OFCTable({
         dir: "ltr"
       }, "💸 chips taken: ", formatMoney(-r.money)) : React.createElement("span", {
         className: "text-[9px] text-slate-500 font-bold"
-      }, r.isBot ? '🤖' : r.busted ? '💥 out of chips' : React.createElement("span", {
+      }, r.busted ? '💥 out of chips' : React.createElement("span", {
         dir: "ltr"
       }, "💰 stack ", formatMoney(r.stack)))));
-    })), React.createElement("div", {
-      className: "flex gap-2 flex-wrap"
-    }, canStart && list.length >= 2 && React.createElement("button", {
-      onClick: startGame,
-      className: "flex-1 bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-black"
-    }, "New match (", formatMoney(Number(setts.stake) || 5), ")"), isSeated && me.stack<=0 && React.createElement('button',{onClick:()=>game.run('topup'),className:'card-game-primary px-4 py-2'},'Add chips (',formatMoney(setts.buyIn),')'), isSuperAdmin && list.some(p=>p.isBot&&p.stack<=0) && React.createElement('button',{onClick:()=>game.run('refillbots'),className:'card-game-primary px-4 py-2'},'Refill bot stacks'), !isSeated && list.length<maxP && React.createElement('button',{onClick:handleJoin,className:'card-game-primary px-4 py-2'},'Join next hand'), isSeated && React.createElement("button", {
-      onClick: () => {
-        game.run('stay');
-        setResHide(true);
-      },
-      className: "flex-1 bg-slate-700 hover:bg-slate-600 text-white py-2.5 rounded-xl font-black border border-slate-500"
-    }, "Keep watching"), isSeated && React.createElement("button", {
-      onClick: handleLeave,
-      className: "flex-1 bg-slate-800 hover:bg-rose-900 text-slate-300 py-2.5 rounded-xl font-black border border-white/10"
-    }, "Stand up 🚪"), !isSeated && React.createElement("button", {
-      onClick: () => setResHide(true),
-      className: "flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 py-2.5 rounded-xl font-black border border-white/10"
-    }, "👁 Keep watching"))));
+    })), h('p', {className:'ofc-result-status'}, phaseText),
+      h('button', {type:'button', onClick:()=>setResHide(true), className:'ofc-secondary'}, 'Keep watching')));
   })()), React.createElement("button", {
     onClick: () => ch.setChatOpen(!ch.chatOpen),
+    "aria-label":"Table chat",
     className: "absolute bottom-4 left-3 z-[60] w-11 h-11 rounded-2xl glass-panel text-slate-300 hover:text-white shadow-xl"
   }, React.createElement("i", {
     className: "fa-solid fa-comment-dots"

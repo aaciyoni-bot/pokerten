@@ -55,6 +55,14 @@ test('screen, Excel and print use identical authorized rows across pages and fil
  assert.match(doc.querySelector('.cc-table').textContent,/Net due to club/);assert.match(doc.querySelector('.cc-table').textContent,/-90/);
  response=report('agent');await mount('agent-a','agent');await React.act(()=>find('Print report').click());
  assert.ok(!printed.includes('Other agency') && !printed.includes('Agency B'));
+ const dateInputs=doc.querySelectorAll('input[type=date]');
+ await React.act(()=>{dateInputs[0].value='2026-11-01';Simulate.change(dateInputs[0]);dateInputs[1].value='2026-11-02';Simulate.change(dateInputs[1]);});
+ const period={fromAt:Date.parse('2026-10-31T22:00:00Z'),toAt:Date.parse('2026-11-02T22:00:00Z')};
+ response={...report('agent'),readOnly:true,dateRange:period};
+ await React.act(()=>Simulate.submit(doc.querySelector('form[aria-label="Report date range"]')));
+ assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),{clubId:'demo',...period});
+ assert.match(doc.body.textContent,/2026-11-01 – 2026-11-02/);
+ await React.act(()=>find('Print report').click());assert.ok(printed.includes('Player 130'));
  response=report('player');await mount('agent-a','player');
  assert.match(doc.querySelector('[role=alert]').textContent,/manager or agent/);assert.equal(find('Export Excel'),undefined);
  await React.act(()=>root.unmount());dom.window.close();

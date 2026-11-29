@@ -218,6 +218,7 @@ global.ClubculationWorkbook={buildReport,downloadReport};
     const p = clubParts(n);
     return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
   };
+  const rangeDates = range => clubDay(range.fromAt) + " – " + clubDay(range.toAt - 1);
   function ReportDates({
     data,
     range,

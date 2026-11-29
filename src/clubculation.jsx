@@ -23,6 +23,7 @@ function clubDayStart(value,nextDay=false){
  return clubEpoch(Date.UTC(year,month-1,day+(nextDay?1:0)));
 }
 const clubDay=n=>{if(!Number.isFinite(n))return '';const p=clubParts(n);return `${p.year}-${String(p.month).padStart(2,'0')}-${String(p.day).padStart(2,'0')}`;};
+const rangeDates = range => clubDay(range.fromAt) + " – " + clubDay(range.toAt - 1);
 function ReportDates({data,range,onRange,onCurrent,busy}){
  const [from,setFrom]=useState(''),[to,setTo]=useState(''),[error,setError]=useState('');
  useEffect(()=>{if(range){setFrom(clubDay(range.fromAt));setTo(clubDay(range.toAt-1));}},[range?.fromAt,range?.toAt]);

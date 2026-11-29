@@ -246,7 +246,7 @@
     outline: none;
     overflow: visible;
     text-align: left;
-    translate: var(--plaque-shift,0px) 0 !important;
+    translate: var(--plaque-shift,0px) var(--plaque-lift,0px) !important;
 }
 .poker-room[data-table-finish] .poker-seat .poker-seat-plaque > .player-pod {
     grid-area: 1 / 1 / 3 / 2;
@@ -300,6 +300,20 @@
 .poker-room[data-table-finish] .poker-seat[data-active-turn] .poker-seat-plaque > .poker-stack-amount[data-wide-stack] {grid-column:2 / -1}
 
 .poker-room[data-table-finish]:not([data-iphone]):not([data-desktop-client]) .poker-seat-hero {translate: 0 -34px}
+/* Enlarge the photo within its seat grid, keeping the clock and balance in
+   their own columns. Compact vertical padding keeps the fan close to the rail. */
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat {
+    --portrait-size: clamp(30px,8cqw,32px);
+    --plaque-width: clamp(96px,26.2cqw,146px);
+}
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat-hero {
+    --portrait-size: 36px;
+    --plaque-width: clamp(121px,33cqw,158px);
+}
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat .poker-seat-plaque {
+    min-height: calc(var(--portrait-size) + 4px);
+    padding-block: 1px !important;
+}
 /* A rotated fan extends below its box. Leave room for the outer card corners. */
 .poker-room[data-table-finish][data-desktop-client] .poker-seat-hero .poker-own-fan {
     left: 50% !important;
@@ -312,8 +326,12 @@
 }
 @media (max-width: 520px) {
     .poker-room[data-table-finish] .poker-table:is([data-seat-count="8"],[data-seat-count="9"]) .poker-seat:not(.poker-seat-hero) {
-        --plaque-width: clamp(80px,21.5cqw,94px);
-        --portrait-size: 22px;
+        --portrait-size: 30px;
+        --plaque-width: clamp(80px,23.6cqw,102px);
+    }
+    .poker-room[data-table-finish]:not([data-desktop-client]) .poker-table:is([data-seat-count="8"],[data-seat-count="9"]) .poker-seat:not(.poker-seat-hero) .poker-seat-plaque {
+        min-height: 32px;
+        padding-block: 0 !important;
     }
     .poker-room[data-table-finish] .poker-table:is([data-seat-count="8"],[data-seat-count="9"]) .poker-community {max-width: 42%}
 }
@@ -402,8 +420,13 @@
 .poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat-hero:not([data-cards-spread="true"]):not([data-hand-layout="rows"]) {
     --poker-fan-width: clamp(30px, 9.9cqw, 50px);
 }
-.poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat-hero:is([data-hole-count="4"],[data-hole-count="5"],[data-hole-count="6"],[data-hole-count="7"]):not([data-hand-layout="rows"]) {
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-table[data-omaha-fan] .poker-seat-hero:not([data-hand-layout="rows"]) {
     --poker-fan-step: .46;
+}
+/* A common pivot below the card stock gives the Omaha cards a shallow arc.
+   The two-card Texas layout continues to use its original pivot. */
+.poker-room[data-table-finish] .poker-table[data-omaha-fan] .poker-hole-cards:not([data-hand-layout="rows"]) > span.inline-block {
+    transform-origin: 50% 124% !important;
 }
 .poker-room[data-table-finish]:not([data-desktop-client]) .poker-seat-hero:not([data-cards-spread="true"]) .poker-own-fan:not([data-hand-layout="rows"]) {
     left: 50% !important;

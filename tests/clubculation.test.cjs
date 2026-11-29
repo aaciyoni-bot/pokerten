@@ -1,0 +1,61 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {JSDOM}=require('./ui/node_modules/jsdom');
+const React=require('./ui/node_modules/react');
+const {Simulate}=require('./ui/node_modules/react-dom/test-utils');
+const {englishEntry}=require('../scripts/locales/english.cjs');
+const release=require('../assets/release.json');
+const dom=new JSDOM('<body><div id="root"></div></body>',{url:'https://pokerten.test',runScripts:'outside-only'});
+const w=dom.window;
+Object.assign(global,{window:w,document:w.document,IS_REACT_ACT_ENVIRONMENT:true});
+Object.assign(w,{React,Blob,TextEncoder});
+const root=require('./ui/node_modules/react-dom/client').createRoot(w.document.getElementById('root'));
+w.eval(fs.readFileSync(require.resolve('../assets/js/clubculation.js'),'utf8'));
+const doc=w.document, find=text=>[...doc.querySelectorAll('button')].find(b=>b.textContent===text);
+const current={id:'current',status:'open',startAt:1710000000000},closed={id:'previous',status:'closed',startAt:1705000000000,endAt:1710000000000};
+function report(role,cycle=current){
+  const list=Array.from({length:31},(_,i)=>({uid:'uid'+i,name:'Player '+(100+i),agentUid:'agent-a',result:10100+i,rake:12,recordedHands:i+1,chips:13000}));
+  if(role==='owner')list.push({uid:'right',name:'Other agency',agentUid:'agent-b',result:100,rake:50,chips:400});
+  const a={uid:'agent-a',name:'Agency A',commission:1200,toClub:-9000};
+  return {role,legacy:true,supportsDateRange:true,currentCycleId:current.id,cycles:[current,closed],cycle,
+    legacyReport:{asOf:1710000001000,players:list,agents:role==='owner'?[a,{uid:'agent-b',name:'Agency B',commission:200,toClub:350}]:[a]}};
+}
+test('management routes the authenticated club into the POKERTEN edition',()=>{
+ require('node:child_process').execFileSync(process.execPath,[require.resolve('../scripts/build-clubculation.cjs'),'--check']);
+ const raw=fs.readFileSync(require.resolve('../index.html'),'utf8'),html=englishEntry(raw,release.version);
+ assert.match(html,/canOpenBackoffice\(user\)&&onClubculation/);
+ assert.match(html,/canOpenBackoffice\(effUser\) \? React.createElement\(window.PokerClubculation.Office/);
+ assert.ok(html.includes('clubId:activeClub.id') && html.includes('openClubReports.current'));
+ assert.equal(englishEntry(html,release.version),html);
+ const office=fs.readFileSync(require.resolve('../assets/js/clubculation.js'),'utf8');
+ assert.deepEqual([...new Set(Array.from(office.matchAll(/call\('([^']+)'/g),m=>m[1]))],['pkSettlementReport']);
+ assert.doesNotMatch(office,/\b(?:updateDoc|addDoc|setDoc|deleteDoc|runTransaction)\b/);
+ assert.ok(fs.readFileSync(require.resolve('../backoffice.html'),'utf8').includes('/?workspace=clubculation'));
+});
+test('screen, Excel and print use identical authorized rows across pages and filters',async()=>{
+ let response=report('owner'),calls=[],downloaded,printed,printing=false;
+ const call=async(name,args)=>{assert.equal(name,'pkSettlementReport');calls.push(args);return response;};
+ const mount=async(uid,role,club='demo')=>React.act(async()=>root.render(React.createElement(w.PokerClubculation.Office,{key:uid+role+club,user:{uid,role},clubId:club,clubName:'Demo club',call,onBack(){}})));
+ w.URL.createObjectURL=b=>{downloaded=b;return 'blob:test';};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=()=>{};
+ const append=doc.body.appendChild.bind(doc.body);
+ doc.body.appendChild=node=>{const ret=append(node);if(node.tagName==='IFRAME'){node.contentWindow.focus=()=>{};node.contentWindow.print=()=>{printing=true;printed=node.contentDocument.body.textContent;node.contentWindow.dispatchEvent(new w.Event('afterprint'));};}return ret;};
+ await mount('owner','manager');
+ assert.equal(JSON.stringify(calls[0]),JSON.stringify({clubId:'demo'}));assert.equal(doc.querySelectorAll('.cc-table tbody tr').length,25);
+ await React.act(()=>find('Print report').click());assert.ok(printing && printed.includes('Player 130') && printed.includes('Other agency'));
+ const input=doc.querySelector('.cc-tools input');
+ await React.act(()=>{input.value='Other agency';Simulate.change(input);});
+ assert.equal(doc.querySelectorAll('.cc-table tbody tr').length,1);
+ await React.act(()=>find('Export Excel').click());assert.ok(downloaded);
+ const bytes=Buffer.from(await downloaded.arrayBuffer());assert.equal(bytes.readUInt32LE(),0x04034b50);
+ assert.ok(bytes.includes(Buffer.from('Other agency')) && !bytes.includes(Buffer.from('Player 130')));
+ await React.act(()=>find('Print report').click());assert.ok(printed.includes('Other agency')&&!printed.includes('Player 130'));
+ const selector=doc.querySelector('.cc-tools select');await React.act(()=>{selector.value='Agents';Simulate.change(selector);});
+ assert.match(doc.querySelector('.cc-table').textContent,/Net due to club/);assert.match(doc.querySelector('.cc-table').textContent,/-90/);
+ response=report('agent');await mount('agent-a','agent');await React.act(()=>find('Print report').click());
+ assert.ok(!printed.includes('Other agency') && !printed.includes('Agency B'));
+ response=report('player');await mount('agent-a','player');
+ assert.match(doc.querySelector('[role=alert]').textContent,/manager or agent/);assert.equal(find('Export Excel'),undefined);
+ await React.act(()=>root.unmount());dom.window.close();
+});

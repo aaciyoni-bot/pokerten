@@ -6,6 +6,7 @@ function clearLanguagePreference(){
 }
 
 function englishEntry(html,version){
+  html=require('./clubculation.cjs').clubculationEntry(html,version);
   html=require('./launch.cjs').applyLaunch(html);
   html=require('../card-presentation.cjs').applyCardPresentation(html);
   html=html.replace(/(<meta name="app-version" content=")\d+(")/,(_,open,close)=>open+version+close)

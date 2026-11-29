@@ -48,7 +48,7 @@ function createCallable({onCall, HttpsError, db, isGodAuth, CALL_OPTS}) {
     if (request.data?.mode === 'access') {
       return {uid:request.auth.uid,god:isGodAuth(request.auth),oversight:require('./pokerAuthority').root(request)};
     }
-    if (!isGodAuth(request.auth)) throw new HttpsError("permission-denied", "GOD access required");
+    if (!isGodAuth(request.auth)) throw new HttpsError("permission-denied", "Not allowed");
     if (request.data?.mode === 'watch') return readPublicTables(db(),request.data,HttpsError);
     const {clubId, tableIds} = request.data || {};
     const validId = value => typeof value === "string" && value.length > 0 && value.length <= 200 && !value.includes("/");
@@ -60,6 +60,7 @@ function createCallable({onCall, HttpsError, db, isGodAuth, CALL_OPTS}) {
     const tournamentMode=request.data?.mode==='tournaments';
     const snaps = await db().getAll(...ids.map(id => db().collection(tournamentMode?'tournaments':'tables').doc(id)));
     const tables = [];
+    const cardTables=[];
     snaps.forEach((snap, index) => {
       if (!snap.exists) return;
       const table = snap.data();
@@ -70,9 +71,21 @@ function createCallable({onCall, HttpsError, db, isGodAuth, CALL_OPTS}) {
         tables.push(summarize(ids[index],{players}));
       }else{
         if(!["poker", "durak", "ofc"].includes(table.type))return;
-        tables.push(summarize(ids[index], table));
+        if(table.authorityVersion===2&&table.cardGameVersion===1&&table.type!=='poker'){
+          cardTables.push({id:ids[index],key:summarize(ids[index],table).occupancyKey});
+        }else tables.push(summarize(ids[index], table));
       }
     });
+    if(cardTables.length){
+      const store=db();
+      const docs=await store.getAll(...cardTables.map(({id})=>store.doc('tables/'+id+'/priv/_engine')),
+        {fieldMask:['clubId','seatCounts']});
+      docs.forEach((snap,index)=>{
+        const data=snap.exists?snap.data():null,expected=cardTables[index],counts=data?.seatCounts;
+        if(data?.clubId===clubId&&counts?.tableId===expected.id&&counts.occupancyKey===expected.key)
+          tables.push(require('./pokerPlayerView').fields(counts,'tableId seated humans bots unknown occupancyKey'));
+      });
+    }
     return {tables};
   });
 }

@@ -49,3 +49,30 @@ test('A six-seat Durak deal with no stock publishes the trump suit and keeps the
  assert.ok(!JSON.stringify(pub).includes('"id":"'+last.id+'"'));assert.ok(C.personal(t,owner.uid).cards.some(c=>c.id===last.id));
  const short=table('durak',2);C.begin(short,1000);assert.deepEqual(C.publish(short).trumpCard,short.deck[0]);
 });
+
+test('A new OFC hand clears old boards and discards for sitting-out players and keeps earned Fantasyland',()=>{
+ const t=table('ofc',3),sit=t.players.u2;
+ Object.assign(sit,{stack:0,flNext:14,top:[{id:'oldTop'}],pending:[{id:'oldDraw'}],disc:[{id:'oldDiscard'}]});
+ C.begin(t,1);
+ assert.equal(sit.inHand,false);assert.equal(sit.flNext,14);
+ for(const field of ['top','mid','bot','disc','pending'])assert.deepEqual(sit[field],[]);
+ assert.deepEqual(C.personal(t,sit.uid),{seq:t.seq,handN:t.handN});
+ assert.ok(!JSON.stringify(C.publish(t)).includes('oldDraw'));
+});
+
+test('Public identity references stay consistent, privileged markers and private sponsorship stay server-side',()=>{
+ const id='bot_0123456789abcdef01234567',sponsor='private-sponsor',V=require('../cardGameView');
+ for(const type of ['ofc','durak']){
+  const t=table(type,2);t.players[id]={...t.players.u0,uid:id,avatarSeed:id,fundingUid:sponsor,internalAction:'private-marker'};delete t.players.u0;
+  const p=t.players[id];t.turnUid=id;t.hostUid=id;t.attackerUid=id;t.defenderUid=id;t.passed=[id];t.finishOrder=[id];
+  t.pairs=[{a:{id:'4',v:4,suit:'♣'},by:id}];t.waitlist=[{uid:id,isBot:true}];t.chat=[{uid:'u1',to:id,text:'Hello',isBot:true}];
+  t.lastResults={rows:[{uid:id,name:p.name,isBot:true,hands:null}],privateMarker:sponsor};
+  const v=C.publish(t),publicId=V.seatId(id);assert.notEqual(publicId,id);assert.equal(v.players[publicId].uid,publicId);
+  for(const key of ['turnUid','hostUid','attackerUid','defenderUid'])assert.equal(v[key],publicId);
+  for(const got of [v.waitlist[0].uid,v.chat[0].to,v.lastResults.rows[0].uid,v.players[publicId].avatarSeed])assert.equal(got,publicId);
+  if(type==='durak')assert.equal(v.pairs[0].by,publicId);
+  assert.doesNotMatch(JSON.stringify(v),/isBot|fundingUid|bot_012|private-sponsor|private-marker/);
+  const privatePlayers=V.privilegedPlayers(t.players);assert.equal(privatePlayers[publicId].isBot,true);
+  assert.equal(t.players[id].fundingUid,sponsor);
+ }
+});

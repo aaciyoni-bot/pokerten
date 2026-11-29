@@ -71,6 +71,66 @@ body.poker-theme #root .club-lobby .card-lobby-watch {grid-area:2/3;align-self:c
 }
 
 @container (max-width:480px) {
-  .durak-room[data-god-view="false"] .durak-felt:is([data-capacity="5"],[data-capacity="6"]) .durak-opponent-fan {display:none}
-  .durak-room[data-god-view="true"] .durak-felt:is([data-capacity="5"],[data-capacity="6"]) .durak-opponent-fan {max-width:22cqw;overflow-x:auto;margin:0}
+  .durak-felt:is([data-capacity="5"],[data-capacity="6"]) .durak-opponent-fan:not(.durak-face-up) {display:none}
+  .durak-felt:is([data-capacity="5"],[data-capacity="6"]) .durak-face-up {max-width:22cqw;overflow-x:auto;margin:0}
+}
+
+/* The reference lobby sets the surface at ID specificity, after the game palette.
+   Carry the same existing variant colors through the whole selectable row. */
+body.poker-theme #root .club-lobby .tbl-row.reference-table-row.card-lobby-row[data-lobby-game] {
+  background:linear-gradient(105deg,color-mix(in srgb,var(--lobby-accent) 31%,#09151e),color-mix(in srgb,var(--lobby-accent) 12%,#09151e))!important;
+  border:1px solid color-mix(in srgb,var(--lobby-accent) 50%,#354550)!important;
+  border-left:5px solid var(--lobby-accent)!important;
+}
+.card-lobby-row .card-lobby-variant {color:var(--lobby-accent);font-size:clamp(14px,2vw,17px);font-weight:800;line-height:1.25}
+.card-lobby-row .card-lobby-name {font-size:14px;font-weight:650;color:#f1f5f9;overflow-wrap:anywhere}
+.card-lobby-row .card-lobby-state {margin-inline-start:auto}
+body.poker-theme #root .club-lobby .blue-game-picker [data-club-game="durak"] {--picker-color:#bab0ff}
+body.poker-theme #root .club-lobby .blue-game-picker [data-club-game="ofc"] {--picker-color:#62e6cf}
+body.poker-theme #root .club-lobby .blue-game-picker :is([data-club-game="ofc"],[data-club-game="durak"]) {
+  border-color:color-mix(in srgb,var(--picker-color) 60%,#263844)!important;
+}
+body.poker-theme #root .club-lobby .blue-game-picker :is([data-club-game="ofc"],[data-club-game="durak"]):not(.active) .gs-ico {color:var(--picker-color)!important}
+body.poker-theme #root .club-lobby .blue-game-picker :is([data-club-game="ofc"],[data-club-game="durak"]).active {
+  color:#071521!important;background:var(--picker-color)!important;
+}
+
+/* Reserve a separate strip for each attack index when a defence covers it. */
+.durak-battlefield {
+  --battle-card:clamp(37px,10cqw,55px);--defence-offset:calc(var(--battle-card)*.78);
+  gap:clamp(4px,1.3cqh,12px) clamp(3px,1.2cqw,12px);
+}
+.durak-battlefield>div {width:calc(var(--battle-card) + var(--defence-offset))!important;height:calc(var(--battle-card)*1.68)!important}
+.durak-battlefield :is(.card-face,.card-back) {width:var(--battle-card)!important;height:calc(var(--battle-card)*1.43)!important}
+.durak-cover-card {left:var(--defence-offset);top:calc(var(--battle-card)*.2);transform:rotate(3deg)}
+.durak-room .durak-hand .card-face {width:50px!important;height:70px!important}
+.durak-room :is(.durak-hand,.durak-battlefield) .card-face {container-type:inline-size}
+.durak-room :is(.durak-hand,.durak-battlefield) .poker-card-index {
+  inset:4% auto auto 4%!important;align-items:flex-start!important;gap:1px;line-height:.95!important;
+}
+.durak-room :is(.durak-hand,.durak-battlefield) .poker-card-index>span:first-child {
+  font:800 70cqw/.95 Arial,sans-serif!important;letter-spacing:-.055em!important;
+}
+.durak-room :is(.durak-hand,.durak-battlefield) .poker-card-index svg {width:57cqw!important;height:57cqw!important;display:block}
+.durak-room :is(.durak-hand,.durak-battlefield) .card-face[data-card-rank="10"] .poker-card-index>span:first-child {font-size:68cqw!important}
+.durak-room :is(.durak-hand,.durak-battlefield) .poker-card-index--reverse {display:none}
+@container (max-width:480px) {
+  .durak-battlefield:not([data-pairs="0"],[data-pairs="1"]) {grid-template-columns:repeat(2,max-content)}
+}
+@media(max-width:500px) and (min-height:580px) {
+  .durak-room .durak-hand[data-long-hand="true"] {
+    display:grid;grid-template-columns:repeat(var(--hand-columns),40px);gap:3px 0;
+    padding:4px 12px 4px 2px;justify-content:safe center;
+  }
+  .durak-hand[data-long-hand="true"]>button {margin-left:0!important;width:max-content}
+}
+
+@container (max-width:365px) and (max-height:480px) {
+  .durak-felt[data-packed="true"] .durak-occupied-seat[data-rail="top"] {top:14%!important}
+  .durak-felt[data-packed="true"] .durak-occupied-seat[data-rail="bottom"] {top:87%!important}
+  .durak-felt[data-packed="true"] [data-rail="left"] .action-badge {margin-left:-6px;padding-inline:5px!important}
+  .durak-felt[data-packed="true"] [data-rail="right"] .action-badge {margin-left:6px;padding-inline:5px!important}
+  .durak-felt[data-packed="true"] .durak-occupied-seat:is([data-rail="top"],[data-rail="bottom"]) .action-badge {
+    inset:42% auto auto calc(100% + 2px)!important;transform:translateY(-50%)!important;white-space:nowrap
+  }
 }

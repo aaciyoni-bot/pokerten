@@ -6,7 +6,7 @@ global.window=w;global.document=w.document;Object.defineProperty(global,'navigat
 const React=require('react'),ReactDOM={...require('react-dom'),...require('react-dom/client')};w.React=React;w.ReactDOM=ReactDOM;w.PokerRuntime=require('../../assets/js/poker-runtime');w.PokerTournament=require('../../assets/js/poker-tournament');w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
 const calls=[],writes=[],errors=[],watchers=new Map();let state,privateState,peekState,failNext=false;
 const forbidden=async()=>{writes.push(1);throw new Error('Client writes forbidden');};
-w.fb={db:{},auth:{currentUser:{uid:'owner',email:'owner@example.test'}},fx:async(name,args)=>{if(name==='pkClubDirectory')return{accounting:{players:{}}};calls.push({name,args});if(name==='pkCardPeek')return peekState;if(failNext){failNext=false;throw new Error('Insufficient balance');}return{tableId:'new-table',ok:true};},updateDoc:forbidden,addDoc:forbidden,setDoc:forbidden,runTransaction:forbidden,getDocs:async()=>({docs:[]}),getDoc:async()=>({exists:()=>false}),doc:(db,...p)=>p.join('/'),collection:()=>({}),query:()=>({}),where:()=>({}),onSnapshot:(ref,cb)=>{watchers.set(ref,cb);queueMicrotask(()=>cb({id:'table',exists:()=>true,data:()=>ref.includes('/priv/')?privateState:state}));return()=>watchers.delete(ref);}};
+w.fb={db:{},auth:{currentUser:{uid:'owner',email:'owner@example.test'}},fx:async(name,args)=>{if(name==='pkClubDirectory')return{accounting:{players:{}}};calls.push({name,args});if(name==='pkCardPeek')return peekState;if(failNext){failNext=false;throw new Error('Insufficient balance');}return{tableId:'new-table',ok:true};},updateDoc:forbidden,addDoc:forbidden,setDoc:forbidden,runTransaction:forbidden,getDocs:async()=>({docs:[]}),getDoc:async()=>({exists:()=>false}),doc:(db,...p)=>p.join('/'),collection:()=>({}),query:()=>({}),where:()=>({}),onSnapshot:(ref,options,listener)=>{const cb=typeof options==='function'?options:listener;watchers.set(ref,cb);queueMicrotask(()=>cb({id:'table',exists:()=>true,data:()=>ref.includes('/priv/')?privateState:state}));return()=>watchers.delete(ref);}};
 const html=fs.readFileSync(require.resolve('../../index.html'),'utf8'),script=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].find(m=>m[1].includes('function LobbyView('))[1].replace(/const root = ReactDOM.createRoot[\s\S]*$/,'window.CardsTest={DurakTable,OFCTable,LobbyView};');require('../god-session-fixture.cjs').mockComponentGrant(w.fb);w.eval(script);
 const root=ReactDOM.createRoot(w.document.getElementById('root')),user={uid:'owner',username:'Owner',role:'club_owner',status:'approved',balance:1000},toast=(m,type)=>errors.push({m,type});
 const buttons=text=>[...w.document.querySelectorAll('button')].filter(b=>b.textContent.includes(text));
@@ -51,12 +51,12 @@ async function emit(t){state=C.publish(t);privateState=C.personal(t,'owner');awa
    assert.deepEqual(Object.values(calls.at(-1).args.stage).sort(),['bot','bot','mid','mid','top']);
   }
   assert.equal(writes.length,0,'No browser writes during play');
-  t=fixture(type,'showdown');t.showdownAt=Date.now()-6000;await emit(t);assert.equal(!!buttons(type==='durak'?'New game':'New match').length,type==='durak','Cash OFC advances automatically after results');
-  const keep=buttons('Keep watching')[0];await React.act(async()=>keep.click());assert.ok(buttons('Results / next hand').length);await React.act(async()=>buttons('Results / next hand')[0].click());
+  t=fixture(type,'showdown');t.showdownAt=Date.now()-(type==='durak'?6000:0);await emit(t);assert.equal(!!buttons(type==='durak'?'New game':'New match').length,type==='durak','Cash OFC advances automatically after results');
+  const keep=buttons('Keep watching')[0];await React.act(async()=>keep.click());const resultAction=type==='durak'?'Results / next hand':'Last hand result';assert.ok(buttons(resultAction).length);await React.act(async()=>buttons(resultAction)[0].click());
   if(type==='durak'){await React.act(async()=>buttons('New game')[0].click());assert.equal(calls.at(-1).args.op,'start');}else{assert.equal(buttons('Start game').length,0);}
  }
  for(const type of ['durak','ofc']){
-  const t=fixture(type,'playing');state=C.publish(t);privateState=C.personal(t,'owner');peekState={seq:t.seq,players:t.players,deck:t.deck,pairs:t.pairs};
+  const t=fixture(type,'playing');state=C.publish(t);privateState=C.personal(t,'owner');peekState={seq:t.seq,handN:t.handN,players:t.players,deck:t.deck,pairs:t.pairs};
   w.fb.auth.currentUser={uid:'owner',email:identities.observer,emailVerified:true};
   await React.act(async()=>root.render(React.createElement(w.CardsTest[type==='durak'?'DurakTable':'OFCTable'],{key:'god-'+type,tableDocId:'table',user,clubSettings:{},showToast:toast,onLeave(){}})));
   const button=w.document.querySelector('[aria-label="GOD MODE"]');assert.ok(button);

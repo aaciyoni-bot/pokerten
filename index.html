@@ -1146,8 +1146,8 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
 <link rel="stylesheet" href="assets/sounds/sound-library.css?v=333">
 <script src="assets/js/poker-sound-pack.js?v=348"></script>
 <link rel="stylesheet" href="assets/css/reference-experience.css?v=399">
-<link rel="stylesheet" href="assets/css/durak-table.css?v=401">
-<link rel="stylesheet" href="assets/css/ofc-table.css?v=401">
+<link rel="stylesheet" href="assets/css/durak-table.css?v=402">
+<link rel="stylesheet" href="assets/css/ofc-table.css?v=402">
 <link rel="stylesheet" href="assets/css/club-classic-features.css?v=382">
 <link rel="stylesheet" href="assets/css/login-reference.css?v=376">
 <script>
@@ -5150,6 +5150,7 @@ function App() {
     },
     showToast: showToast
   }), currentView === 'ofc-table' && React.createElement(OFCTable, {
+    key: JSON.stringify([activeTable?.docId, effUser.uid]),
     tableDocId: activeTable?.docId,
     user: effUser,
     clubSettings: clubSettings,
@@ -7253,9 +7254,10 @@ function CardLobbyRow({table,user,title,subtitle,onOpen,onDelete,deleteBusy,coun
   const action=seated?'Return to table':'Watch table';
   return h('div',{className:'tbl-row reference-table-row card-lobby-row','data-lobby-game':table.type,
     'data-durak-variant':variant,'data-durak-deck':deck,onClick:()=>onOpen(table)},
-    h('div',{className:'tbl-main'},h('strong',{className:'tbl-stakes',title:name||title},name||title),
+    h('div',{className:'tbl-main'},h('strong',{className:'card-lobby-variant'},title),
+      name&&h('span',{className:'card-lobby-name',title:name},name),
       h('span',{className:'card-lobby-state','data-live':table.status==='playing'},status),
-      (subtitle||name)&&h('span',{className:'card-lobby-rules'},[name&&title,subtitle].filter(Boolean).join(' · ')),
+      subtitle&&h('span',{className:'card-lobby-rules'},subtitle),
       isGodUser(user)&&window.PokerGodLobby&&h(window.PokerGodLobby.Badge,{user,table,counts,isGodUser})),
     h('div',{className:'tbl-seats'},h('small',null,'Players'),h('span',null,seats.length,'/',s.maxPlayers||(table.type==='ofc'?2:4))),
     h('div',{className:'tbl-buyin'},h('small',{className:'tbl-buyin-label'},table.type==='ofc'?'Stack':'Buy-in'),h('span',{className:'tbl-buyin-val'},formatMoney(s.buyIn))),
@@ -7832,6 +7834,7 @@ function LobbyView({
     key: g.id,
     onClick: () => setTab(g.id),
     "aria-pressed": tab === g.id,
+    "data-club-game":g.id,
     "aria-label": `${g.label}${g.n > 0 ? ` — ${g.n} open` : ''}`,
     className: `game-seg ${tab === g.id ? 'active' : ''}`
   }, React.createElement("span", {
@@ -14781,6 +14784,11 @@ const durakDeck = size => {
   return d;
 };
 const beatsCard = (c, t, trump) => c.suit === t.suit && c.v > t.v || c.suit === trump && t.suit !== trump;
+function ConnectingCardTable({onLeave}){
+  const h=React.createElement;
+  return h('div',{className:'card-game-error'},h('span',{role:'status'},navigator.onLine===false?'Waiting for connection':'Connecting to table…'),
+    h('button',{type:'button',onClick:onLeave},'Back to lobby'));
+}
 function useCardGame(tableDocId,user,showToast,onLeave,wantPeek=false){
   const [publicState,setPublic]=useState(null),[privateState,setPrivate]=useState(null),[peek,setPeek]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[clock,setClock]=useState(Date.now());
   const current=useRef(null),lock=useRef(false);
@@ -14796,8 +14804,8 @@ function useCardGame(tableDocId,user,showToast,onLeave,wantPeek=false){
     let watching=true;
     current.current=null;setPublic(null);setPrivate(null);setPeek(null);setError('');
     const fail=e=>{setError(e.message||'Unable to load the table');showToast(e.message||'Unable to load the table','error');};
-    const pub=window.fb.onSnapshot(window.fb.doc(window.fb.db,'tables',tableDocId),snap=>{
-      if(!watching)return;
+    const pub=window.fb.onSnapshot(window.fb.doc(window.fb.db,'tables',tableDocId),{includeMetadataChanges:true},snap=>{
+      if(!watching || snap.metadata?.fromCache)return;
       if(!snap.exists()){showToast('The table closed','info');onLeave();return;}
       const t={...snap.data(),id:snap.id,docId:snap.id};
       if(t.cardGameVersion!==1){setError('This is a legacy table. Open a new table from the lobby.');return;}
@@ -14820,21 +14828,21 @@ function useCardGame(tableDocId,user,showToast,onLeave,wantPeek=false){
     setPeek(null);
     if(!peekEmail || publicState?.id!==tableDocId)return;
     let stopped=false;
-    const seq=publicState.seq;
-    window.fb.fx('pkCardPeek',{tableId:tableDocId,seq}).then(data=>{
-      if(!stopped && data?.seq===seq && isGodUser(user) && window.fb.auth.currentUser.email===peekEmail && window.fb.viewerGrant.generation===peekGeneration)
+    const {seq,handN}=publicState;
+    window.fb.fx('pkCardPeek',{tableId:tableDocId,seq,handN}).then(data=>{
+      if(!stopped && data?.seq===seq && data.handN===handN && isGodUser(user) && window.fb.auth.currentUser.email===peekEmail && window.fb.viewerGrant.generation===peekGeneration)
         setPeek({tableId:tableDocId,uid:user.uid,email:peekEmail,generation:peekGeneration,data});
     }).catch(()=>{if(!stopped)setPeek(null);});
     return()=>{stopped=true;};
-  },[peekEmail,peekGeneration,publicState?.id,publicState?.seq,tableDocId,user.uid]);
+  },[peekEmail,peekGeneration,publicState?.id,publicState?.seq,publicState?.handN,tableDocId,user.uid]);
   const godView=!!(peekEmail && publicState?.id===tableDocId && peek?.tableId===tableDocId &&
-    peek.uid===user.uid && peek.email===peekEmail && peek.generation===peekGeneration && peek.data.seq===publicState.seq);
+    peek.uid===user.uid && peek.email===peekEmail && peek.generation===peekGeneration && peek.data.seq===publicState.seq && peek.data.handN===publicState.handN);
   const table=useMemo(()=>{
     if(!publicState || publicState.id!==tableDocId)return null;
     const t={...publicState,players:{...publicState.players},deck:Array.from({length:publicState.deckCount||0},(_,i)=>({id:'stock-'+i,hidden:true}))};
     if(t.players[user.uid]){
       const p={...t.players[user.uid]};
-      if(!p.left && p.status!=='left' && privateState?.uid===user.uid && privateState.tableId===tableDocId && privateState.data.seq===t.seq)Object.assign(p,privateState.data);
+      if(!p.left && p.status!=='left' && privateState?.uid===user.uid && privateState.tableId===tableDocId && privateState.data.seq===t.seq && privateState.data.handN===t.handN)Object.assign(p,privateState.data);
       else if(t.type==='durak')p.cards=[];else p.pending=[];
       t.players[user.uid]=p;
     }
@@ -14878,11 +14886,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
   useEffect(()=>setResHide(!isSeated),[T.status,isSeated]);
   useEffect(()=>{if(onWaitNext&&!me&&available&&['setup','showdown'].includes(T.status))game.run('join');},[onWaitNext,!!me,available,T.status,tableDocId]);
   if(game.error)return React.createElement('div',{className:'card-game-error'},game.error,React.createElement('button',{onClick:onLeave},'Back to lobby'));
-  if (loading || !tableState) return React.createElement("div", {
-    className: "h-full flex items-center justify-center text-blue-400"
-  }, React.createElement("i", {
-    className: "fa-solid fa-spinner fa-spin text-3xl"
-  }));
+  if (loading || !tableState) return h(ConnectingCardTable,{onLeave});
   const seatPos=seatIndex=>{
     const index=(seatIndex-(isSeated?me.seatIndex:0)+cap)%cap;
     const angle=Math.PI/2+index*2*Math.PI/cap;
@@ -14903,7 +14907,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
   return React.createElement("div", {
     className: "card-game-room durak-room h-full w-full flex flex-col bg-slate-950 font-sans overflow-hidden select-none",
     "aria-busy":game.busy,
-    "data-god-view":godView,
+
     "data-phase":T.status,
     "data-watching":!isSeated,
     dir: "ltr",
@@ -14921,7 +14925,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     h('span',null,'Trump ',h('b',{className:'durak-trump-card'},T.trumpCard&&T.deck.length?T.trumpCard.val:'',T.trumpSuit||'—')),
     h('span',null,'Stock ',h('b',null,T.deck.length)),h('span',null,'Discard ',h('b',null,T.discard||0)),
     h('span',null,'Pot ',h('b',null,formatShort(T.pot||0)))),
-    h('div',{className:'durak-felt','aria-label':'Durak table','data-capacity':cap},h('div',{className:'durak-felt-art','aria-hidden':true}),
+    h('div',{className:'durak-felt','aria-label':'Durak table','data-capacity':cap,'data-packed':cap>=5&&pairs.length>=5&&(me?.cards||[]).length>8},h('div',{className:'durak-felt-art','aria-hidden':true}),
     (T.status==='setup'||resHide&&T.status==='showdown') && h('div',{className:'durak-center'},
       h('img',{src:'assets/brand/login-wordmark-v336.webp',alt:'POKERTEN',width:1100,height:367}),
       h('strong',{role:'status'},T.status==='setup'?openingStatus:((res?.winners||[]).join(', ')||'Hand complete'))),
@@ -14954,7 +14958,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     card: x.a,
     size: "md"
   })), x.d && React.createElement("div", {
-    className: "absolute left-3 top-3 rotate-[12deg] drop-shadow-xl"
+    className: "durak-cover-card absolute drop-shadow-xl"
   }, React.createElement(PCard, {
     card: x.d,
     size: "md"
@@ -14974,6 +14978,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       // a talking player's whole seat lifts above the bet stacks (z-35) —
       // the bubble's own z is trapped inside the seat's stacking context
       className: "durak-occupied-seat absolute " + (ch.bubbles[p.uid] ? "z-[60]" : "z-20"),
+      "data-rail": Math.abs(parseFloat(seatPos(p.seatIndex).left)-50)<5 ? (topSeat?"top":"bottom") : (parseFloat(seatPos(p.seatIndex).left)<50?"left":"right"),
       style: {
         ...seatPos(p.seatIndex),
         transform: 'translate(-50%, -50%)'
@@ -14996,7 +15001,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     }, "🛡 Defender"), p.out && React.createElement("div", {
       className: "action-badge badge-call"
     }, "✓ Done"), oppFan && !topSeat && React.createElement("div", {
-      className: "durak-opponent-fan flex mb-[-8px] z-0",
+      className: "durak-opponent-fan flex mb-[-8px] z-0" + (showAll?" durak-face-up":""),
       dir: "ltr"
     }, (showAll ? p.cards : p.cards.slice(0, 6)).map((c, ci) => React.createElement("div", {
       key: ci,
@@ -15032,7 +15037,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       className: "stack-capsule text-slate-200 font-black text-[10px]",
       dir: "ltr"
     }, T.status==='playing' ? (p.cardCount??(p.cards||[]).length)+' cards' : 'Seated'), oppFan && topSeat && React.createElement("div", {
-      className: "durak-opponent-fan flex mt-1 z-20",
+      className: "durak-opponent-fan flex mt-1 z-20" + (showAll?" durak-face-up":""),
       dir: "ltr"
     }, (showAll ? p.cards : p.cards.slice(0, 6)).map((c, ci) => React.createElement("div", {
       key: ci,
@@ -15104,6 +15109,8 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
     T.status==='setup'&&(isHost||isSuperAdmin||isSeated)&&list.length>=2&&!T.closeRequested&&h('button',{type:'button',className:'card-game-primary',onClick:startGame,disabled:game.busy},'Start game')),
     isSeated && T.status === 'playing' && !me.out && React.createElement("div", {
     className: "durak-hand",
+    "data-long-hand":(me.cards||[]).length>8,
+    style:{"--hand-columns":Math.ceil((me.cards||[]).length/2)},
     dir: "ltr"
   }, [...(me.cards || [])].sort((a, b) => (a.suit === T.trumpSuit ? 100 : 0) + a.v - ((b.suit === T.trumpSuit ? 100 : 0) + b.v)).map((c, ci) => {
     const clickable = canIDefend || canIAdd || canTransfer;
@@ -15116,7 +15123,7 @@ function DurakTable({tableDocId,user,clubSettings,onLeave,showToast}) {
       },
       className: `transition-transform ${clickable ? 'cursor-pointer hover:-translate-y-3' : 'opacity-80'} ${c.suit === T.trumpSuit ? 'ring-1 ring-amber-400/50 rounded-lg' : ''} ${bluffMode && canBluff ? 'ring-2 ring-rose-500 rounded-lg' : ''}`,
       style: {
-        marginLeft: ci > 0 ? me.cards.length > 9 ? '-26px' : '-14px' : 0,
+        marginLeft: ci > 0 ? '-10px' : 0,
         zIndex: ci
       }
     }, React.createElement(PCard, {
@@ -15673,34 +15680,54 @@ const ofcTableDoc = (hostUid, settings) => ({
   turnStartedAt: null,
   showdownAt: null
 });
-function OFCTable({
-  tableDocId,
-  user,
-  clubSettings,
-  onLeave,
-  showToast
-}) {
-
-  const [resHide, setResHide] = useState(false);
+function OFCTable({tableDocId,user,onLeave,showToast}) {
+  const [godViewRequested,setGodView] = useState(false);
+  React.useLayoutEffect(() => setGodView(false),[tableDocId,user.uid]);
+  const [sortMode,setSortMode] = useState('rank');
+  const game = useCardGame(tableDocId,user,showToast,onLeave,godViewRequested);
+  const table = game.table;
+  const ch = useTableChat(table,tableDocId,user,'ofc',showToast);
+  const seat = table?.players?.[user.uid];
+  const seated = !!seat && !seat.left && seat.status !== 'left';
+  const handKey = JSON.stringify([tableDocId,user.uid,table?.handN ?? 0,seated]);
+  const watchedHand = useRef(null);
+  React.useLayoutEffect(() => {
+    if (table?.status === 'playing') watchedHand.current = handKey;
+    else if (table?.status !== 'showdown') watchedHand.current = null;
+  }, [handKey,table?.status]);
+  const endedAt = Number(table?.showdownAt || table?.lastResults?.endedAt || 0);
+  const reviewKey = table?.status === 'showdown' && endedAt > 0 && watchedHand.current === handKey
+    ? handKey + '/' + endedAt : null;
+  const [expiredReview,setExpiredReview] = useState(null);
+  const review = !!reviewKey && expiredReview !== reviewKey && Date.now() < endedAt + 5000;
+  useEffect(() => {
+    if (!review) return;
+    const remaining = Math.min(5000, Math.max(0, endedAt + 5000 - Date.now()));
+    const timer = setTimeout(() => setExpiredReview(reviewKey), remaining);
+    return () => clearTimeout(timer);
+  }, [review,reviewKey,endedAt]);
+  if (game.error) return React.createElement('div',{className:'card-game-error'},game.error,React.createElement('button',{onClick:onLeave},'Back to lobby'));
+  if (!table) return React.createElement(ConnectingCardTable,{onLeave});
+  return React.createElement(OFCHandView,{
+    key:handKey + '/' + table.status, user,onLeave,game,ch,review,sortMode,setSortMode,godViewRequested,setGodView
+  });
+}
+function OFCHandView({user,onLeave,game,ch,review,sortMode,setSortMode,godViewRequested,setGodView}) {
+  const [resultView,setResultView] = useState('auto');
   const [stage, setStage] = useState({});
   const [selCard, setSelCard] = useState(null);
   const [errMsg, setErrMsg] = useState('');
-  const [godViewRequested, setGodView] = useState(false);
-  const game=useCardGame(tableDocId,user,showToast,onLeave,godViewRequested);
-  const tableState=game.table,loading=!tableState,timeLeft=game.timeLeft,godView=game.godView;
-  useEffect(() => setGodView(false), [user.uid]);
   const [showSeen, setShowSeen] = useState(false);
   const [drag, setDrag] = useState(null);
   const pointer = useRef(null);
   const suppressClick = useRef(false);
   const [rainbow, setRainbow] = useState(false);
-  const [sortMode, setSortMode] = useState('rank');
-  const prevFlC = useRef(0);
   const flashErr = m => {
     setErrMsg(m);
     setTimeout(() => setErrMsg(''), 3200);
   };
-  const T = tableState || {};
+  const T = game.table, timeLeft = game.timeLeft, godView = game.godView;
+  const showBoards = T.status === 'playing' || review;
   const setts = T.settings || {};
   const players = T.players || {};
   const list = Object.values(players).filter(Boolean).sort((a, b) => (a.seatIndex || 0) - (b.seatIndex || 0));
@@ -15728,18 +15755,14 @@ function OFCTable({
   const phaseText = closing ? 'Table closing' : isTournament ? 'Tournament table' :
     funded < 2 ? (seats.length > funded ? 'Waiting for two funded players' :
       funded === 1 ? 'Waiting for a second player' : 'Starts automatically with two players') :
-    T.status === 'showdown' ? 'Next hand starts after review' : 'Starting hand…';
-  const ch = useTableChat(tableState, tableDocId, user, 'ofc', showToast);
-  useEffect(() => {
-    setResHide(!isSeated);
-  }, [tableDocId, T.status, isSeated]);
-  useEffect(() => {
+    review ? 'Next hand starts after review' : 'Starting hand…';
+  React.useLayoutEffect(() => {
     setStage({});
     setSelCard(null);
     setDrag(null);
     pointer.current = null;
     suppressClick.current = false;
-  }, [tableDocId, T.handN, T.turnUid, T.street, T.status]);
+  }, [T.turnUid,T.street]);
 
   const placedCount = p => (p.top || []).length + (p.mid || []).length + (p.bot || []).length;
   const targetFor = (p, street) => p.flC ? 13 : 5 + 2 * street;
@@ -15846,13 +15869,11 @@ function OFCTable({
     if (row) placeInRow(origin.card.id, row.dataset.ofcRow);
   };
   useEffect(() => {
-    const flc = me && me.flC || 0;
-    if (flc > 0 && prevFlC.current === 0) {
-      setRainbow(true);
-      setTimeout(() => setRainbow(false), 1900);
-    }
-    prevFlC.current = flc;
-  }, [me && me.flC]);
+    if (T.status !== 'playing' || !ownBoard || !(me.flC > 0)) return;
+    setRainbow(true);
+    const timer = setTimeout(() => setRainbow(false),1900);
+    return () => clearTimeout(timer);
+  }, [T.status,ownBoard,me?.flC]);
   const handleJoin = () => canSit && game.run('join');
   const handleAddBot = () => canAddPlayer && game.run('addbot');
   const doConfirm=async(uid,stage)=>{if(await game.run('confirm',{stage})){setStage({});setSelCard(null);playSnd('chip');}};
@@ -15867,22 +15888,22 @@ function OFCTable({
   }) => {
     const jk = c.v === 0;
     return React.createElement("div", {
-      key, onClick,
-      className: `relative ${tiny ? 'w-8 h-11 text-[11px] rounded gap-0' : 'w-11 h-[3.85rem] sm:w-14 sm:h-[4.9rem] text-base sm:text-lg rounded-lg gap-0.5'} ${jk ? 'bg-gradient-to-b from-amber-100 to-amber-200 border border-amber-400 ring-1 ring-amber-300/60 rounded-lg' : 'card-face'} ${wildResolved ? 'ring-2 ring-amber-400/80' : ''} shadow-md flex flex-col items-center justify-center font-black shrink-0 transition-transform ${sel ? '-translate-y-2 ring-2 ring-amber-400 border-amber-400' : ''} ${dim ? 'opacity-35' : ''} ${onClick ? 'cursor-pointer hover:-translate-y-1' : ''} ${jk ? 'text-amber-800' : c.suit === '♥' || c.suit === '♦' ? 'text-rose-600' : 'text-slate-900'}`
+      key, onClick, 'data-ofc-rank':jk ? 'joker' : ofcName(c.v),
+      className: `ofc-card relative ${tiny ? 'w-8 h-11 rounded' : 'w-11 h-[3.85rem] sm:w-14 sm:h-[4.9rem] rounded-lg'} ${jk ? 'bg-gradient-to-b from-amber-100 to-amber-200 border border-amber-400 ring-1 ring-amber-300/60 rounded-lg' : 'card-face'} ${wildResolved ? 'ring-2 ring-amber-400/80' : ''} shadow-md flex flex-col items-center justify-center font-black shrink-0 transition-transform ${sel ? '-translate-y-2 ring-2 ring-amber-400 border-amber-400' : ''} ${dim ? 'opacity-35' : ''} ${onClick ? 'cursor-pointer hover:-translate-y-1' : ''} ${jk ? 'text-amber-800' : c.suit === '♥' || c.suit === '♦' ? 'text-rose-600' : 'text-slate-900'}`
     }, wildResolved && React.createElement("span", {
-      className: `absolute -top-1 -right-1 ${tiny ? 'text-[8px]' : 'text-[10px]'} leading-none bg-amber-400 text-amber-900 rounded-full px-1 font-black shadow`,
+      className: `ofc-wild-mark absolute ${tiny ? 'text-[8px]' : 'text-[10px]'} leading-none bg-amber-400 text-amber-900 rounded-full px-1 font-black shadow`,
       title: "Wild became this card"
     }, "★"), jk ? React.createElement(React.Fragment, null, React.createElement("span", {
-      className: `${tiny ? 'text-sm' : 'text-2xl sm:text-3xl'} leading-none`
+      className: "ofc-joker-star"
     }, "★"), !tiny && React.createElement("span", {
-      className: "text-[8px] leading-none tracking-widest"
+      className: "ofc-joker-label"
     }, "WILD")) : React.createElement(React.Fragment, null, React.createElement("span", {
-      className: "leading-none"
+      className: "ofc-card-rank"
     }, ofcName(c.v)), React.createElement("span", {
-      className: "leading-none"
+      className: "ofc-card-suit"
     }, React.createElement(SuitGlyph, {
       s: c.suit,
-      size: "1.15em"
+      size: "1em"
     }))));
   };
   const renderBack = ({key,tiny}) => React.createElement("div", {
@@ -15951,7 +15972,8 @@ function OFCTable({
       className: `${mine ? 'w-11 h-[3.85rem] sm:w-14 sm:h-[4.9rem] rounded-lg' : 'w-8 h-11 rounded'} border-2 border-dashed ${mine && isMyTurn && selCard ? 'border-teal-400/70 bg-teal-500/10' : 'border-white/10'} shrink-0`
     })));
   };
-  const res = T.lastResults;
+  const res = betweenHands ? T.lastResults : null;
+  const resultsOpen = !!res && (resultView === 'open' || (resultView === 'auto' && review && ownBoard));
   const seenSet = (() => {
     const set = new Set();
     let jokers = 0;
@@ -15972,12 +15994,6 @@ function OFCTable({
       jokers
     };
   })();
-  if(game.error)return React.createElement('div',{className:'card-game-error'},game.error,React.createElement('button',{onClick:onLeave},'Back to lobby'));
-  if (loading) return React.createElement("div", {
-    className: "h-full flex items-center justify-center text-emerald-500"
-  }, React.createElement("i", {
-    className: "fa-solid fa-spinner fa-spin text-3xl"
-  }));
   const h = React.createElement;
   const heroSeat = isSeated ? Number(me.seatIndex || 0) : 0;
   const orderedSeats = Array.from({length: maxP}, (_, index) => {
@@ -15995,7 +16011,7 @@ function OFCTable({
     T.status === 'setup' ? 'Start game' : 'New match');
   return h('div', {
     className: 'card-game-room ofc-room h-full w-full flex flex-col overflow-hidden select-none',
-    'aria-busy': game.busy, 'data-god-view': godView, 'data-phase': T.status,
+    'aria-busy': game.busy, 'data-god-view': godView, 'data-phase': showBoards ? T.status : 'setup',
     'data-observer': !isSeated, dir: 'ltr'
   }, h('header', {className: 'ofc-mast'},
     h('button', {type: 'button', 'aria-label':'Back to lobby', className: 'ofc-back', onClick: onLeave},
@@ -16015,14 +16031,14 @@ function OFCTable({
     h('main', {
       className:'ofc-playfield flex-1 relative min-h-0 flex flex-col p-2 gap-1.5 overflow-y-auto',
       'aria-label':'Chinese Poker table'
-    }, T.status === 'setup' && h('section', {className:'ofc-waiting-felt','aria-label':'Table seats','data-capacity':maxP},
+    }, !showBoards && h('section', {className:'ofc-waiting-felt','aria-label':'Table seats','data-capacity':maxP},
       h('div', {className:'ofc-felt-mark'}, h('img',{src:'assets/brand/login-wordmark-v336.webp', alt:'PokerTen'}), h('span',null,'Pineapple OFC')),
       orderedSeats.map((p,index) => h('div',{key:index,className:'ofc-rail-seat','data-seat':index,'data-occupied':!!p},
         p ? h('img',{src:avatarUrl(p),alt:''}) : h('span',{className:'ofc-vacancy','aria-hidden':true},h('i',{className:'fa-solid fa-chair'})),
         h('strong',null,p ? p.name : 'Open seat'), p && h('span',{className:'ofc-rail-stack'},formatShort(p.stack || 0))))),
-    T.status !== 'setup' && h('div',{className:'ofc-hand-status'},h('i',{className:'fa-solid fa-layer-group','aria-hidden':true}),T.status === 'playing' ? 'Round ' + ((T.street || 0) + 1) + ' of 5' : 'Completed hand'),
+    showBoards && h('div',{className:'ofc-hand-status'},h('i',{className:'fa-solid fa-layer-group','aria-hidden':true}),T.status === 'playing' ? 'Round ' + ((T.street || 0) + 1) + ' of 5' : 'Completed hand'),
     sittingOut.length > 0 && h('p',{className:'ofc-sitting-out'},'Sitting out · ',sittingOut.map(p=>p.name).join(', ')),
-    T.status !== 'setup' && React.createElement("div", {
+    showBoards && React.createElement("div", {
     className: "ofc-opponents flex justify-center gap-3 flex-wrap"
   }, inHand.filter(p => !isSeated || p.uid !== user.uid).map(p => React.createElement("div", {
     key: p.uid,
@@ -16154,7 +16170,7 @@ function OFCTable({
     key: i,
     c: c,
     tiny: true
-  })))), T.status !== 'setup' && ownBoard && React.createElement("div", {
+  })))), showBoards && ownBoard && React.createElement("div", {
     className: `ofc-own-board mt-auto bg-slate-900/80 rounded-3xl p-3 border ${isMyTurn ? 'border-teal-400/60 shadow-[0_0_25px_rgba(45,212,191,0.15)]' : 'border-white/8'}`
   }, React.createElement("div", {
     className: "flex items-center justify-center gap-2 mb-2 flex-wrap"
@@ -16282,8 +16298,8 @@ function OFCTable({
     }, "The third card was discarded")));
   })()), betweenHands && h('footer', {className:'ofc-rail-dock'},
     statusLine, h('div', {className:'ofc-dock-actions'}, joinButton, topUpButton, tournamentStart,
-      T.status === 'showdown' && res && resHide && h('button',{type:'button',onClick:()=>setResHide(false),className:'ofc-secondary'},'Results / next hand'))),
-    T.status === 'showdown' && res && !resHide && (() => {
+      res && !resultsOpen && h('button',{type:'button',onClick:()=>setResultView('open'),className:'ofc-secondary'},'Last hand result'))),
+    resultsOpen && (() => {
     const rows = res.rows || [];
     const topPts = rows.length ? Math.max(...rows.map(r => r.pts)) : 0;
     return React.createElement("div", {
@@ -16342,7 +16358,7 @@ function OFCTable({
         dir: "ltr"
       }, "💰 stack ", formatMoney(r.stack)))));
     })), h('p', {className:'ofc-result-status'}, phaseText),
-      h('button', {type:'button', onClick:()=>setResHide(true), className:'ofc-secondary'}, 'Keep watching')));
+      h('button', {type:'button', onClick:()=>setResultView('closed'), className:'ofc-secondary'}, 'Keep watching')));
   })()), React.createElement("button", {
     onClick: () => ch.setChatOpen(!ch.chatOpen),
     "aria-label":"Table chat",

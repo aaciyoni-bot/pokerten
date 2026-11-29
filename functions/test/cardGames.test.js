@@ -25,8 +25,11 @@ function fixture(seed=20261027){
   records.clear();for(const [p,v]of pending)records.set(p,v);return{commitTime:stamp,writeResults:request.writes.map(()=>({updateTime:stamp}))};
  };
  const modules=new Map();function local(name){if(name==='node:crypto'||name==='crypto')return{...realRequire(name),randomInt};if(name==='firebase-admin/firestore')return{...realRequire(name),getFirestore:()=>db};if(!name.startsWith('./'))return realRequire(name);const file=realRequire.resolve(name);if(modules.has(file))return modules.get(file).exports;const m={exports:{}};modules.set(file,m);new Function('require','module','exports','__dirname',fs.readFileSync(file,'utf8'))(local,m,m.exports,path.dirname(file));return m.exports;}
- const mod=local('./cardGames');let counter=0;const auth=uid=>({uid,token:{email:uid+'@example.test',email_verified:true}});
- const run=(name,data,uid='owner')=>mod[name].run({auth:auth(uid),data:{requestId:'card_request_'+String(++counter).padStart(8,'0'),...data}});
+ const mod=local('./cardGames');let counter=0;const auth=uid=>({uid,token:{email:uid==='owner'?identities.observer:uid+'@example.test',email_verified:true}});
+ const run=(name,data,actor='owner')=>{
+  const handler=mod[name]||local('./pokerAccess')[name]||local('./pokerEngine')[name];
+  return handler.run({auth:typeof actor==='string'?auth(actor):actor,data:{requestId:'card_request_'+String(++counter).padStart(8,'0'),...data}});
+ };
  return{db,records,run,mod,core:local('./cardGamesCore'),bots:local('./cardGameBots'),balance:uid=>records.get('memberships/'+uid+'_club').balance,engine:id=>records.get('tables/'+id+'/priv/_engine'),pub:id=>records.get('tables/'+id),all:()=>clone([...records])};
 }
 test('Real Firestore transactions: create/join/start/play/cash-out both games with funded bots and duplicate protection',async()=>{
@@ -253,9 +256,68 @@ test('The table driver repairs an existing empty-stock Durak snapshot without ad
  assert.equal(f.pub(id).trumpCard,null);assert.deepEqual(f.engine(id),original);assert.equal(f.pub(id).trumpSuit,original.trumpSuit);
 });
 
-test('Card game seat management rejects regular members and charges an approved manager’s added seat to its sponsor',async()=>{
- const f=await ofcFixture(2);await assert.rejects(f.game('addbot','alice'),e=>e.code==='permission-denied');await assert.rejects(f.game('refillbots','alice'),e=>e.code==='permission-denied');
- assert.equal(f.balance('alice'),1000);assert.deepEqual(f.table().players,{});
- f.records.get('memberships/bob_club').role='manager';await f.game('addbot','bob');const seat=Object.values(f.table().players)[0];assert.equal(seat.fundingUid,'owner');
- assert.equal(f.balance('bob'),1000);assert.equal(f.balance('owner'),900);
+test('Durak and OFC managed seats require both the private grant and club management',async()=>{
+ const {accessSecret}=require('../godIdentity');
+ const identity=(uid,email,verified=true)=>({uid,token:{email,email_verified:verified}});
+ for(const type of ['durak','ofc']){
+  const f=fixture(),{tableId}=await f.run('pkCardTableCreate',{clubId:'club',type});
+  assert.ok(f.mod.pkCardGame.__endpoint.secretEnvironmentVariables.some(s=>s.key===accessSecret));
+  f.records.get('memberships/bob_club').role='manager';
+  const before=f.all();
+  for(const op of ['addbot','refillbots']){
+   const data={op,tableId};
+   for(const actor of ['bob','alice',identity('owner','owner@example.test'),identity('owner',identities.observer,false),identity('alice',identities.observer)])
+    await assert.rejects(f.run('pkCardGame',data,actor),{code:'permission-denied'});
+   await assert.rejects(f.run('pkCardGame',data,null),{code:'unauthenticated'});
+  }
+  assert.deepEqual(f.all(),before);
+  const manager=identity('bob',identities.observer);
+  await f.run('pkCardGame',{tableId,op:'addbot'},manager);
+  const seat=Object.values(f.engine(tableId).players)[0];
+  assert.ok(seat.isBot);assert.equal(seat.fundingUid,'owner');assert.equal(f.balance('bob'),1000);
+  if(type==='ofc'){
+   assert.equal(f.balance('owner'),900);seat.stack=0;
+   await f.run('pkCardGame',{tableId,op:'refillbots'},manager);assert.equal(f.engine(tableId).players[seat.uid].stack,100);assert.equal(f.balance('owner'),800);
+  }else assert.equal(f.balance('owner'),1000);
+ }
+});
+
+test('Revoking the private grant denies replay of successful seat-management requests before reading a receipt',async()=>{
+ const {accessSecret}=require('../godIdentity'),original=process.env[accessSecret];
+ const f=await ofcFixture(2),add={requestId:'managed_seat_add_001'},refill={requestId:'managed_seat_refill_001'};
+ await f.game('addbot','owner',add);Object.values(f.table().players)[0].stack=0;await f.game('refillbots','owner',refill);
+ const after=f.all();
+ await f.game('addbot','owner',add);await f.game('refillbots','owner',refill);assert.deepEqual(f.all(),after);
+ try{
+  process.env[accessSecret]='[]';
+  f.db.requestStream=()=>{throw new Error('A revoked identity must be rejected before any Firestore read');};
+  for(const [op,request] of [['addbot',add],['refillbots',refill]])await assert.rejects(f.game(op,'owner',request),{code:'permission-denied'});
+  assert.deepEqual(f.all(),after);
+ }finally{process.env[accessSecret]=original;}
+});
+
+test('Poker seat, management, chat and turn controls reject Durak and OFC tables',async()=>{
+ for(const type of ['durak','ofc']){
+  const f=fixture(),{tableId}=await f.run('pkCardTableCreate',{clubId:'club',type});
+  await f.run('pkCardGame',{tableId,op:'addbot'});
+  const seat=Object.values(f.engine(tableId).players)[0],before=f.all();
+  for(const [route,fields] of [['pkSeat',{op:'topup',botUid:seat.uid,amount:10}],['pkTableManage',{op:'bot-seat',action:'free',targetUid:seat.uid}],
+   ['pkBotChat',{targetUid:seat.uid,text:'Hello'}],['pkBotTurn',{targetUid:seat.uid,op:'claim'}]]){
+   await assert.rejects(f.run(route,{tableId,...fields}),{code:'failed-precondition'});
+  }
+  assert.deepEqual(f.all(),before);
+ }
+});
+
+test('OFC returns to an empty board after the result review with one remaining funded seat',async ctx=>{
+ let now=Date.now();ctx.mock.method(Date,'now',()=>now);
+ const f=await ofcFixture(2);await f.game('join','alice');await f.game('join','bob');
+ while(f.table().status==='playing'){now+=45000;await f.drive();}
+ const t=f.table(),result=clone(t.lastResults);t.players.alice.flNext=14;
+ await f.game('leave','bob');const stack=f.table().players.alice.stack,bal=f.balance('alice');
+ now+=4999;await f.drive();assert.equal(f.table().status,'showdown');
+ now++;await f.drive();assert.equal(f.table().status,'setup');assert.deepEqual(f.pub(f.id).lastResults.rows.length,result.rows.length);
+ assert.deepEqual(f.pub(f.id).players.alice.top,[]);assert.deepEqual(f.table().players.alice.disc,[]);
+ assert.equal(f.table().players.alice.flNext,14);assert.equal(f.balance('alice'),bal);assert.equal(f.table().players.alice.stack,stack);
+ await f.game('join','owner');assert.equal(f.table().handN,2);assert.equal(f.table().players.alice.pending.length,14);
 });

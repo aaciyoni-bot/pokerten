@@ -66,3 +66,130 @@
     min-height: 32px;
     font-size: 12px;
 }
+
+/* Small, neutral pot marker. The centre pot keeps its own anchor for the
+   board layout even after the last share has reached its recipient. */
+.poker-room[data-iphone] .poker-total-pot[data-settled] {
+    background: transparent !important;
+    box-shadow: none;
+    border: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    line-height: 1.15;
+}
+.poker-room[data-iphone] .poker-total-pot[data-settled="paid"] { visibility: hidden; }
+.poker-room[data-iphone] .poker-total-pot[data-settled] .poker-pot-amount {
+    color: #f2f4f6;
+    font: 650 clamp(15px,4.2cqw,20px)/1.12 system-ui,sans-serif;
+}
+.poker-room[data-iphone] .iphone-pot-flight {
+    position: absolute;
+    inset: 0;
+    z-index: 120;
+    pointer-events: none;
+    opacity: 0;
+}
+/* The highlight samples the same rail artwork, so it stays on the leather
+   edge as the table stretches to different phone proportions. */
+.poker-room[data-iphone] .approved-poker-material.iphone-rail-light {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    filter: grayscale(1) brightness(2) contrast(2) sepia(1) saturate(7) hue-rotate(156deg) !important;
+    mix-blend-mode: screen;
+    --rail-highlights: radial-gradient(ellipse 14% 4% at 20% 21%, #000 10%, transparent 100%),
+        radial-gradient(ellipse 16% 4.5% at 82% 87%, #000 12%, transparent 100%);
+    -webkit-mask-image: var(--rail-highlights);
+    mask-image: var(--rail-highlights);
+    opacity: .88;
+}
+/* A soft pool of cyan follows the two lit sections of the rail. */
+.poker-room[data-iphone] .approved-poker-table::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 9% 2.3% at 20% 21%, #68cfff59, #248ed51e 50%, transparent),
+        radial-gradient(ellipse 11% 2% at 82% 87%, #72d1ff70, #258ad72b 55%, transparent);
+    pointer-events: none;
+}
+.poker-room[data-iphone] .poker-seat .poker-hole-cards:not([data-hand-layout="rows"]) {
+    translate: var(--iphone-fan-x,0px) 0 !important;
+}
+.poker-room[data-iphone] .poker-seat[data-active-turn="true"] .poker-player-info {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    align-items: center;
+    column-gap: 2px;
+    direction: ltr;
+    outline: 1px solid var(--poker-turn-color);
+    outline-offset: 0;
+    border-radius: 6px !important;
+}
+.poker-room[data-iphone] .poker-player-info > * {grid-column: 1 / -1}
+.poker-room[data-iphone] .poker-player-info > .poker-player-name,
+.poker-room[data-iphone] .poker-player-info > .poker-stack-amount {grid-column: 1;min-width: 0}
+.poker-room[data-iphone] .poker-player-info > .poker-turn-clock {
+    grid-area: 1 / 2 / 3 / 3;
+    justify-content: center;
+    align-self: stretch;
+    border-left: 1px solid #9debe131 !important;
+    margin: 0;
+    padding: 0 2px 5px 3px !important;
+}
+.poker-room[data-iphone] .poker-turn-label {display: none}
+.poker-room[data-iphone] .poker-turn-seconds {font: 650 clamp(10px,3cqw,14px)/1 system-ui,sans-serif}
+.poker-room[data-iphone] .poker-turn-track {bottom: 2px; left: 3px; right: 2px; height: 2px}
+.poker-room[data-iphone] .iphone-pot-marker {
+    position: absolute;
+    transform: translate(-50%,-50%);
+    display: inline-flex;
+    align-items: flex-end;
+    gap: clamp(4px,1.2cqw,7px);
+    color: #eee0bd;
+    font: 650 clamp(12px,3.8cqw,17px)/1.1 system-ui,sans-serif;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px #10151c;
+    white-space: nowrap;
+}
+.poker-room[data-iphone] .iphone-pot-value {padding-bottom: 1px}
+.poker-room[data-iphone] .iphone-pot-chips {
+    position: relative;
+    flex: none;
+    width: clamp(27px,9.1cqw,41px);
+    aspect-ratio: 66 / 53;
+}
+.iphone-pot-chips > i {
+    position: absolute;
+    left: 0;
+    bottom: 2px;
+    width: 67%;
+    height: 53%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse,#c1c5c6 0 10%,#34383e 13% 54%,transparent 58%),
+        repeating-conic-gradient(from -25deg,#32363b 0deg 54deg,#cbc9c2 54deg 77deg,#43474b 77deg 90deg);
+    box-shadow: inset 0 .65px .6px #e8e7df7a, 0 1px #17191e, 0 2px #16171d, 0 3px 2px #050811ad;
+}
+.iphone-pot-chips > i:nth-child(2) {left: 16%; bottom: 23%}
+.iphone-pot-chips > i:nth-child(3) {left: 33%; bottom: 45%}
+.iphone-pot-chips::before {
+    content: "";
+    position: absolute;
+    right: 54%;
+    top: 61%;
+    width: 125%;
+    height: 26%;
+    transform-origin: right center;
+    transform: translateY(-50%) rotate(var(--award-bearing,0rad));
+    background: radial-gradient(ellipse at 90% 50%,#edfaff 0%,#8ad5ffad 12%,transparent 58%),
+        linear-gradient(90deg,transparent 2%,#60bafa35 42%,#92dfff99 84%,#effcffb0);
+    clip-path: polygon(0 48%,94% 13%,100% 48%,94% 88%);
+    pointer-events: none;
+}
+.iphone-pot-flight[data-landed] .iphone-pot-chips::before {opacity: 0; transition: opacity 100ms}
+@media (prefers-reduced-motion: reduce) {
+    .iphone-pot-chips::before {display: none}
+}
+
+
+.poker-room[data-iphone] .poker-player-info .poker-seat-action.badge-win { display: none; }

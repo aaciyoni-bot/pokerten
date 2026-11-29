@@ -1159,7 +1159,7 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
   sync();media.addEventListener&&media.addEventListener('change',sync);
 })();
 </script>
-<link rel="stylesheet" href="assets/css/poker-iphone.css?v=2">
+<link rel="stylesheet" href="assets/css/poker-iphone.css?v=4">
 </head>
 <body class="bg-slate-950 h-full w-full poker-theme">
 <!-- Card suit gradients — defined ONCE (iOS Safari breaks on duplicate SVG gradient IDs) -->
@@ -4059,6 +4059,21 @@ const positionPokerCommunity = field => {
   if (!community) return;
   const base = field.getBoundingClientRect();
   if (!(base.width > 0 && base.height > 0)) return;
+  if (field.closest('.poker-room[data-iphone]')) {
+    // The rotated outside cards extend beyond the flex box. Measure both ends
+    // before placing the board or the bets, including after a viewport resize.
+    const adjustments = [];
+    for (const fan of field.querySelectorAll('.poker-hole-cards:not([data-hand-layout="rows"])')) {
+      const first = fan.firstElementChild, last = fan.querySelector(':scope > span.inline-block:last-of-type');
+      if (!first?.classList.contains('inline-block') || !last) continue;
+      const offset = parseFloat(fan.style.getPropertyValue('--iphone-fan-x')) || 0;
+      const min = base.left + 4 - (first.getBoundingClientRect().left - offset);
+      const max = base.right - 4 - (last.getBoundingClientRect().right - offset);
+      const shift = Math.round(Math.max(min,Math.min(0,max)) * 10) / 10;
+      if (shift !== offset) adjustments.push([fan, shift]);
+    }
+    for (const [fan, shift] of adjustments) fan.style.setProperty('--iphone-fan-x',shift+'px');
+  }
   // Far-rail bets follow their owner's actual name/result height, including
   // a wrapped GOD badge. Tall chip stacks must not cover the balance above.
   field.querySelectorAll('.poker-bet[data-player-uid]').forEach(bet=>{
@@ -4152,6 +4167,24 @@ const usePokerFlightPoints = (ref, from, to, options = {}) => {
       from: options.fromPot ? pokerVisualPoint(table, pot, from) : from,
       to: options.toPot ? pokerVisualPoint(table, pot, to) : seat ? pokerVisualPoint(table, seat.querySelector('.player-pod'), to) : to
     };
+    if (options.besideSeat && seat) {
+      const field = table.getBoundingClientRect();
+      const panel = seat.querySelector('.poker-player-info')?.getBoundingClientRect();
+      const marker = ref.current.querySelector('.iphone-pot-marker')?.getBoundingClientRect();
+      if (field.width && field.height && panel?.width && marker?.width) {
+        const margin = marker.width / 2 + 3;
+        const onLeft = (panel.left + panel.right) / 2 < field.left + field.width / 2;
+        const edge = onLeft ? panel.right + margin : panel.left - margin;
+        const x = Math.max(margin, Math.min(field.width - margin, edge - field.left));
+        const y = panel.top + panel.height/2 - field.top;
+        const chips = ref.current.querySelector('.iphone-pot-chips').getBoundingClientRect();
+        const startX = field.width * parseFloat(next.from.left)/100 + (marker.width - chips.width)/2;
+        const startY = field.height * parseFloat(next.from.top)/100;
+        next.from = {left:100*startX/field.width+'%',top:next.from.top};
+        next.to = {left:100*x/field.width+'%',top:100*y/field.height+'%'};
+        next.bearing = Math.atan2(y-startY, x-startX)+'rad';
+      }
+    }
     if (next.from !== from || next.to !== to) setPoints(next);
   }, []);
   return points;
@@ -4265,6 +4298,73 @@ const BetCollect = ({
     unit
   })));
 };
+// Only the visible stack waits for its chip flight. Accounting always uses
+// the authoritative player stack supplied with the showdown snapshot.
+function useIPhoneAwardArrivals(key) {
+  const [receipt, setReceipt] = useState(null);
+  const current = useRef(null);
+  React.useLayoutEffect(() => {
+    current.current = key;
+    return () => { current.current = null; };
+  }, [key]);
+  const land = React.useCallback((uid) => {
+    if (!key || current.current !== key) return;
+    setReceipt(previous => {
+      const paid = previous?.key === key ? previous.paid : [];
+      return paid.includes(uid) ? previous : {key, paid:[...paid, uid]};
+    });
+  }, [key]);
+  return {paid:receipt?.key === key ? receipt.paid : [], land};
+}
+
+// A card's rotation and vertical offset describe the same shallow arc on either side.
+function iphoneFanTransform(index, count, hidden) {
+  const middle = (count - 1) / 2;
+  const offset = middle ? (index - middle) / middle : 0;
+  const angle = hidden ? 10 : Math.min(20, 9 + (count - 2) * 2.75);
+  return `translateY(${(offset * offset * Math.min(6, count)).toFixed(2)}px) rotate(${(offset * angle).toFixed(2)}deg)`;
+}
+
+function IPhonePotAward({award, to, land, sound}) {
+  const flight = useRef(null);
+  const points = usePokerFlightPoints(flight, {left:'50%',top:'45%'}, to, {fromPot:true,toUid:award.uid,besideSeat:true});
+  React.useLayoutEffect(() => {
+    const node = flight.current;
+    if (!node.animate) {
+      const frame = requestAnimationFrame(() => land(award.uid));
+      return () => cancelAnimationFrame(frame);
+    }
+    const travel = node.animate([
+      {transform:'translate(0,0)',opacity:1},
+      {transform:'var(--award-destination)',opacity:1}
+    ], {delay:award.delay, duration:620, easing:'cubic-bezier(.25,.65,.3,1)', fill:'forwards'});
+    let frame = 0, fade;
+    // Paint the chips at the seat before presenting the new stack. A slow
+    // frame or a suspended tab cannot make a wall-clock timer credit it early.
+    travel.onfinish = () => {
+      frame = requestAnimationFrame(() => {
+        node.dataset.landed = 'true';
+        land(award.uid);
+        if (sound && !window.PokerSoundPack?.active) playSnd('tile');
+        fade = node.animate([{opacity:1},{opacity:0}], {delay:280,duration:180,fill:'forwards'});
+      });
+    };
+    travel.oncancel = () => { land(award.uid); };
+    return () => {
+      cancelAnimationFrame(frame);
+      travel.onfinish = travel.oncancel = null;
+      travel.cancel();
+      fade?.cancel();
+    };
+  }, [land, award.uid, award.delay, sound]);
+  return React.createElement('div', {
+    ref:flight, className:'iphone-pot-flight', 'data-award-uid':award.uid, 'aria-hidden':true,
+    style:{'--award-bearing':points.bearing,'--award-destination':`translate(calc(${points.to.left} - ${points.from.left}),calc(${points.to.top} - ${points.from.top}))`}
+  }, React.createElement('div', {className:'iphone-pot-marker', dir:'ltr', style:{left:points.from.left,top:points.from.top}},
+    React.createElement('i', {className:'iphone-pot-chips'}, React.createElement('i'), React.createElement('i'), React.createElement('i')),
+    React.createElement('span', {className:'iphone-pot-value'}, '+' + formatShort(award.amount))));
+}
+
 const PotAward = ({
   to,
   toUid,
@@ -11554,11 +11654,22 @@ function PokerTable({
   }, [headless, tournamentEnded, tableState?.id, tableDocId, onLeave]);
   const gs = payout ? payout.game : tournamentEnded ? {...tableState.gameState,phase:'waiting',board:[],board2:null,board3:null,pots:[],activeTurnUid:null,lastWinners:null,highestBet:0,allInReveal:false} : tableState?.gameState || {};
   const players = payout ? payout.players : tournamentEnded ? Object.fromEntries(Object.entries(tableState?.players || {}).filter(([uid])=>uid===user.uid)) : tableState?.players || {};
-  const resultPresentation = usePokerResultPresentation(tableDocId, gs, players, headless);
+  const onIPhone = /\biPhone\b/i.test(navigator.userAgent) || navigator.platform === 'iPhone';
   const reducedResultMotion = useReducedPokerMotion();
+  // Older cash results sometimes contain just one winner name.
+  const legacyWinner = onIPhone && gs.phase === 'showdown' && !gs.lastAwards?.length && gs.lastWinAmount > 0
+    ? Object.values(players).filter(p => p.name === gs.lastWinners) : [];
+  const awardGame = legacyWinner.length === 1
+    ? {...gs,lastAwards:[{uid:legacyWinner[0].uid,amount:gs.lastWinAmount}]} : gs;
+  const resultPresentation = usePokerResultPresentation(tableDocId, awardGame, players, headless || (onIPhone && reducedResultMotion));
+  const iphoneFlight = onIPhone && resultPresentation.animated && !reducedResultMotion;
+  const iphoneReceipts = useIPhoneAwardArrivals(iphoneFlight ? resultPresentation.key : null);
+  const iphoneAwards = iphoneFlight ? resultPresentation.awards.filter(a => payout ? payout.rail.some(seat => seat.uid === a.uid) : players[a.uid]) : [];
+  const iphonePotPaid = iphoneAwards.every(a => iphoneReceipts.paid.includes(a.uid));
   // The result clock advances after each split-pot arrival. Leave the credited
   // stacks visible for a beat before showing the rank or changing tables.
-  const awardsArrived = resultPresentation.nextIn === null || (reducedResultMotion && resultPresentation.winnerReady);
+  const timelinePaid = resultPresentation.nextIn === null || (reducedResultMotion && resultPresentation.winnerReady);
+  const awardsArrived = timelinePaid && (!iphoneFlight || iphonePotPaid);
   useEffect(() => {
     if (!watchedPayout) return;
     if (!payout) { setWatchedPayout(null); return; }
@@ -13130,7 +13241,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
   const lineupSeat=canSetLineup && fixedLineup && peek && players[peek.uid]?.isBot===true ? players[peek.uid] : null;
   return React.createElement("div", {
     className: "poker-room h-full w-full flex flex-col bg-slate-950 font-sans overflow-hidden select-none relative" + (railSeated ? " is-seated" : " is-spectating") + (godView ? " is-god-view" : ""),
-    'data-iphone': (/\biPhone\b/i.test(navigator.userAgent) || navigator.platform === 'iPhone') ? 'true' : undefined,
+    'data-iphone': onIPhone ? 'true' : undefined,
     'data-desktop-client': desktopTable?'true':undefined,
     'data-multitable':showSideTables?'true':undefined,
     dir: "ltr",
@@ -13387,7 +13498,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     src: "assets/design/table-blue-v333.webp",
     alt: "",
     draggable: false
-  })), tableState.tournament && tableState.tournament.final && React.createElement("div", {
+  }), onIPhone && React.createElement('img', {className:'approved-poker-material iphone-rail-light',src:'assets/design/table-blue-v333.webp',alt:'','aria-hidden':true,draggable:false})), tableState.tournament && tableState.tournament.final && React.createElement("div", {
     className: "ft-silver-halo absolute inset-0 pointer-events-none z-[6]",
     style: {
       borderRadius: 'inherit',
@@ -13405,6 +13516,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     className: "poker-community" + ((gs.board2 || []).length ? " has-second-board" : "") + ((gs.board3 || []).length ? " has-third-board" : ""),
     "aria-label": "Community cards"
   }, tournamentEnded && React.createElement('div',{className:'poker-break-center',dir:'ltr'},React.createElement('strong',null,'Tournament complete'),React.createElement('div',{className:'poker-final-ranks'},(tourRanks?.list || []).map(p=>React.createElement('div',{key:p.uid},'#',p.rank,' · ',p.name,p.prize>0?' · '+formatMoney(p.prize):''))),tourStandBtn), tableOnBreak && React.createElement('div', {className:'poker-break-center',role:'status',dir:'ltr'},React.createElement('strong',null,'☕ BREAK'),React.createElement('div',{className:'poker-break-clock'},Math.floor(breakSeconds/60),':',String(breakSeconds%60).padStart(2,'0')),React.createElement('span',null,'Resuming at ',formatShort(breakClock.row.sb),' / ',formatShort(breakClock.row.bb)),tourStandBtn), (totalPot > 0 || resultPot > 0) && gs.phase !== 'waiting' && React.createElement("div", {
+    'data-settled': onIPhone && resultPot > 0 ? (iphonePotPaid ? 'paid' : 'moving') : undefined,
     className: "poker-total-pot absolute left-1/2 z-40 rounded-2xl px-4 py-0.5 text-center pointer-events-none",
     style: {
       background: 'radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0.42) 0%, rgba(0,0,0,0.22) 60%, rgba(0,0,0,0) 100%)',
@@ -13413,7 +13525,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     dir: "ltr"
   }, React.createElement("div", {
     className: "text-[10px] font-bold text-slate-200/90 leading-tight"
-  }, resultPot > 0 ? "Pot awarded" : "Total Pot"), React.createElement("div", {
+  }, resultPot > 0 ? (onIPhone ? "Pot" : "Pot awarded") : "Total Pot"), React.createElement("div", {
     className: "flex items-center justify-center gap-1.5"
   }, React.createElement("div", {
     className: "poker-pot-amount text-[14px] font-black text-amber-300 leading-tight"
@@ -13561,7 +13673,10 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     const timerPct = isTurn ? turnSeconds / turnDuration : 0;
     const seatAward = gs.phase === 'showdown' && resultPresentation.winnerReady && gs.lastAwards?.find(a => a.uid === p.uid);
     const isWinner = gs.phase === 'showdown' && resultPresentation.winnerReady && (gs.lastAwards?.length ? gs.lastAwards.some(a=>a.uid===p.uid) : gs.lastWinners && String(gs.lastWinners).split(', ').includes(p.name));
-    const displayedStack = reducedResultMotion ? window.PokerRuntime.visibleStack(p.stack) : resultPresentation.stack(p.stack, p.uid);
+    const pendingAward = iphoneAwards.find(a => a.uid === p.uid && !iphoneReceipts.paid.includes(a.uid));
+    const actualStack = window.PokerRuntime.visibleStack(p.stack);
+    const displayedStack = pendingAward && actualStack !== null ? Math.max(0,round2(actualStack - pendingAward.amount)) :
+      onIPhone || reducedResultMotion ? actualStack : resultPresentation.stack(p.stack, p.uid);
     const godLeading = godView && isGodUser(user) && godFinalLeaders.uids.includes(p.uid);
     const godTied = godFinalLeaders.uids.length > 1;
     const godLeaderLabel = (godFinalLeaders.pendingDiscard ? (godTied ? 'Tied best potential hand on full board' : 'Best potential hand on full board') : (godTied ? 'Tied best hand on full board' : 'Best hand on full board')) + ((gs.board2 || []).length ? ' 1' : '') + ': ' + handName(godFinalLeaders.score) + (godFinalLeaders.pendingDiscard ? ' · Assuming each player keeps their best two cards; the actual discard can change the winner' : '');
@@ -13678,7 +13793,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
         className: "inline-block",
         style: {
           marginLeft: displayIndex === 0 ? 0 : ovl,
-          transform: `rotate(${(displayIndex - midC) * (isMe && nC >= 4 ? 2 : ang)}deg) translateY(${Math.abs(displayIndex - midC) * 2}px)`,
+          transform: onIPhone ? iphoneFanTransform(displayIndex, nC, hidden) : `rotate(${(displayIndex - midC) * (isMe && nC >= 4 ? 2 : ang)}deg) translateY(${Math.abs(displayIndex - midC) * 2}px)`,
           transformOrigin: '50% 115%',
           zIndex: displayIndex
         }
@@ -13799,7 +13914,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
         className: "inline-block",
         style: {
           marginLeft: ci === 0 ? 0 : ovl,
-          transform: `rotate(${(ci - midC) * ang}deg) translateY(${Math.abs(ci - midC) * 2}px)`,
+          transform: onIPhone ? iphoneFanTransform(ci, nC, hidden) : `rotate(${(ci - midC) * ang}deg) translateY(${Math.abs(ci - midC) * 2}px)`,
           transformOrigin: '50% 115%',
           zIndex: ci
         }
@@ -13872,7 +13987,12 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     },
     amount: fx.amount,
     snd: !headless && fxi === 0
-  })), resultPresentation.animated && !reducedResultMotion && (() => {
+  })), onIPhone ? iphoneAwards.map((award, i) => {
+    const ix = displayList.findIndex(seat => seat.uid === award.uid);
+    return ix < 0 ? null : React.createElement(IPhonePotAward, {
+      key:resultPresentation.key + ':' + award.uid, award, to:seatPos(ix), land:iphoneReceipts.land, sound:!headless && i === 0
+    });
+  }) : resultPresentation.animated && !reducedResultMotion && (() => {
     const awards = resultPresentation.awards.map(a => ({...a, ix:displayList.findIndex(p => p.uid === a.uid)})).filter(a => a.ix >= 0);
     return awards.map((a, k) => React.createElement(PotAward, {
       unit: chipUnit,

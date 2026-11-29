@@ -64,6 +64,39 @@ const stack=uid=>w.document.querySelector('[data-player-uid="'+uid+'"] .poker-st
  // Reopening a completed hand shows its real balance without replaying a win.
  await React.act(()=>root.render(null));current.gameState={...current.gameState,phase:'showdown',activeTurnUid:null,lastAwards:[{uid:'me',amount:50}],lastWinAmount:50,lastWinners:'Me'};sounds.length=0;
  await React.act(async()=>root.render(React.createElement(w.TableTest,props)));assert.equal(stack('me'),'145');assert.equal(w.document.querySelector('.poker-pot-award'),null);assert.ok(!sounds.includes('win'));
+ // On iPhone a delayed paint must not credit any winner before that seat's flight arrives.
+ Object.defineProperty(w.navigator,'userAgent',{value:'iPhone',configurable:true});
+ const trips=new Map();
+ w.Element.prototype.animate=function(frames,options){
+   const animation={cancel(){}};
+   if(options.duration===620)trips.set(this.dataset.awardUid,animation);
+   return animation;
+ };
+ current.gameState={...current.gameState,phase:'river',handN:3,activeTurnUid:'other',showdownAt:null,lastAwards:[]};
+ current.players.me.stack=208.56;current.players.other.stack=86;
+ await React.act(async()=>next(snapshot()));
+ current.gameState={...current.gameState,phase:'showdown',showdownAt:Date.now(),activeTurnUid:null,lastWinners:'Me, Other',lastWinAmount:5.86,
+   lastAwards:[{uid:'me',amount:2},{uid:'other',amount:2.1},{uid:'me',amount:1.76}]};
+ current.players.me.stack=212.32;current.players.other.stack=88.1;
+ await React.act(async()=>next(snapshot()));
+ assert.equal(trips.size,2);
+ assert.equal(w.document.querySelectorAll('.iphone-rail-light').length,1);
+ assert.equal(w.document.querySelectorAll('[data-award-uid="me"] .iphone-pot-chips > i').length,3);
+ assert.equal(w.document.querySelector('[data-award-uid="me"] .iphone-pot-marker').textContent,'+3.76');
+ await advance(now+6000);
+ assert.equal(stack('me'),'208.56');assert.equal(stack('other'),'86');
+ const pot=()=>w.document.querySelector('.poker-total-pot').dataset.settled;
+ assert.equal(pot(),'moving');
+ await React.act(()=>trips.get('me').onfinish());
+ assert.equal(stack('me'),'208.56','the arrival frame is presented first');
+ await advance(now+17);
+ assert.equal(stack('me'),'212.32');assert.equal(stack('other'),'86');assert.equal(pot(),'moving');
+ await React.act(()=>trips.get('other').onfinish());await advance(now+17);
+ assert.equal(stack('other'),'88.1');assert.equal(pot(),'paid');
+ await React.act(()=>root.render(null));
+ await React.act(async()=>root.render(React.createElement(w.TableTest,props)));
+ assert.equal(w.document.querySelector('.iphone-pot-flight'),null);
+ assert.equal(stack('me'),'212.32','opening a settled hand shows the actual balance');
  assert.ok(calls.every(({name,args})=>name==='pkTick'||name==='pkSeat'&&args.op==='heartbeat'),'presentation never sends money or gameplay commands: '+JSON.stringify(calls));
  await React.act(()=>root.unmount());w.close();
  console.log('PASS: real table reveals, announces, pays each split share, keeps one flight and never delays the next turn or replays on re-entry');

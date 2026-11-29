@@ -14,6 +14,7 @@ Object.assign(w,{React,Blob,TextEncoder});
 const root=require('./ui/node_modules/react-dom/client').createRoot(w.document.getElementById('root'));
 w.eval(fs.readFileSync(require.resolve('../assets/js/clubculation.js'),'utf8'));
 const doc=w.document, find=text=>[...doc.querySelectorAll('button')].find(b=>b.textContent===text);
+const privateText=/\bbots?\b|\bgod(?:[\s_-]*mode)?\b|rumm[iy](?:[ck]ub[ei]?)?|בוט(?:ים)?|גוד[ -]?מוד|ר[וי]?מ[יי]?ק[וי]ב/i;
 const current={id:'current',status:'open',startAt:1710000000000},closed={id:'previous',status:'closed',startAt:1705000000000,endAt:1710000000000};
 function report(role,cycle=current){
   const list=Array.from({length:31},(_,i)=>({uid:'uid'+i,name:'Player '+(100+i),agentUid:'agent-a',result:10100+i,rake:12,recordedHands:i+1,chips:13000}));
@@ -30,13 +31,16 @@ test('management routes the authenticated club into the POKERTEN edition',()=>{
  assert.ok(html.includes('clubId:activeClub.id') && html.includes('openClubReports.current'));
  assert.equal(englishEntry(html,release.version),html);
  const office=fs.readFileSync(require.resolve('../assets/js/clubculation.js'),'utf8');
+ assert.doesNotMatch(office,privateText);
+ assert.ok(html.indexOf('assets/js/poker-settlement-ui.js')<html.indexOf('assets/js/clubculation.js'));
+ assert.ok(html.includes("alt:''}),currentView!=='clubculation' && "));
  assert.deepEqual([...new Set(Array.from(office.matchAll(/call\('([^']+)'/g),m=>m[1]))],['pkSettlementReport']);
  assert.doesNotMatch(office,/\b(?:updateDoc|addDoc|setDoc|deleteDoc|runTransaction)\b/);
  assert.ok(fs.readFileSync(require.resolve('../backoffice.html'),'utf8').includes('/?workspace=clubculation'));
 });
 test('screen, Excel and print use identical authorized rows across pages and filters',async()=>{
  let response=report('owner'),calls=[],downloaded,printed,printing=false;
- const call=async(name,args)=>{assert.equal(name,'pkSettlementReport');calls.push(args);return response;};
+ const call=async(name,args)=>{assert.equal(name,'pkSettlementReport');calls.push(args);if(response instanceof Error)throw response;return response;};
  const mount=async(uid,role,club='demo')=>React.act(async()=>root.render(React.createElement(w.PokerClubculation.Office,{key:uid+role+club,user:{uid,role},clubId:club,clubName:'Demo club',call,onBack(){}})));
  w.URL.createObjectURL=b=>{downloaded=b;return 'blob:test';};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=()=>{};
  const append=doc.body.appendChild.bind(doc.body);
@@ -51,6 +55,9 @@ test('screen, Excel and print use identical authorized rows across pages and fil
  const bytes=Buffer.from(await downloaded.arrayBuffer());assert.equal(bytes.readUInt32LE(),0x04034b50);
  assert.ok(bytes.includes(Buffer.from('Other agency')) && !bytes.includes(Buffer.from('Player 130')));
  await React.act(()=>find('Print report').click());assert.ok(printed.includes('Other agency')&&!printed.includes('Player 130'));
+ assert.doesNotMatch(bytes.toString('utf8'),privateText);
+ assert.doesNotMatch(printed,privateText);
+ assert.doesNotMatch(doc.body.textContent,privateText);
  const selector=doc.querySelector('.cc-tools select');await React.act(()=>{selector.value='Agents';Simulate.change(selector);});
  assert.match(doc.querySelector('.cc-table').textContent,/Net due to club/);assert.match(doc.querySelector('.cc-table').textContent,/-90/);
  response=report('agent');await mount('agent-a','agent');await React.act(()=>find('Print report').click());
@@ -65,5 +72,17 @@ test('screen, Excel and print use identical authorized rows across pages and fil
  await React.act(()=>find('Print report').click());assert.ok(printed.includes('Player 130'));
  response=report('player');await mount('agent-a','player');
  assert.match(doc.querySelector('[role=alert]').textContent,/manager or agent/);assert.equal(find('Export Excel'),undefined);
+ const personal=report('player');
+ const statementOptions={clubId:'demo',userId:'uid1'};
+ const file=w.PokerSettlementExcel.createFile(personal,statementOptions);
+ const statement=Buffer.from(await file.blob.arrayBuffer()).toString('utf8');
+ assert.doesNotMatch(statement,privateText);
+ assert.ok(statement.includes('Player 101')&&!statement.includes('Player 102')&&!statement.includes('Recorded commission'));
+ w.PokerSettlementExcel.download(personal,statementOptions);
+ assert.doesNotMatch(Buffer.from(await downloaded.arrayBuffer()).toString('utf8'),privateText);
+ response=new Error('Internal report service diagnostic');await mount('agent-b','agent');
+ assert.match(doc.querySelector('[role=alert]').textContent,/Unable to load this club report/);
+ assert.doesNotMatch(doc.body.textContent,/service diagnostic/);
+ assert.equal(find('Export Excel'),undefined);assert.equal(find('Print report'),undefined);
  await React.act(()=>root.unmount());dom.window.close();
 });

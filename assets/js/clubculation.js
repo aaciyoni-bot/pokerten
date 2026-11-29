@@ -75,7 +75,7 @@ function buildReport(data,{clubId,userId,now=Date.now()}){
  const range=data.dateRange,closed=data.legacy&&!range&&data.cycle.status!=='open';
  const from=range?.fromAt??data.cycle.startAt,to=range?.toAt??(data.cycle.status==='open'?null:data.cycle.endAt);
  const period=range?`${day(from)} to ${day(to-1)} (inclusive)`:`${data.cycle.id}: ${stamp(from)} to ${to==null?'open':stamp(to)}`;
- const basis=(range?'Profit/loss uses cash-outs and completed tournaments recorded in these dates. Hands use cash journal segments recorded in these dates; older history may be missing.':closed?'Saved cycle results. Historical hand counts may not have been recorded.':'Selected cycle results include settled open-table activity. Hand counts cover recorded cash hands; tournament hand counts are unavailable.')+' Positive result = won; negative result = lost. Bot results are excluded.';
+ const basis=(range?'Profit/loss uses cash-outs and completed tournaments recorded in these dates. Hands use cash journal segments recorded in these dates; older history may be missing.':closed?'Saved cycle results. Historical hand counts may not have been recorded.':'Selected cycle results include settled open-table activity. Hand counts cover recorded cash hands; tournament hand counts are unavailable.')+' Positive result = won; negative result = lost.';
  const {players,groups,staff}=reportModel(data,userId),asOf=data.legacyReport?.asOf??now;
  const context=[period,`Club: ${clubId}   |   As of: ${stamp(asOf)} (Asia/Jerusalem)`];
  const totalRow=rows=>({name:'Total',agent:'Total',result:sum(rows,'result'),rake:sum(rows,'rake'),hands:counted(rows),handStatus:coverage(rows),games:sum(rows,'games'),chips:rows.every(p=>p.chips!=null)?sum(rows,'chips'):null,commission:rows.every(p=>p.commission!=null)?sum(rows,'commission'):null});
@@ -153,6 +153,10 @@ function downloadReport(report){
  try{a.click();}finally{a.remove();global.setTimeout(()=>global.URL.revokeObjectURL(url),30000);}
 }
 global.ClubculationWorkbook={buildReport,downloadReport};
+global.PokerSettlementExcel={
+  createFile(data,options){return createFile(buildReport(data,options));},
+  download(data,options){return downloadReport(buildReport(data,options));}
+};
 })(window);
 
 // POKERTEN edition of the CLUBCULATION staff office. All figures are provided
@@ -458,7 +462,7 @@ global.ClubculationWorkbook={buildReport,downloadReport};
         ...base,
         rows: base.rows.filter(r => String(r[searchCol] ?? '').toLocaleLowerCase().includes(term)),
         totals: null,
-        notes: [...base.notes.slice(0, 3), base.notes[3] + ' Search: ' + query.trim()]
+        notes: [...base.notes.slice(0, 3), base.notes[3] + ' Filtered rows only.']
       };
     }, [base, query, term, searchCol]);
     const pages = Math.max(1, Math.ceil(sheet.rows.length / 25)),
@@ -565,17 +569,35 @@ global.ClubculationWorkbook={buildReport,downloadReport};
             } : {}))
           });
           const d = await (global.PokerAuthUI?.withTimeout ? global.PokerAuthUI.withTimeout(request, 30000) : request);
-          if (!['owner', 'agent'].includes(d.role)) throw Error('Club manager or agent access is required.');
-          if (range && (d.dateRange?.fromAt !== range.fromAt || d.dateRange?.toAt !== range.toAt || !d.readOnly)) throw Error('The selected period could not be verified.');
-          if (cycle && d.cycle?.id !== cycle) throw Error('The selected cycle could not be verified.');
-          if (alive && id === seq) setState({
-            scope,
-            data: d
-          });
+          if (!alive || id !== seq) return;
+          if (!['owner', 'agent'].includes(d.role)) {
+            setState({
+              scope,
+              error: 'Club manager or agent access is required.'
+            });
+          } else if (range && (d.dateRange?.fromAt !== range.fromAt || d.dateRange?.toAt !== range.toAt || !d.readOnly)) {
+            setState({
+              scope,
+              error: 'The selected period could not be verified.'
+            });
+          } else if (cycle && d.cycle?.id !== cycle) {
+            setState({
+              scope,
+              error: 'The selected cycle could not be verified.'
+            });
+          } else {
+            setState({
+              scope,
+              data: d
+            });
+          }
         } catch (e) {
-          if (alive && id === seq) setState({
+          if (!alive || id !== seq) return;
+          const code = String(e?.code || '').split('/').pop();
+          const error = code === 'permission-denied' ? 'Club manager or agent access is required.' : code === 'unauthenticated' ? 'Sign in to view this club report.' : 'Unable to load this club report. Please try again.';
+          setState({
             scope,
-            error: e.message || 'Unable to load this club report.'
+            error
           });
         }
       };

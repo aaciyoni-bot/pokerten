@@ -15,6 +15,9 @@ function clubculationEntry(html,version) {
     canOpenBackoffice(effUser) ? React.createElement(window.PokerClubculation.Office,{
       key:JSON.stringify([activeClub.id,effUser.uid,effUser.role,effUser.status]), user:effUser,clubId:activeClub.id,clubName:activeClub.name,call:pokerCommand,onBack:()=>changeView('backoffice')
     }) : React.createElement('div',{role:'alert',className:'p-4'},'Club manager or agent access is required. ',React.createElement('button',{type:'button',onClick:()=>changeView('lobby')},'Back to lobby'))), `+route);
+  // Keep the shared navigation and show a plain profile avatar in the report.
+  const profileImage="'aria-label':'My profile'},React.createElement('img',{src:avatarUrl(user),alt:''}),";
+  replaceOnce(profileImage,profileImage+"currentView!=='clubculation' && ");
   const action="cashierOnly: currentView === 'cashier',";
   replaceOnce(action,action+"\n    onClubculation: () => changeView('clubculation'),");
   replaceOnce("function BackofficeView({\n  cashierOnly", "function BackofficeView({\n  onClubculation,\n  cashierOnly");

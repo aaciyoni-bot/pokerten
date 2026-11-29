@@ -107,7 +107,7 @@ function ReportView({data,clubId,clubName,userId}) {
   const sheet=useMemo(()=>{
     if(!term)return base;
     return {...base,rows:base.rows.filter(r=>String(r[searchCol]??'').toLocaleLowerCase().includes(term)),totals:null,
-      notes:[...base.notes.slice(0,3),base.notes[3]+' Search: '+query.trim()]};
+      notes:[...base.notes.slice(0,3),base.notes[3]+' Filtered rows only.']};
   },[base,query,term,searchCol]);
   const pages=Math.max(1,Math.ceil(sheet.rows.length/25)),shownPage=Math.min(page,pages-1);
   const preview={...sheet,rows:sheet.rows.slice(shownPage*25,(shownPage+1)*25),totals:shownPage===pages-1?sheet.totals:null};
@@ -143,11 +143,23 @@ function Office({user,clubId,clubName,call,onBack}) {
       try{
         const request=call('pkSettlementReport',{clubId,...(range|| (cycle?{cycleId:cycle}:{}))});
         const d=await (global.PokerAuthUI?.withTimeout?global.PokerAuthUI.withTimeout(request,30000):request);
-        if(!['owner','agent'].includes(d.role))throw Error('Club manager or agent access is required.');
-        if(range&&(d.dateRange?.fromAt!==range.fromAt||d.dateRange?.toAt!==range.toAt||!d.readOnly))throw Error('The selected period could not be verified.');
-        if(cycle&&d.cycle?.id!==cycle)throw Error('The selected cycle could not be verified.');
-        if(alive&&id===seq)setState({scope,data:d});
-      }catch(e){if(alive&&id===seq)setState({scope,error:e.message||'Unable to load this club report.'});}
+        if(!alive||id!==seq)return;
+        if(!['owner','agent'].includes(d.role)){
+          setState({scope,error:'Club manager or agent access is required.'});
+        }else if(range&&(d.dateRange?.fromAt!==range.fromAt||d.dateRange?.toAt!==range.toAt||!d.readOnly)){
+          setState({scope,error:'The selected period could not be verified.'});
+        }else if(cycle&&d.cycle?.id!==cycle){
+          setState({scope,error:'The selected cycle could not be verified.'});
+        }else{
+          setState({scope,data:d});
+        }
+      }catch(e){
+        if(!alive||id!==seq)return;
+        const code=String(e?.code||'').split('/').pop();
+        const error=code==='permission-denied'?'Club manager or agent access is required.':
+          code==='unauthenticated'?'Sign in to view this club report.':'Unable to load this club report. Please try again.';
+        setState({scope,error});
+      }
     };
     const wake=()=>{if(!document.hidden)load();};
     load();const timer=setInterval(wake,60000);

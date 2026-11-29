@@ -8,12 +8,18 @@ function once(source,anchor,replacement){
   return source.replace(anchor,()=>replacement);
 }
 // Share the existing read-only workbook calculations and numeric XLSX writer.
-// This entry accepts a single prepared office sheet instead of fetching any data.
+// Both account statements and office reports use the same member-facing workbook.
 let workbook=read('src/settlement-export.js');
+// Office exports share the accounting model and use member-facing notes.
+workbook=once(workbook,'negative result = lost. Bot results are excluded.', 'negative result = lost.');
 workbook=once(workbook,'function createFile(data,options){\n const report=buildReport(data,options);','function createFile(report){');
 workbook=once(workbook,'function download(data,options){\n const {blob,filename}=createFile(data,options)', 'function downloadReport(report){\n const {blob,filename}=createFile(report)');
 workbook=once(workbook,' const total=`<row r='," const total=!report.totals?'':`<row r=");
-workbook=once(workbook,'global.PokerSettlementExcel={createFile,download};','global.ClubculationWorkbook={buildReport,downloadReport};');
+workbook=once(workbook,'global.PokerSettlementExcel={createFile,download};',`global.ClubculationWorkbook={buildReport,downloadReport};
+global.PokerSettlementExcel={
+  createFile(data,options){return createFile(buildReport(data,options));},
+  download(data,options){return downloadReport(buildReport(data,options));}
+};`);
 const code=babel.transformSync(read('src/clubculation.jsx'),{plugins:[require('../tests/ui/node_modules/@babel/plugin-transform-react-jsx')],comments:true,compact:false}).code;
 const result='// Generated from the read-only workbook model and src/clubculation.jsx.\n'+workbook+'\n'+code+'\n';
 const target=path.join(root,'assets/js/clubculation.js');

@@ -29,6 +29,9 @@ test('packaged app has local executable dependencies and excludes server files',
   for (const src of new Set(images)) assert.ok((await readFile(new URL('../www/' + src, import.meta.url))).length, 'Missing packaged image: ' + src);
   const release = JSON.parse(await readFile(new URL('../../assets/release.json', import.meta.url), 'utf8'));
   assert.equal(html.match(/<meta name="app-version" content="(\d+)">/)?.[1], String(release.version));
+  assert.ok(html.includes('data-clubculation-entry'));
+  const office = await readFile(new URL('../www/assets/js/clubculation.js', import.meta.url), 'utf8');
+  assert.ok(office.includes('PokerClubculation') && office.includes('Print report'));
   const wordmark = 'assets/brand/pokerten-launch-wordmark.png';
   assert.ok(html.includes(wordmark) && html.includes('BY Orizis Technology'));
   assert.doesNotMatch(html, /pokerten-orizis-intro\.mp4|pokerten-desktop-394\.mp4|className:'blue-launch-icon'/);

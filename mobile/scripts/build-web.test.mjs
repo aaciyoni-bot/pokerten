@@ -32,6 +32,12 @@ test('packaged app has local executable dependencies and excludes server files',
   assert.ok(html.includes('data-clubculation-entry'));
   const office = await readFile(new URL('../www/assets/js/clubculation.js', import.meta.url), 'utf8');
   assert.ok(office.includes('PokerClubculation') && office.includes('Print report'));
+  const accountScript = html.indexOf('assets/js/poker-settlement-ui.js');
+  const reportScript = html.indexOf('assets/js/clubculation.js?v=' + release.version);
+  assert.ok(accountScript >= 0 && reportScript > accountScript, 'Install the member-facing statement exporter after account setup');
+  assert.ok(office.includes('global.PokerSettlementExcel={'));
+  assert.ok(html.includes("alt:''}),currentView!=='clubculation' && "));
+  assert.doesNotMatch(office, /\bbots?\b|\bgod[ _-]*mode\b|rummi[ck]ube?/i);
   const wordmark = 'assets/brand/pokerten-launch-wordmark.png';
   assert.ok(html.includes(wordmark) && html.includes('BY Orizis Technology'));
   assert.doesNotMatch(html, /pokerten-orizis-intro\.mp4|pokerten-desktop-394\.mp4|className:'blue-launch-icon'/);

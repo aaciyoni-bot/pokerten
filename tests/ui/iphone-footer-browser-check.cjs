@@ -48,14 +48,21 @@ module.exports = async function checkFooter(index, room) {
         const next = buttons.nextSibling, dock = buttons.parentNode;
         buttons.remove();
         const waiting = bounds();
+        status.classList.add('poker-showdown-summary');
+        status.innerHTML += '<span><strong>' + Array(7).fill('Long winner name +276.60').join(' · ') + '</strong><small>Showdown</small></span>';
+        const awards = bounds();
+        status.scrollTop = status.scrollHeight;
+        const allAwardsReachable = status.scrollHeight > status.clientHeight && status.scrollTop > 0;
+        status.classList.remove('poker-showdown-summary');
         delete table.dataset.iphone;
         const standard = getComputedStyle(status).position;
         dock.insertBefore(buttons, next);
-        return {withActions,waiting,standard};
+        return {withActions,waiting,awards,allAwardsReachable,standard};
       },home);
-      for (const sample of [result.withActions,result.waiting]) {
+      for (const sample of [result.withActions,result.waiting,result.awards]) {
         assert.ok(sample.gap >= 0 && sample.inside && sample.inFlow, JSON.stringify({width,height,sample}));
       }
+      assert.ok(result.allAwardsReachable, 'long split-pot results scroll within the footer');
       assert.equal(result.standard,'absolute','other clients retain their existing waiting layout');
     }
   } finally {

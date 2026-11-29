@@ -337,9 +337,15 @@
 .poker-room[data-table-finish] .poker-seat[data-active-turn] .poker-seat-plaque > .poker-stack-amount[data-wide-stack] {grid-column:2 / -1}
 
 .poker-room[data-table-finish]:not([data-iphone]):not([data-desktop-client]) .poker-seat-hero {translate: 0 -34px}
-.poker-room[data-table-finish][data-desktop-client] .poker-seat-hero .poker-own-fan:not([data-hand-layout="rows"]) {
-    right: calc(100% + 30px) !important;
-    top: calc(var(--poker-hero-size) * -.49 - 16px);
+/* A rotated fan extends below its box. Leave room for the outer card corners. */
+.poker-room[data-table-finish][data-desktop-client] .poker-seat-hero .poker-own-fan {
+    left: 50% !important;
+    right: auto !important;
+    top: calc(var(--plaque-offset) - 9px - var(--poker-fan-width) * .36) !important;
+    transform: translate(-50%,-100%) !important;
+}
+.poker-room[data-table-finish][data-desktop-client] .poker-seat-hero .poker-own-fan[data-hand-layout="rows"] {
+    top: calc(var(--plaque-offset) - 9px) !important;
 }
 @media (max-width: 520px) {
     .poker-room[data-table-finish] .poker-table:is([data-seat-count="8"],[data-seat-count="9"]) .poker-seat:not(.poker-seat-hero) {
@@ -362,4 +368,46 @@
 /* Start secondary labels after the portrait, stack and active clock. */
 .poker-room[data-table-finish] .poker-seat-hero :is(.poker-hand-status,.poker-bet-hero,.poker-result-meta) {
     translate: var(--seat-detail-shift,0px) 0;
+}
+
+/* The lettering stays on the felt, in the same measured lane as the board. */
+.poker-room[data-desktop-client="true"] .poker-community .poker-table-caption:has(.poker-felt-table-line) {
+    display:flex;
+    top:calc(100% + 4px);
+    width:clamp(180px,37cqw,440px);
+    max-width:78cqw;
+    height:auto;
+    min-height:0;
+    gap:2px;
+    opacity:1;
+    color:#eee6d5b8;
+    text-shadow:0 1px 1px #080b0d,0 -1px 0 #ffffff18;
+    line-height:1.1;
+}
+.poker-room[data-desktop-client="true"] .poker-table-caption:has(.poker-felt-table-line) > :is(.poker-felt-wordmark,.poker-felt-club-name,.poker-felt-details){display:none}
+.poker-room .poker-felt-table-line,.poker-room .poker-felt-game-line {
+    display:block;
+    max-width:100%;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    font:600 clamp(11px,1.5cqh,15px)/1.12 system-ui,sans-serif;
+    letter-spacing:.025em;
+}
+.poker-room .poker-felt-game-line {font-size:clamp(10px,1.28cqh,13px);font-weight:500;color:#eee6d5aa}
+
+@supports (background-clip: text) {
+    .poker-room[data-desktop-client="true"] .poker-felt-table-line {
+        background:repeating-linear-gradient(115deg,#d6cdbd 0 1px,#b8ae9e 1px 2px);
+        background-clip:text;
+        color:transparent;
+        text-shadow:none;
+        filter:drop-shadow(0 1px 0 #11181c);
+    }
+}
+@media (max-height: 720px) {
+    .poker-room[data-desktop-client="true"] .poker-community.has-second-board {
+        width:min(34%,30cqh,260px);
+        gap:4px;
+    }
 }

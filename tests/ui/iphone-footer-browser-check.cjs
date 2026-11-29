@@ -40,6 +40,7 @@ module.exports = async function checkFooter(index, room) {
           const player = seat.getBoundingClientRect();
           return {
             gap: message.top - player.bottom,
+            bottom: message.bottom, roomBottom: table.getBoundingClientRect().bottom,
             inside: message.bottom <= table.getBoundingClientRect().bottom && message.top >= 0,
             inFlow: getComputedStyle(status).position === 'static'
           };
@@ -68,8 +69,9 @@ module.exports = async function checkFooter(index, room) {
         dock.insertBefore(buttons, next);
         return {withActions,waiting,awards,allAwardsReachable,standard,betweenControls};
       },home);
-      for (const sample of [result.withActions,result.waiting,result.awards,result.standard]) {
-        assert.ok(sample.gap >= 0 && sample.inside && sample.inFlow, JSON.stringify({width,height,sample}));
+      for (const state of ['withActions','waiting','awards','standard']) {
+        const sample=result[state];
+        assert.ok(sample.gap >= 0 && sample.inside && sample.inFlow, JSON.stringify({width,height,state,sample}));
       }
       assert.ok(result.allAwardsReachable, 'long split-pot results scroll within the footer');
       assert.ok(result.betweenControls, 'portrait waiting text fits between chat and Check / Fold');

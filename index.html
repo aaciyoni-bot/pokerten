@@ -1127,7 +1127,7 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
 <script src="assets/js/poker-sound-pack.js?v=348"></script>
 <link rel="stylesheet" href="assets/css/reference-experience.css?v=340">
 <link rel="stylesheet" href="assets/css/login-reference.css?v=336">
-<link rel="stylesheet" href="assets/css/poker-iphone.css?v=4">
+<link rel="stylesheet" href="assets/css/poker-iphone.css?v=5">
 </head>
 <body class="bg-slate-950 h-full w-full poker-theme">
 <!-- Card suit gradients — defined ONCE (iOS Safari breaks on duplicate SVG gradient IDs) -->
@@ -13046,6 +13046,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     const actualStack = window.PokerRuntime.visibleStack(p.stack);
     const displayedStack = pendingAward && actualStack !== null ? Math.max(0,round2(actualStack - pendingAward.amount)) :
       actualStack;
+    const stackLabel = displayedStack === null ? '—' : formatShort(displayedStack);
     const isWinner = gs.phase === 'showdown' && (gs.lastAwards?.length ? gs.lastAwards.some(a=>a.uid===p.uid) : gs.lastWinners && String(gs.lastWinners).split(', ').includes(p.name));
     const godLeading = godView && isGodUser(user) && godFinalLeaders.uids.includes(p.uid);
     const godTied = godFinalLeaders.uids.length > 1;
@@ -13223,8 +13224,9 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
       title: p.isBot === true ? 'Bot' : 'Human player'
     }, React.createElement('i', {className: p.isBot === true ? 'fa-solid fa-robot' : 'fa-solid fa-user', 'aria-hidden': true})), React.createElement('span', {className:'truncate'}, isMe ? 'You' : p.name), gs.dealerUid === p.uid && React.createElement('span', {className:'poker-dealer-marker', 'aria-label':'Dealer'}, 'D')), React.createElement("div", {
       className: "poker-stack-amount text-gold-400 font-black text-[12px] leading-tight",
+      'data-wide-stack': onIPhone && isTurn && stackLabel.length >= 5 ? 'true' : undefined,
       dir: "ltr"
-    }, displayedStack === null ? '—' : formatShort(displayedStack)), !isMe && p.leavingAt && !tableState.tournamentId && (() => {
+    }, stackLabel), !isMe && p.leavingAt && !tableState.tournamentId && (() => {
       const lms = Math.max(0, p.leavingAt - Date.now());
       return React.createElement("div", {
         className: "poker-leave-status",

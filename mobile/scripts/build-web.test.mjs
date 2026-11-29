@@ -28,11 +28,14 @@ test('packaged app has local executable dependencies and excludes server files',
     assert.deepEqual(await readFile(new URL('../www/assets/video/' + name, import.meta.url)), await readFile(new URL('../../assets/video/' + name, import.meta.url)));
   }
   assert.match(html, /href="assets\/css\/poker-iphone\.css\?v=7"/);
-  assert.match(html, /href="assets\/css\/poker-table-finish\.css\?v=1"/);
+  assert.match(html, /href="assets\/css\/poker-table-finish\.css\?v=2"/);
   assert.equal(await readFile(new URL('../www/assets/css/poker-table-finish.css', import.meta.url), 'utf8'),
     await readFile(new URL('../../assets/css/poker-table-finish.css', import.meta.url), 'utf8'));
   assert.equal(await readFile(new URL('../www/assets/css/poker-iphone.css', import.meta.url), 'utf8'),
     await readFile(new URL('../../assets/css/poker-iphone.css', import.meta.url), 'utf8'));
+  const deck = 'assets/design/poker-deck-ivory.webp';
+  assert.deepEqual(await readFile(new URL('../www/' + deck, import.meta.url)),
+    await readFile(new URL('../../' + deck, import.meta.url)));
   const updater = await readFile(new URL('../www/assets/js/native-update.js', import.meta.url), 'utf8');
   assert.doesNotMatch(updater, /serviceWorker|fetch\(|location\.replace/);
   assert.match(updater, /play\.google\.com\/store\/apps\/details\?id=com\.orizis\.pokerten/);

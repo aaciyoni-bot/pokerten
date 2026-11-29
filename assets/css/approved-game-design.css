@@ -641,6 +641,13 @@ body.poker-theme .cl-page:has(.cl-deck) .cl-banner{width:100%;max-width:500px;ma
 .poker-room .poker-seat-hero{--poker-fan-width:var(--poker-hero-face,clamp(40px,11cqw,66px));--poker-fan-step:.28;--poker-fan-overlap:calc(var(--poker-fan-step) - 1);--poker-fan-span:calc(var(--poker-fan-width) * (1 + (var(--poker-card-count,2) - 1) * var(--poker-fan-step)));left:max(18px,calc(var(--poker-fan-span) / 2 - var(--poker-hero-size,64px) / 2 + 18px))!important;right:auto;width:var(--poker-hero-size,64px)!important}
 .poker-room .poker-seat-hero[data-hole-count="2"]{--poker-fan-step:.65}
 .poker-room .poker-seat-hero[data-hole-count="3"]{--poker-fan-step:.4}
+/* Expose the full rank in crowded fans, including a two-digit ten. */
+.poker-room .poker-seat-hero:is([data-hole-count="4"],[data-hole-count="5"],[data-hole-count="6"],[data-hole-count="7"]:not([data-hand-layout="rows"])){--poker-fan-step:.55}
+.poker-room :is(.poker-own-fan,.poker-opponent-fan):not([data-hand-layout="rows"]) .card-face[data-card-rank="10"] .poker-card-index{left:3%!important;align-items:flex-start}
+.poker-room :is(.poker-own-fan,.poker-opponent-fan):not([data-hand-layout="rows"]) .card-face[data-card-rank="10"] .poker-card-index>span:first-child{font-size:40cqw!important;transform:scaleX(.8);transform-origin:left}
+@media(prefers-reduced-motion:no-preference){
+ .poker-room .poker-hole-cards .card-reveal,.poker-room .poker-board .card-reveal{animation-duration:.09s}
+}
 .poker-room .poker-seat-hero>.relative.flex.flex-col.items-center{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:0;height:auto}
 .poker-room .poker-seat-hero .poker-own-fan{--poker-fan-width:inherit;--poker-fan-overlap:inherit;position:absolute;top:calc(var(--poker-hero-size,64px) * .72 - var(--poker-fan-width) * 1.4 - 7px);left:50%;right:auto;bottom:auto;transform:translateX(-50%)!important;align-self:auto;justify-self:auto;margin:0!important;z-index:20}
 .poker-room .poker-hole-cards>span{line-height:0;flex-shrink:0}
@@ -819,3 +826,13 @@ body.poker-theme .cl-page:has(.cl-deck) .cl-banner{width:100%;max-width:500px;ma
 .poker-room .poker-own-fan[data-hand-layout="rows"]>span[data-card-position="5"]{grid-column:5/span 2;grid-row:2}
 .poker-room .poker-own-fan[data-hand-layout="rows"]>span[data-card-position="6"]{grid-column:7/span 2;grid-row:2}
 .poker-room .poker-seat:not(.poker-seat-hero)[data-hole-count="7"]{--poker-fan-step:.23}
+
+.poker-room .poker-community.has-third-board{gap:3px}
+.poker-room .poker-community.has-third-board .poker-board-secondary>span:first-child{left:auto;right:calc(100% + 2px);top:50%;transform:translateY(-50%)}
+
+.table-clip{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.table-clip video{display:block;width:min(100%,160px);max-height:150px;object-fit:contain;background:#080b0d;border-radius:7px}
+.table-clip video[hidden]{display:none}
+.table-clip span{font-size:12px;line-height:1.35}
+.table-clip label{cursor:pointer;text-decoration:underline}
+.table-clip input[type=file]{display:block;max-width:100%;font-size:11px}

@@ -176,15 +176,66 @@
   // a queue of overlapping ticks; stopping also cancels an in-flight follow-up.
   function startTickLoop(request, options = {}) {
     const schedule=options.setTimeout||setTimeout, cancel=options.clearTimeout||clearTimeout;
+    const now=options.now||Date.now;
     let stopped=false,timer=null;
     const tick=async()=>{
       if(stopped)return;
+      const started=now();
       try{await request();if(!stopped&&options.onSuccess)options.onSuccess();}
       catch(error){if(!stopped&&options.onError)options.onError(error);}
-      finally{if(!stopped)timer=schedule(tick,1000);}
+      finally{if(!stopped)timer=schedule(tick,Math.max(100,(options.interval?.()||1000)-(now()-started)));}
     };
     tick();
     return()=>{stopped=true;if(timer!==null)cancel(timer);};
+  }
+  // The direct regional endpoint avoids the US -> Europe proxy hop. Only
+  // receipt-backed actions may fall back, using the exact same request ID.
+  function actionTransport(primary, fallback, now = Date.now) {
+    let retryPrimaryAt = 0;
+    return async data => {
+      if (!data?.requestId || now() < retryPrimaryAt) return fallback(data);
+      try { return await primary(data); }
+      catch (error) {
+        if (!['functions/unavailable','functions/deadline-exceeded','functions/internal'].includes(error?.code)) throw error;
+        retryPrimaryAt = now() + 30000;
+        return fallback(data);
+      }
+    };
+  }
+  // Diagnostic samples contain durations only, never identities, cards,
+  // amounts, tokens or command payloads. Keep a bounded buffer in memory.
+  function createTimings(now = () => root.performance?.now?.() ?? Date.now()) {
+    const samples = [];
+    const add = (stage, ms) => {
+      if (!Number.isFinite(ms) || ms < 0) return;
+      samples.push({stage, ms:Math.round(ms)});
+      if (samples.length > 300) samples.shift();
+    };
+    return {
+      now, add,
+      async measure(name, run) {
+        const start = now();
+        try {
+          const value = await run();
+          const elapsed = now() - start;
+          add(name + ':round-trip', elapsed);
+          if (Number.isFinite(value?.timing?.serverMs)) {
+            add(name + ':server', value.timing.serverMs);
+            add(name + ':transport-and-platform', Math.max(0, elapsed - value.timing.serverMs));
+          }
+          return value;
+        } catch (error) { add(name + ':failed', now() - start); throw error; }
+      },
+      summary() {
+        const groups = {};
+        samples.forEach(({stage,ms}) => (groups[stage] ||= []).push(ms));
+        return Object.entries(groups).map(([stage, values]) => {
+          values.sort((a,b) => a-b);
+          return {stage,count:values.length,medianMs:values[Math.floor((values.length-1)*.5)],p95Ms:values[Math.ceil(values.length*.95)-1]};
+        });
+      },
+      reset() { samples.length = 0; }
+    };
   }
   // Firestore error callbacks terminate that listener. Re-open transient
   // failures, and renew read subscriptions after a sleeping tab comes back.
@@ -228,7 +279,38 @@
       events?.removeEventListener?.('online', resume);
     };
   }
-  const api = { resultTimeline, createResultPresentation, godCardContext, handDisplayOrder, createPlayerCopies, deckFour, visibleStack, acceptTableUpdate, createWorkerClient, spinTickTimes, startTickLoop, watchSnapshot };
+  // Firestore listeners normally provide live state. This read-only fallback is
+  // for verified observers whose club membership cannot authorize a listener.
+  function watchGodTables({clubId,tableId,allowed,call,onTables,onError}) {
+    let stopped=false,timer,busy=false;
+    const visible=()=>root.document?.visibilityState!=='hidden';
+    async function refresh(){
+      if(stopped || busy || !allowed() || !visible()) return;
+      busy=true;
+      try{
+        let cursor=null;
+        const rows=[];
+        do {
+          const page=await call('godLobbyCounts',{mode:'watch',clubId,...(tableId?{tableId}:{}),...(cursor?{cursor}:{})});
+          if(stopped || !allowed()) return;
+          rows.push(...page.rows);
+          cursor=page.cursor;
+        } while(cursor);
+        onTables(rows);
+      }catch(error){
+        if(!stopped) onError(error);
+        if(/permission-denied|unauthenticated/.test(error?.code||'')) stopped=true;
+      }finally{
+        busy=false;
+        if(!stopped && allowed()) timer=setTimeout(refresh,tableId?1800:6000);
+      }
+    }
+    const wake=()=>{clearTimeout(timer);refresh();};
+    root.document?.addEventListener('visibilitychange',wake);
+    refresh();
+    return ()=>{stopped=true;clearTimeout(timer);root.document?.removeEventListener('visibilitychange',wake);};
+  }
+  const api = { resultTimeline, createResultPresentation, actionTransport, createTimings, timings:createTimings(), watchGodTables, godCardContext, handDisplayOrder, createPlayerCopies, deckFour, visibleStack, acceptTableUpdate, createWorkerClient, spinTickTimes, startTickLoop, watchSnapshot };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PokerRuntime = api;
 })(typeof window !== 'undefined' ? window : globalThis);

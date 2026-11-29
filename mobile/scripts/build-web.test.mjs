@@ -29,10 +29,11 @@ test('packaged app has local executable dependencies and excludes server files',
   for (const src of new Set(images)) assert.ok((await readFile(new URL('../www/' + src, import.meta.url))).length, 'Missing packaged image: ' + src);
   const release = JSON.parse(await readFile(new URL('../../assets/release.json', import.meta.url), 'utf8'));
   assert.equal(html.match(/<meta name="app-version" content="(\d+)">/)?.[1], String(release.version));
-  assert.match(html, /assets\/video\/pokerten-orizis-intro\.mp4/);
-  for (const name of ['pokerten-orizis-intro.mp4', 'pokerten-orizis-poster.webp']) {
-    assert.deepEqual(await readFile(new URL('../www/assets/video/' + name, import.meta.url)), await readFile(new URL('../../assets/video/' + name, import.meta.url)));
-  }
+  const wordmark = 'assets/brand/pokerten-launch-wordmark.png';
+  assert.ok(html.includes(wordmark) && html.includes('BY Orizis Technology'));
+  assert.doesNotMatch(html, /pokerten-orizis-intro\.mp4|pokerten-desktop-394\.mp4|className:'blue-launch-icon'/);
+  assert.deepEqual(await readFile(new URL('../www/' + wordmark, import.meta.url)),
+    await readFile(new URL('../../' + wordmark, import.meta.url)));
   assert.match(html, /href="assets\/css\/poker-iphone\.css\?v=7"/);
   assert.match(html, /href="assets\/css\/poker-table-finish\.css\?v=5"/);
   assert.equal(await readFile(new URL('../www/assets/css/poker-table-finish.css', import.meta.url), 'utf8'),
@@ -49,7 +50,9 @@ test('packaged app has local executable dependencies and excludes server files',
   assert.deepEqual(files.sort(), ['account-deletion.html', 'assets', 'index.html', 'manifest.json', 'privacy.html', 'vendor']);
   assert.match(html, /href:"account-deletion.html"/);
   const deletion = await readFile(new URL('../www/account-deletion.html', import.meta.url), 'utf8');
-  assert.match(deletion, /mailto:office@orizisgroup.com/);
+  const originalDeletion = await readFile(new URL('../account-deletion.html', import.meta.url), 'utf8');
+  const contact = originalDeletion.match(/mailto:[^"'\s>]+/);
+  assert.ok(contact && deletion.includes(contact[0]));
   assert.match(deletion, /Nothing is submitted until you send the email/);
   assert.equal(await readFile(new URL('../../index.html', import.meta.url), 'utf8'), source);
 });

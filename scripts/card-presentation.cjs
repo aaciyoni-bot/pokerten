@@ -20,17 +20,28 @@ function applyCardPresentation(source) {
   source = source.slice(0,startShow) + 'document.body)' + source.slice(endShow+1);
   const award = 'function AnimatedPotAward(';
   replaceOne(award, ShowHandButton.toString() + '\n' + award);
+  const handStatus = 'const heroHandStatus =';
+  replaceOne(handStatus, 'const showCardCount = (srvEngine ? myPrivCards : myPlayer?.cards || []).length;\n  ' + handStatus);
   const footer = 'className: "fa-solid fa-comment-dots"\n  })), React.createElement("div", {\n    role:\'status\',';
   replaceOne(footer, footer.replace('})), React.createElement', ` })), isSeated && gs.phase === 'showdown' &&
-    myCards.length > 0 && (myPlayer.reveal || myPlayer.mucked || myPlayer.status === 'folded' ||
+    showCardCount > 0 && (!srvEngine || myPlayer.cardCount > 0) && (myPlayer.reveal || myPlayer.mucked || myPlayer.status === 'folded' ||
     (gs.earlyWin && myPlayer.status === 'active')) && React.createElement(ShowHandButton, {
-      key: tableDocId + ':' + handKey, count:myCards.length, shown:!!myPlayer.reveal,
+      key: tableDocId + ':' + handKey, count:showCardCount, shown:!!myPlayer.reveal,
       reportError:()=>showToast('Could not show your hand. Try again before the next deal.', 'error'),
       onShow:()=>srvEngine ? window.fb.fx('pkReveal',{tableId:tableDocId}) :
         window.fb.updateDoc(tblRef(),{[\`players.\${user.uid}.reveal\`]:true,[\`players.\${user.uid}.mucked\`]:false})
     }), React.createElement`));
   const seatCount = "'data-seat-count': layoutN,";
   replaceOne(seatCount, seatCount + "\n    'data-omaha-fan': String(gs.currentGameType || setts.baseGameType || '').startsWith('Omaha') || undefined,");
+  const defaultRows = "localStorage.getItem('pkPlo7Layout') === 'fan' ? 'fan' : 'rows'; } catch (_) { return 'rows'; }";
+  replaceOne(defaultRows, "localStorage.getItem('pkPlo7Layout') === 'rows' ? 'rows' : 'fan'; } catch (_) { return 'fan'; }");
+  const count = "'data-card-count': nC,";
+  if (source.split(count).length !== 3) throw Error('Omaha card count template changed');
+  source = source.split(count).join(count + "\n        'data-omaha-count': nC >= 4 && nC <= 7 ? nC : undefined,");
+  for (const index of ['displayIndex','ci']) {
+    const rotation = 'transform: pokerFanTransform(' + index + ', nC, hidden),';
+    replaceOne(rotation, rotation + "\n          '--omaha-card-angle': (" + index + " - (nC - 1) / 2) * (hidden ? 9 : 10) + 'deg',");
+  }
   const size = '"data-card-size": size || \'md\',';
   replaceOne(size, size + '\n    "data-printed-face": CARD_VALUES.includes(String(card.val)) && SUITS.includes(card.suit) || undefined,\n    "aria-label": String(card.val) + card.suit,');
   const style = 'height: D.h,\n      // winning-combination';
@@ -89,9 +100,11 @@ function placeSeatLabels(field, base) {
   const plaques = Array.from(field.querySelectorAll('.poker-seat-plaque'));
   const compact = base.height < 730 && Number(field.dataset.seatCount) >= 5 &&
     !field.closest('[data-desktop-client]');
+  const sharedPivot = field.hasAttribute('data-omaha-fan') && !field.querySelector('.poker-own-fan[data-hand-layout="rows"]');
   const hands = compact ? Array.from(field.querySelectorAll('.poker-hole-cards'), fan => {
     const rectangles = [fan, ...fan.querySelectorAll('.card-face,.card-back')].map(n => n.getBoundingClientRect());
-    return {left:Math.min(...rectangles.map(r=>r.left)), right:Math.max(...rectangles.map(r=>r.right)),
+    return {owner:fan.closest('.poker-seat'),tucked:fan.hasAttribute('data-omaha-count') && sharedPivot,
+      left:Math.min(...rectangles.map(r=>r.left)), right:Math.max(...rectangles.map(r=>r.right)),
       top:Math.min(...rectangles.map(r=>r.top)), bottom:Math.max(...rectangles.map(r=>r.bottom))};
   }) : [];
   if (hands.length) {
@@ -116,7 +129,7 @@ function placeSeatLabels(field, base) {
       // Test edges of the few obstacles near this seat. Moving the plaque a
       // little vertically usually restores clearance while keeping the cards fixed.
       const obstacles = [...hands, ...positions.filter(other=>other!==pos)]
-        .filter(o=>o.bottom>y-64 && o.top<pos.bottom+64 && o.right>pos.left-110 && o.left<pos.right+110);
+        .filter(o=>!(o.tucked && o.owner===plaque.closest('.poker-seat')) && o.bottom>y-64 && o.top<pos.bottom+64 && o.right>pos.left-110 && o.left<pos.right+110);
       const xs = [pos.left], ys = [y];
       for (const o of obstacles) {
         xs.push(o.left-bounds.width-2, o.right+2);
@@ -137,6 +150,10 @@ function placeSeatLabels(field, base) {
     const shift=Math.round((pos.left-x)*10)/10, lift=Math.round((pos.top-y)*10)/10;
     if (shift!==previous) plaque.style.setProperty('--plaque-shift',shift+'px');
     if (lift!==previousY) plaque.style.setProperty('--plaque-lift',lift+'px');
+    const seat=plaque.closest('.poker-seat');
+    if (sharedPivot && seat.querySelector('.poker-opponent-fan[data-omaha-count]')) {
+      seat.style.setProperty('--omaha-seat-lift',lift+'px');
+    }
     const hero=plaque.closest('.poker-seat-hero');
     if (!hero) continue;
     for (const label of hero.querySelectorAll('.poker-hand-status,.poker-bet-hero,.poker-result-meta:not(:empty)')) {

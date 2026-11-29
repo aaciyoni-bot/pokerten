@@ -16,6 +16,12 @@ test('packaged app has local executable dependencies and excludes server files',
   assert.equal(transformed.includes('src="assets/js/app-update.js'), false);
   await buildWeb();
   const html = await readFile(new URL('../www/index.html', import.meta.url), 'utf8');
+  for (const orientation of ['portrait', 'landscape']) {
+    const strip = 'assets/design/rail-led-' + orientation + '.svg';
+    assert.ok(html.includes(strip));
+    assert.deepEqual(await readFile(new URL('../www/' + strip, import.meta.url)),
+      await readFile(new URL('../../' + strip, import.meta.url)));
+  }
   assert.doesNotMatch(html, /<script[^>]+src="https?:/);
   assert.match(html, /src="vendor\/firebase.js"/);
   // Literal image paths in React must exist inside the app, not just on the website.
@@ -28,7 +34,7 @@ test('packaged app has local executable dependencies and excludes server files',
     assert.deepEqual(await readFile(new URL('../www/assets/video/' + name, import.meta.url)), await readFile(new URL('../../assets/video/' + name, import.meta.url)));
   }
   assert.match(html, /href="assets\/css\/poker-iphone\.css\?v=7"/);
-  assert.match(html, /href="assets\/css\/poker-table-finish\.css\?v=2"/);
+  assert.match(html, /href="assets\/css\/poker-table-finish\.css\?v=5"/);
   assert.equal(await readFile(new URL('../www/assets/css/poker-table-finish.css', import.meta.url), 'utf8'),
     await readFile(new URL('../../assets/css/poker-table-finish.css', import.meta.url), 'utf8'));
   assert.equal(await readFile(new URL('../www/assets/css/poker-iphone.css', import.meta.url), 'utf8'),

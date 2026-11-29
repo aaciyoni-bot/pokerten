@@ -8,7 +8,9 @@ function applyCardPresentation(source) {
     if (source.split(before).length !== 2) throw Error('Poker presentation template changed: '+before.slice(0,50));
     source = source.replace(before, () => after);
   }
-  replaceOne('poker-table-finish.css?v=1','poker-table-finish.css?v=2');
+  replaceOne('poker-table-finish.css?v=1','poker-table-finish.css?v=5');
+  replaceOne("src:desktopTable?'assets/design/desktop-rail-394.webp':'assets/design/table-blue-v333.webp'",
+    "src:desktopTable?'assets/design/rail-led-landscape.svg':'assets/design/rail-led-portrait.svg'");
   const size = '"data-card-size": size || \'md\',';
   replaceOne(size, size + '\n    "data-printed-face": CARD_VALUES.includes(String(card.val)) && SUITS.includes(card.suit) || undefined,\n    "aria-label": String(card.val) + card.suit,');
   const style = 'height: D.h,\n      // winning-combination';
@@ -32,6 +34,15 @@ function applyCardPresentation(source) {
   replaceOne(name,'}, '+portrait+', React.createElement("div", {\n      className: "poker-player-name');
   const fan="    for (const [fan, shift] of adjustments) fan.style.setProperty('--poker-fan-x',shift+'px');";
   replaceOne(fan,fan+'\n    ('+placeSeatLabels.toString()+')(field,base);');
+  const title = "const tableTitle = setts.tableName || setts.name || tableVariant;";
+  replaceOne(title,title + "\n  const feltTitle = setts.tableName || setts.name || tableState.name || tour?.name || tableVariant;");
+  const branding = "React.createElement('strong', {className:'poker-felt-wordmark'}, 'POKERTEN')";
+  replaceOne(branding, `desktopTable && React.createElement('span',{className:'poker-felt-table-line',dir:'auto',title:[feltTitle,tableClubName].filter(Boolean).join(' · ')},
+    [feltTitle,tableClubName].filter(Boolean).join(' · ')),
+    desktopTable && React.createElement('span',{className:'poker-felt-game-line',dir:'ltr'},
+    [feltTitle===tableVariant?'':tableVariant,tableStakes].filter(Boolean).join(' · ')), ` + branding);
+  const rows = "community.querySelectorAll('.poker-board,.poker-total-pot')";
+  replaceOne(rows,"community.querySelectorAll('.poker-board,.poker-total-pot,.poker-table-caption:has(.poker-felt-table-line)')");
   return source;
 }
 

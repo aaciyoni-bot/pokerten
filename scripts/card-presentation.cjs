@@ -19,14 +19,25 @@ function applyCardPresentation(source) {
   if (startShow < 0 || endShow < 0) throw Error('Show-hand toolbar changed');
   source = source.slice(0,startShow) + 'document.body)' + source.slice(endShow+1);
   const award = 'function AnimatedPotAward(';
-  replaceOne(award, ShowHandButton.toString() + '\n' + award);
+  replaceOne(award, showdownHand.toString() + '\n' + ShowHandButton.toString() + '\n' + award);
+  // Modern browsers track each winner's actual arrival. Use the same travel
+  // time as the CSS fallback and the per-winner stack presentation.
+  replaceOne('function AnimatedPotAward({award, to, land, sound})',
+    'function AnimatedPotAward({award, to, land, sound, flightMs})');
+  replaceOne("duration:620, easing:'cubic-bezier(.25,.65,.3,1)', fill:'forwards'",
+    "duration:flightMs, easing:'linear', fill:'both'");
+  replaceOne('delay:280,duration:180', 'delay:2500,duration:300');
+  replaceOne('[land, award.uid, award.delay, sound]', '[land, award.uid, award.delay, sound, flightMs]');
+  replaceOne('award, to:seatPos(ix), land:awardReceipts.land', 'award, flightMs:resultPresentation.flightMs, to:seatPos(ix), land:awardReceipts.land');
+  replaceOne("typeof Element.prototype.animate === 'function' || onIPhone", "typeof Element.prototype.animate === 'function'");
   const handStatus = 'const heroHandStatus =';
-  replaceOne(handStatus, 'const showCardCount = (srvEngine ? myPrivCards : myPlayer?.cards || []).length;\n  ' + handStatus);
+  replaceOne(handStatus, `const footerHand = liveGame.phase === 'showdown' && liveGame.handN === gs.handN &&
+    liveGame.showdownAt === gs.showdownAt ? showdownHand(liveSeat, liveGame, srvEngine) : null;
+  ` + handStatus);
   const footer = 'className: "fa-solid fa-comment-dots"\n  })), React.createElement("div", {\n    role:\'status\',';
   replaceOne(footer, footer.replace('})), React.createElement', ` })), isSeated && gs.phase === 'showdown' &&
-    showCardCount > 0 && (!srvEngine || myPlayer.cardCount > 0) && (myPlayer.reveal || myPlayer.mucked || myPlayer.status === 'folded' ||
-    (gs.earlyWin && myPlayer.status === 'active')) && React.createElement(ShowHandButton, {
-      key: tableDocId + ':' + handKey, count:showCardCount, shown:!!myPlayer.reveal,
+    footerHand && React.createElement(ShowHandButton, {
+      key: tableDocId + ':' + handKey, count:footerHand.count, shown:footerHand.shown,
       reportError:()=>showToast('Could not show your hand. Try again before the next deal.', 'error'),
       onShow:()=>srvEngine ? window.fb.fx('pkReveal',{tableId:tableDocId}) :
         window.fb.updateDoc(tblRef(),{[\`players.\${user.uid}.reveal\`]:true,[\`players.\${user.uid}.mucked\`]:false})
@@ -63,6 +74,10 @@ function applyCardPresentation(source) {
   replaceOne(label,'className: "poker-player-info poker-seat-plaque mt-1');
   const name='}, React.createElement("div", {\n      className: "poker-player-name';
   replaceOne(name,'}, '+portrait+', React.createElement("div", {\n      className: "poker-player-name');
+  const dealer = "gs.dealerUid === p.uid && React.createElement('span', {className:'poker-dealer-marker', 'aria-label':'Dealer'}, 'D')";
+  replaceOne(', ' + dealer + '), React.createElement', '), React.createElement');
+  const portraitChildren = '}, !isMe && noteColors[seatNotes?.[p.uid]?.color]';
+  replaceOne(portraitChildren, '}, ' + dealer + ', !isMe && noteColors[seatNotes?.[p.uid]?.color]');
   const fan="    for (const [fan, shift] of adjustments) fan.style.setProperty('--poker-fan-x',shift+'px');";
   replaceOne(fan,fan+'\n    ('+placeSeatLabels.toString()+')(field,base);');
   const title = "const tableTitle = setts.tableName || setts.name || tableVariant;";
@@ -74,7 +89,19 @@ function applyCardPresentation(source) {
     [feltTitle===tableVariant?'':tableVariant,tableStakes].filter(Boolean).join(' · ')), ` + branding);
   const rows = "community.querySelectorAll('.poker-board,.poker-total-pot')";
   replaceOne(rows,"community.querySelectorAll('.poker-board,.poker-total-pot,.poker-table-caption:has(.poker-felt-table-line)')");
-  return source;
+  return require('./locales/hand-clearance.cjs').applyHandClearance(source);
+}
+
+// A server seat's public card count survives private-hand refreshes. Only the
+// table's showdown state can confirm that the hand has been exposed to others.
+function showdownHand(player, game, server) {
+  if (!player || player.left || game.phase !== 'showdown' ||
+      !['active','folded','busted'].includes(player.status)) return null;
+  const count = server ? player.cardCount : player.cards?.length;
+  if (!Number.isInteger(count) || count < 1) return null;
+  const tabled = !game.earlyWin && !player.mucked && player.status !== 'folded';
+  const shown = (player.reveal === true || tabled) && player.cards?.length === count;
+  return {count, shown};
 }
 
 function ShowHandButton({count, shown, onShow, reportError}) {

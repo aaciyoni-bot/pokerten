@@ -31,6 +31,10 @@ test('packaged app has local executable dependencies and excludes server files',
   assert.equal(html.match(/<meta name="app-version" content="(\d+)">/)?.[1], String(release.version));
   assert.ok(html.includes('data-clubculation-entry'));
   assert.ok(html.includes('poker-seat-availability'));
+  assert.ok(html.includes('function fitPokerHand('));
+  assert.ok(html.includes('duration:flightMs, easing:\'linear\''));
+  assert.ok(html.includes('showdownHand(liveSeat, liveGame, srvEngine)'));
+  assert.ok(html.includes("}, gs.dealerUid === p.uid && React.createElement('span', {className:'poker-dealer-marker'"));
   const seatStyles = await readFile(new URL('../www/assets/css/poker-mobile-seats.css', import.meta.url), 'utf8');
   assert.match(seatStyles, /\[data-iphone\][^{}]+\[data-seat-row="upper"\] \.poker-seat-plaque\s*\{\s*--plaque-lift: 0px !important/);
   assert.ok(html.includes('assets/css/poker-mobile-seats.css?v='+release.version));

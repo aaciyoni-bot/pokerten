@@ -41,3 +41,11 @@ test('Leaving a playing OFC hand cannot settle an opponent unfinished board prem
  let n=0;while(t.status==='playing'&&n++<20)C.autoMove(t,n*1000);assert.equal(t.status,'showdown');assert.equal(t.lastResults.rows.find(r=>r.uid==='u1').foul,true);
  assert.equal(C.placed(t.players.u0),13);}
 });
+
+test('A six-seat Durak deal with no stock publishes the trump suit and keeps the final dealt card private',()=>{
+ const t=table('durak',6);C.begin(t,1000);assert.equal(t.deck.length,0);
+ const last=t.trumpCard,owner=Object.values(t.players).find(p=>p.cards.some(c=>c.id===last.id));assert.ok(owner);
+ const pub=C.publish(t);assert.equal(pub.trumpSuit,last.suit);assert.equal(pub.trumpCard,null);
+ assert.ok(!JSON.stringify(pub).includes('"id":"'+last.id+'"'));assert.ok(C.personal(t,owner.uid).cards.some(c=>c.id===last.id));
+ const short=table('durak',2);C.begin(short,1000);assert.deepEqual(C.publish(short).trumpCard,short.deck[0]);
+});

@@ -6,9 +6,15 @@ const {onCall}=require('firebase-functions/v2/https');
 const {getFirestore}=require('firebase-admin/firestore');
 const A=require('./pokerAuthority'),C=require('./cardGamesCore'),{prepareLedger}=require('./pokerLedger');
 const opts={region:'us-central1',timeoutSeconds:60,memory:'512MiB',cors:true};
+const RESULT_REVIEW_MS=5000;
+const THIRD_SEAT_GRACE_MS=3000;
 function settings(type,raw={},club={}){
  const buyIn=A.number(raw.buyIn,100,1,1000000),rakePercent=A.number(club.rakePct,6,0,100);
  const result={buyIn,rakePercent,maxPlayers:A.number(raw.maxPlayers,type==='ofc'?2:4,2,type==='ofc'?3:6,true),serverEngine:false};
+ if(raw.tableName!=null){
+  if(typeof raw.tableName!=='string'||raw.tableName.trim().length>60)A.fail('invalid-argument','Use a table name of up to 60 characters');
+  const name=raw.tableName.trim();if(name)result.tableName=name;
+ }
  if(type==='ofc')result.stake=A.number(raw.stake,5,.25,buyIn);
  else{result.deckSize=A.number(raw.deckSize,36,36,52,true);if(![36,52].includes(result.deckSize))A.fail('invalid-argument','Choose 36 or 52 cards');result.variant=raw.variant==='perevodnoy'?'perevodnoy':'classic';result.bluffEnabled=raw.bluff===true||raw.bluffEnabled===true;}
  return result;
@@ -18,7 +24,13 @@ async function load(tx,db,ref,pub){
  if(pub.cardGameVersion!==1||!['durak','ofc'].includes(pub.type))A.fail('failed-precondition','Reopen this legacy table from the lobby');
  const engine=await tx.get(ref.collection('priv').doc('_engine'));
  if(!engine.exists)A.fail('failed-precondition','The game state is unavailable');
- return{...engine.data(),chat:pub.chat||[],chatMuted:!!pub.chatMuted,floorCall:pub.floorCall||null,closeRequested:pub.closeRequested||null};
+ const t={...engine.data(),chat:pub.chat||[],chatMuted:!!pub.chatMuted,floorCall:pub.floorCall||null,closeRequested:pub.closeRequested||null};
+ // Lifecycle controllers update the shared table independently of game commands.
+ for(const field of ['archived','tournamentId','tournament']){
+  if(Object.hasOwn(pub,field))t[field]=pub[field];
+  else delete t[field];
+ }
+ return t;
 }
 async function commit(tx,db,ref,t,effects,now,oldPlayers=[]){
  const statistics=[];
@@ -28,7 +40,7 @@ async function commit(tx,db,ref,t,effects,now,oldPlayers=[]){
   const allocations=require('./pokerRake').allocateRake(done.rake,ps);
   effects.push({type:'rake',rake:done.rake,allocations,game:t.type});
   effects.push({type:'gameLog',entries:ps.filter(p=>!p.isBot).map(p=>({uid:p.uid,username:p.name,game:t.type,profit:done.profits[p.uid]||0}))});
-  effects.push({type:'settlementHands',entries:ps.filter(p=>!p.isBot).map(p=>({uid:p.uid,hands:1,gameType:t.type,tableName:t.settings.name||t.type}))});
+  effects.push({type:'settlementHands',entries:ps.filter(p=>!p.isBot).map(p=>({uid:p.uid,hands:1,gameType:t.type,tableName:t.settings.tableName||t.settings.name||t.type}))});
   for(const p of ps.filter(p=>!p.isBot)){const m=await tx.get(db.doc(`memberships/${p.uid}_${t.clubId}`));if(m.exists){const old=m.data().stats||{};statistics.push({ref:m.ref,patch:{'stats.gamesPlayed':(old.gamesPlayed||0)+1,'stats.gamesWon':(old.gamesWon||0)+((done.profits[p.uid]||0)>0?1:0),'stats.totalProfit':A.cash((old.totalProfit||0)+(done.profits[p.uid]||0))}});}}
   delete t.settlement;
  }
@@ -44,6 +56,42 @@ async function closeTable(tx,db,ref,pub,uid,now){
  const privateDocs=await tx.get(ref.collection('priv'));const write=await prepareLedger(db,tx,t.clubId,effects,ref.id,now);write();
  tx.set(db.doc('_pkClosedTables/'+ref.id),{...C.publish(t),closedAt:now,closedBy:uid});
  for(const d of privateDocs.docs)tx.delete(d.ref);tx.delete(ref);return{ok:true,deleted:true,queued:false};
+}
+async function advanceOfcStart(tx,db,t,now,clubChecked=false){
+ if(t.type!=='ofc'||!['setup','showdown'].includes(t.status)||t.closeRequested||t.archived||t.tournamentId||t.tournament)return false;
+ const funded=Object.values(t.players).filter(p=>!p.left&&p.stack>0).length;
+ if(funded<2){
+  if(t.autoStartAt==null)return false;
+  delete t.autoStartAt;
+  return true;
+ }
+ if(t.status==='showdown'&&(!Number.isFinite(t.showdownAt)||now<t.showdownAt+RESULT_REVIEW_MS))return false;
+ const waitForThird=t.status==='setup'&&funded<t.settings.maxPlayers;
+ if(waitForThird&&now<t.autoStartAt)return false;
+ if(!clubChecked){
+  try{await A.activeClub(tx,db,t.clubId);}
+  catch(e){if(e.code==='not-found'||e.code==='failed-precondition')return false;throw e;}
+ }
+ if(waitForThird&&t.autoStartAt==null){
+  t.autoStartAt=now+THIRD_SEAT_GRACE_MS;
+  return true;
+ }
+ delete t.autoStartAt;
+ C.begin(t,now);
+ return true;
+}
+async function tickState(tx,db,ref,pub,t,uid,now){
+ if(t.closeRequested&&t.status!=='playing'&&(t.status!=='showdown'||now-t.showdownAt>=RESULT_REVIEW_MS))return closeTable(tx,db,ref,pub,uid,now);
+ const actor=t.players[t.turnUid],due=actor?.isBot?1500:(t.type==='durak'?30000:45000);
+ if(t.status==='playing'&&actor&&now-t.turnStartedAt>=due){
+  try{C.autoMove(t,now);}catch(e){A.fail('failed-precondition',e.message);}
+ }else if(!await advanceOfcStart(tx,db,t,now)){
+  // Correct a pre-update snapshot without changing a player's turn or private cards.
+  if(t.type==='durak'&&!t.deck.length&&pub.trumpCard)tx.update(ref,{trumpCard:null});
+  return{ok:true};
+ }
+ await commit(tx,db,ref,t,[],now,Object.keys(t.players));
+ return{ok:true,seq:t.seq};
 }
 exports.pkCardTableCreate=onCall(opts,async r=>{
  require('./pokerSecurity').requirePokerAvailable();
@@ -64,6 +112,7 @@ exports.pkCardGame=onCall(opts,async r=>{
   const t=await load(tx,db,ref,pub),effects=[],oldPlayers=Object.keys(t.players),p=t.players[uid];
   if(['join','addbot','start','topup','refillbots'].includes(op)){await A.activeClub(tx,db,t.clubId);if(t.closeRequested)A.fail('failed-precondition','The table is closing');}
   if(op==='join'||op==='addbot'){
+   if(op==='join'&&t.type==='ofc'&&p&&!p.left)return{ok:true};
    if(t.status==='playing')A.fail('failed-precondition','Wait for the current hand to finish');
    if(op==='join'&&p)return{ok:true};if(Object.keys(t.players).length>=t.settings.maxPlayers)A.fail('failed-precondition','The table is full');
    let who=uid,profile,funder=uid;
@@ -75,7 +124,9 @@ exports.pkCardGame=onCall(opts,async r=>{
    t.waitlist=t.waitlist.filter(w=>w.uid!==who);
   }else if(op==='start'){
    if(t.hostUid!==uid&&!p)await A.tableManager(tx,db,t.clubId,r);
-   if(t.status==='showdown'&&now-t.showdownAt<5000)A.fail('failed-precondition','Review the result before the next hand');
+   if(t.type==='ofc'&&t.status==='playing')return{ok:true,seq:t.seq};
+   if(t.status==='showdown'&&now-t.showdownAt<RESULT_REVIEW_MS)A.fail('failed-precondition','Review the result before the next hand');
+   delete t.autoStartAt;
    if(t.type==='durak')for(const seat of Object.values(t.players).filter(p=>!p.left))effects.push({type:'credit',uid:A.payee(seat),amount:-t.settings.buyIn});
    try{C.begin(t,now);}catch(e){A.fail('failed-precondition',e.message);}
   }else if(['play','take','pass','accept','challenge','confirm'].includes(op)){
@@ -83,10 +134,7 @@ exports.pkCardGame=onCall(opts,async r=>{
    if(r.data.seq!==t.seq)A.fail('failed-precondition','The turn changed. Try again');
    try{if(t.type==='durak')C.durakAction(t,uid,op,r.data,now);else{if(op!=='confirm')A.fail('invalid-argument','Place your cards');C.ofcAction(t,uid,r.data.stage,now);}}catch(e){A.fail('failed-precondition',e.message);}
   }else if(op==='tick'){
-   if(t.closeRequested&&t.status!=='playing'&&(t.status!=='showdown'||now-t.showdownAt>=5000))return closeTable(tx,db,ref,pub,uid,now);
-   const actor=t.players[t.turnUid],due=actor?.isBot?1500:(t.type==='durak'?30000:45000);
-   if(t.status!=='playing'||!actor||now-t.turnStartedAt<due)return{ok:true};
-   try{C.autoMove(t,now);}catch(e){A.fail('failed-precondition',e.message);}
+   return tickState(tx,db,ref,pub,t,uid,now);
   }else if(op==='leave'){
    if(!p)return{ok:true};
    if(t.type==='ofc'&&t.status!=='playing'&&p.stack>0)effects.push({type:'credit',uid:A.payee(p),amount:p.stack});
@@ -111,6 +159,7 @@ exports.pkCardGame=onCall(opts,async r=>{
   }else if(op==='mute'||op==='clear-floor'){
    await A.tableManager(tx,db,t.clubId,r);if(op==='mute')t.chatMuted=r.data.muted===true;else t.floorCall=null;
   }else A.fail('invalid-argument','Unknown game operation');
+  if(['join','addbot','topup','refillbots','leave'].includes(op))await advanceOfcStart(tx,db,t,now,op!=='leave');
   await commit(tx,db,ref,t,effects,now,oldPlayers);return{ok:true,seq:t.seq};
  });
 });
@@ -123,9 +172,6 @@ exports.pkCardPeek=onCall({...opts,secrets:[accessSecret]},async r=>{
 async function tickTable(db,id){return db.runTransaction(async tx=>{
  const ref=db.doc('tables/'+id),s=await tx.get(ref);if(!s.exists||s.data().cardGameVersion!==1)return;
  const pub=s.data(),t=await load(tx,db,ref,pub),now=Date.now();
- if(t.closeRequested&&t.status!=='playing'&&(t.status!=='showdown'||now-t.showdownAt>=5000))return closeTable(tx,db,ref,pub,t.closeRequested.by||t.hostUid,now);
- const actor=t.players[t.turnUid],due=actor?.isBot?1500:t.type==='durak'?30000:45000;
- if(t.status!=='playing'||!actor||now-t.turnStartedAt<due)return;
- C.autoMove(t,now);await commit(tx,db,ref,t,[],now,Object.keys(t.players));
+ return tickState(tx,db,ref,pub,t,t.closeRequested?.by||t.hostUid,now);
 });}
 exports.__cardInternals={settings,memberSeat,load,commit,closeTable,tickTable};

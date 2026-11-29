@@ -15,17 +15,45 @@ async function emit(t){state=C.publish(t);privateState=C.personal(t,'owner');awa
 (async()=>{
  for(const type of ['durak','ofc']){
   let t=fixture(type,'setup');delete t.players.owner;state=C.publish(t);privateState=C.personal(t,'owner');
-  await React.act(async()=>root.render(React.createElement(w.CardsTest[type==='durak'?'DurakTable':'OFCTable'],{key:type,tableDocId:'table',user,clubSettings:{},showToast:toast,onLeave(){}})));
+  let lobbyVisits=0;const previousCalls=calls.length;
+  await React.act(async()=>root.render(React.createElement(w.CardsTest[type==='durak'?'DurakTable':'OFCTable'],{key:type,tableDocId:'table',user,clubSettings:{},showToast:toast,onLeave(){lobbyVisits++;}})));
   assert.equal(w.document.querySelector('[aria-label="GOD MODE"]'),null,'Ordinary accounts do not get GOD controls');
-  assert.ok(w.document.querySelector('.'+type+'-room'));const join=buttons(type==='durak'?'Join (':'Sit with stack')[0];assert.ok(join);
+  assert.ok(w.document.querySelector('.'+type+'-room'));
+  assert.equal([...watchers.keys()].some(ref=>ref.includes('/priv/')),false,'A visitor observes only public table state');
+  await React.act(async()=>w.document.querySelector('[aria-label="Back to lobby"]').click());
+  assert.equal(lobbyVisits,1);
+  assert.equal(calls.length,previousCalls,'Watching and returning to the lobby do not issue game commands');
+  const join=buttons(type==='durak'?'Take a seat':'Sit with stack')[0];assert.ok(join);
   await React.act(async()=>{join.click();join.click();});assert.equal(calls.at(-1).name,'pkCardGame');assert.equal(calls.at(-1).args.op,'join');assert.equal(calls.filter(c=>c.args.op==='join').length,type==='durak'?1:2,'double clicks deduplicate');
   t=fixture(type,'playing');if(type==='durak'){while(t.turnUid!=='owner')C.autoMove(t,Date.now());}await emit(t);
   if(type==='durak'){const card=w.document.querySelector('.card-game-dock .card-face');assert.ok(card,'Own cards are delivered from private snapshot');await React.act(async()=>card.parentElement.click());assert.equal(calls.at(-1).args.op,'play');assert.equal(calls.at(-1).args.seq,12);}
-  else{assert.equal(w.document.querySelectorAll('[data-ofc-row]').length,3,'All three placement rows render');assert.ok(w.document.querySelector('.ofc-hero-board'),'personal arrangement board renders');}
+  else{
+   const rows=w.document.querySelectorAll('[data-ofc-row]');
+   assert.equal(rows.length,3,'All three placement rows render');
+   assert.ok(w.document.querySelector('.ofc-hero-board'),'Personal arrangement board renders');
+   const hand='button[aria-label^="Select "]',confirm=buttons('Confirm move')[0];
+   assert.equal(confirm.disabled,true);
+   for(const row of [rows[0],rows[1],rows[1],rows[2],rows[2]]){
+    const card=w.document.querySelector(hand);
+    card.setPointerCapture=()=>{};
+    for(const eventName of ['pointerdown','pointerup']){
+     const event=new w.MouseEvent(eventName,{bubbles:true,button:0,clientX:12,clientY:12});
+     Object.defineProperties(event,{pointerId:{value:1},isPrimary:{value:true}});
+     await React.act(async()=>card.dispatchEvent(event));
+    }
+    await React.act(async()=>card.click());
+    assert.equal(card.getAttribute('aria-pressed'),'true','A tap selects the pending card once');
+    await React.act(async()=>row.click());
+   }
+   assert.equal(confirm.disabled,false,'All five placements enable confirmation');
+   await React.act(async()=>confirm.click());
+   assert.equal(calls.at(-1).args.op,'confirm');
+   assert.deepEqual(Object.values(calls.at(-1).args.stage).sort(),['bot','bot','mid','mid','top']);
+  }
   assert.equal(writes.length,0,'No browser writes during play');
-  t=fixture(type,'showdown');await emit(t);assert.ok(buttons(type==='durak'?'New game':'New match').length,'Result contains next-hand action');
+  t=fixture(type,'showdown');t.showdownAt=Date.now()-6000;await emit(t);assert.equal(!!buttons(type==='durak'?'New game':'New match').length,type==='durak','Cash OFC advances automatically after results');
   const keep=buttons('Keep watching')[0];await React.act(async()=>keep.click());assert.ok(buttons('Results / next hand').length);await React.act(async()=>buttons('Results / next hand')[0].click());
-  await React.act(async()=>buttons(type==='durak'?'New game':'New match')[0].click());assert.equal(calls.at(-1).args.op,'start');
+  if(type==='durak'){await React.act(async()=>buttons('New game')[0].click());assert.equal(calls.at(-1).args.op,'start');}else{assert.equal(buttons('Start game').length,0);}
  }
  for(const type of ['durak','ofc']){
   const t=fixture(type,'playing');state=C.publish(t);privateState=C.personal(t,'owner');peekState={seq:t.seq,players:t.players,deck:t.deck,pairs:t.pairs};

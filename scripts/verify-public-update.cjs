@@ -16,7 +16,8 @@ function checkEnglish(html){
 }
 async function verify(){
   for(const origin of ['https://pokerten.com','https://pokerten.web.app']){
-    for(const file of ['assets/release.json','assets/js/app-update.js','index.html']){
+    for(const file of ['assets/release.json','assets/js/app-update.js','assets/css/poker-table-finish.css',
+                        'assets/design/rail-led-portrait.svg','assets/design/rail-led-landscape.svg','index.html']){
       const local=fs.readFileSync(path.join(__dirname,'..',file));
       const expected=file==='index.html'?require('./locales/english.cjs').englishEntry(local.toString(),version):local;
       if(file==='index.html')checkEnglish(expected);

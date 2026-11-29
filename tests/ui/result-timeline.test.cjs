@@ -64,8 +64,7 @@ const stack=uid=>w.document.querySelector('[data-player-uid="'+uid+'"] .poker-st
  // Reopening a completed hand shows its real balance without replaying a win.
  await React.act(()=>root.render(null));current.gameState={...current.gameState,phase:'showdown',activeTurnUid:null,lastAwards:[{uid:'me',amount:50}],lastWinAmount:50,lastWinners:'Me'};sounds.length=0;
  await React.act(async()=>root.render(React.createElement(w.TableTest,props)));assert.equal(stack('me'),'145');assert.equal(w.document.querySelector('.poker-pot-award'),null);assert.ok(!sounds.includes('win'));
- // On iPhone a delayed paint must not credit any winner before that seat's flight arrives.
- Object.defineProperty(w.navigator,'userAgent',{value:'iPhone',configurable:true});
+ // A delayed paint must not credit any winner before that seat's flight arrives.
  const trips=new Map();
  w.Element.prototype.animate=function(frames,options){
    const animation={cancel(){}};
@@ -80,9 +79,9 @@ const stack=uid=>w.document.querySelector('[data-player-uid="'+uid+'"] .poker-st
  current.players.me.stack=212.32;current.players.other.stack=88.1;
  await React.act(async()=>next(snapshot()));
  assert.equal(trips.size,2);
- assert.equal(w.document.querySelectorAll('.iphone-rail-light').length,1);
- assert.equal(w.document.querySelectorAll('[data-award-uid="me"] .iphone-pot-chips > i').length,3);
- assert.equal(w.document.querySelector('[data-award-uid="me"] .iphone-pot-marker').textContent,'+3.76');
+ assert.equal(w.document.querySelectorAll('.poker-rail-light').length,1);
+ assert.equal(w.document.querySelectorAll('[data-award-uid="me"] .poker-award-chips > i').length,3);
+ assert.equal(w.document.querySelector('[data-award-uid="me"] .poker-award-marker').textContent,'+3.76');
  await advance(now+6000);
  assert.equal(stack('me'),'208.56');assert.equal(stack('other'),'86');
  const pot=()=>w.document.querySelector('.poker-total-pot').dataset.settled;
@@ -95,7 +94,7 @@ const stack=uid=>w.document.querySelector('[data-player-uid="'+uid+'"] .poker-st
  assert.equal(stack('other'),'88.1');assert.equal(pot(),'paid');
  await React.act(()=>root.render(null));
  await React.act(async()=>root.render(React.createElement(w.TableTest,props)));
- assert.equal(w.document.querySelector('.iphone-pot-flight'),null);
+ assert.equal(w.document.querySelector('.poker-award-flight'),null);
  assert.equal(stack('me'),'212.32','opening a settled hand shows the actual balance');
  assert.ok(calls.every(({name,args})=>name==='pkTick'||name==='pkSeat'&&args.op==='heartbeat'),'presentation never sends money or gameplay commands: '+JSON.stringify(calls));
  await React.act(()=>root.unmount());w.close();

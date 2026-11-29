@@ -155,7 +155,7 @@ w.document.exitFullscreen=async()=>{w.document.fullscreenElement=null;w.document
  current.gameState.lastAwards=[{uid:'me',name:'Me',amount:30},{uid:'other',name:'Other',amount:20}];current.gameState.lastWinAmount=50;
  await React.act(async()=>tableNext(snapshot()));
  assert.match(doc.querySelector('.poker-showdown-summary').textContent,/Me \+30.*Other \+20/);
- assert.match(doc.querySelector('.poker-total-pot').textContent,/Pot awarded.*50/);
+ assert.match(doc.querySelector('.poker-total-pot').textContent,/^Pot50/);
  current.gameState.lastAwards=[{uid:'me',name:'Me',amount:50}];current.players.other.name='Me';
  await React.act(async()=>tableNext(snapshot()));
  assert.equal(doc.querySelectorAll('.poker-seat-winner').length,1,'duplicate names never identify a second winner');

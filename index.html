@@ -1159,7 +1159,7 @@ body{font-feature-settings:'tnum';-webkit-font-smoothing:antialiased}.aurora-bg{
   sync();media.addEventListener&&media.addEventListener('change',sync);
 })();
 </script>
-<link rel="stylesheet" href="assets/css/poker-iphone.css?v=4">
+<link rel="stylesheet" href="assets/css/poker-iphone.css?v=5">
 </head>
 <body class="bg-slate-950 h-full w-full poker-theme">
 <!-- Card suit gradients — defined ONCE (iOS Safari breaks on duplicate SVG gradient IDs) -->
@@ -13677,6 +13677,7 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
     const actualStack = window.PokerRuntime.visibleStack(p.stack);
     const displayedStack = pendingAward && actualStack !== null ? Math.max(0,round2(actualStack - pendingAward.amount)) :
       onIPhone || reducedResultMotion ? actualStack : resultPresentation.stack(p.stack, p.uid);
+    const stackLabel = displayedStack === null ? '—' : formatShort(displayedStack);
     const godLeading = godView && isGodUser(user) && godFinalLeaders.uids.includes(p.uid);
     const godTied = godFinalLeaders.uids.length > 1;
     const godLeaderLabel = (godFinalLeaders.pendingDiscard ? (godTied ? 'Tied best potential hand on full board' : 'Best potential hand on full board') : (godTied ? 'Tied best hand on full board' : 'Best hand on full board')) + ((gs.board2 || []).length ? ' 1' : '') + ': ' + handName(godFinalLeaders.score) + (godFinalLeaders.pendingDiscard ? ' · Assuming each player keeps their best two cards; the actual discard can change the winner' : '');
@@ -13851,8 +13852,9 @@ try{const r=await pokerCommand('pkTournament',{op:'addon',tournamentId:tableRef.
       godView && p.isBot && gs.handN > 0 && (p.manualControl?.handN === gs.handN || p.manuallyPlayedHand === gs.handN) &&
         React.createElement('span', {className:'bot-manual-marker', title:'An operator is playing or has acted for this bot this hand'}, 'Manual'), gs.dealerUid === p.uid && React.createElement('span', {className:'poker-dealer-marker', 'aria-label':'Dealer'}, 'D')), React.createElement("div", {
       className: "poker-stack-amount text-gold-400 font-black text-[12px] leading-tight",
+      'data-wide-stack': onIPhone && isTurn && stackLabel.length >= 5 ? 'true' : undefined,
       dir: "ltr"
-    }, displayedStack === null ? '—' : formatShort(displayedStack)), !isMe && p.leavingAt && !tableState.tournamentId && (() => {
+    }, stackLabel), !isMe && p.leavingAt && !tableState.tournamentId && (() => {
       const lms = Math.max(0, p.leavingAt - Date.now());
       return React.createElement("div", {
         className: "poker-leave-status",

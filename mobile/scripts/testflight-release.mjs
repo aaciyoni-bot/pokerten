@@ -66,7 +66,7 @@ export async function prepareBeta({ api, buildNumber, wait = sleep, log = consol
   let stage = 'test notes';
   try {
     const localizations = await api(`/v1/builds/${build.id}/betaBuildLocalizations`);
-    const notes = 'The iPhone poker table now keeps seat details, actions and hand results visible above the home indicator. Please try folding, calling or raising at a table, and viewing a split pot.';
+    const notes = 'At the end of a poker hand, a small stack of chips travels from the pot to each winner. Each seat balance updates when its chips arrive. Please check cash games, tournaments and split pots.';
     const existing = localizations.data.find(item => item.attributes.locale === 'en-US');
     if (existing) {
       await api(`/v1/betaBuildLocalizations/${existing.id}`, 'PATCH', { data: { type: 'betaBuildLocalizations', id: existing.id, attributes: { whatsNew: notes } } });

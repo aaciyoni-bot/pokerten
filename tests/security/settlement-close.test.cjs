@@ -9,7 +9,7 @@ const api={...Settlement,...Access,...Engine},get=async p=>(await db.doc(p).get(
 after(async()=>{await db.terminate();await admin.app().delete();});
 async function fixture(){
  const cid='close_cycle_'+(++serial),owner=cid+'_owner',a=cid+'_a',b=cid+'_b';
- const call=(name,uid,data={})=>api[name].run({auth:{uid,token:{email:uid+'@example.test',email_verified:true}},data:{clubId:cid,requestId:crypto.randomUUID(),...data}});
+ const call=(name,uid,data={})=>api[name].run({auth:{uid,token:{email:uid===owner?require('../god-session-fixture.cjs').identities.observer:uid+'@example.test',email_verified:true}},data:{clubId:cid,requestId:crypto.randomUUID(),...data}});
  await db.doc('clubs/'+cid).set({ownerUid:owner});
  for(const uid of [owner,a,b]){await db.doc('users/'+uid).set({username:uid});await db.doc(`memberships/${uid}_${cid}`).set({uid,clubId:cid,username:uid,role:uid===owner?'club_owner':'player',status:'approved',balance:1000});}
  const cmd=(action,data={})=>call('pkSettlement',owner,{action,...data}),report=(uid=owner,cycleId)=>call('pkSettlementReport',uid,cycleId?{cycleId}:{}),bank=uid=>get(`memberships/${uid}_${cid}`).then(m=>m.balance);

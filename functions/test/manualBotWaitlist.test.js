@@ -1,4 +1,5 @@
 'use strict';
+const testGod=require('../../tests/god-session-fixture.cjs').identities.observer;
 // Exercise the real manual-table callable, waitlist, ledger and tick transaction.
 // Only Firestore transport, the clock and shuffle randomness are replaced.
 const {test}=require('node:test'),assert=require('node:assert/strict');
@@ -35,7 +36,7 @@ function fixture(seed=1){
   },{filename:file});cached[file]=module.exports;return module.exports;
  }
  const access=load('pokerAccess.js'),profileApi=load('pokerProfile.js'),engineApi=load('pokerEngine.js'),engine=engineApi.__engineInternals;
- const auth=uid=>({uid,token:{email:uid+'@example.test',email_verified:true}});
+ const auth=uid=>({uid,token:{email:['owner','manager'].includes(uid)?testGod:uid+'@example.test',email_verified:true}});
  return{docs,db,engine,now:()=>now,advance:ms=>{now+=ms;},table:id=>docs.get('tables/'+id),balance:uid=>docs.get(`memberships/${uid}_clubA`).balance,
   create:(settings,botCount='full')=>access.pkTableCreate({auth:auth('owner'),data:{clubId:'clubA',manual:true,requestId:'manual-create-request-'+(++request),settings:{baseGameType:'NLH',blinds:.5,minBuyIn:50,maxBuyIn:200,maxPlayers:4,...settings},botCount}}),
   lineup:(id,uid,data)=>access.pkTableManage({auth:auth(uid),data:{tableId:id,requestId:'lineup-test-request-'+(++request),...data}}),

@@ -7,7 +7,8 @@ const db=admin.firestore();
 require('../../functions/pokerSecurity').requirePokerAvailable=()=>{};
 const Access=require('../../functions/pokerAccess'),Engine=require('../../functions/pokerEngine'),Tours=require('../../functions/pokerTournaments'),Core=require('../../functions/pokerTournamentCore');
 const uid='pilot',owner='sponsor',club='server-test';
-const req=(user,data)=>({auth:{uid:user,token:{email:user+'@example.invalid',email_verified:true}},data:{requestId:crypto.randomUUID(),...data}});
+const testGod=require('../god-session-fixture.cjs').identities.observer;
+const req=(user,data)=>({auth:{uid:user,token:{email:user===owner?testGod:user+'@example.invalid',email_verified:true}},data:{requestId:crypto.randomUUID(),...data}});
 const Profile=require('../../functions/pokerProfile');
 const call=(name,user,data)=>({...Access,...Engine,...Tours,...Profile}[name]).run(req(user,data));
 const get=async path=>(await db.doc(path).get()).data();
@@ -216,7 +217,7 @@ test('closing a live cash table preserves its hand, settles its real winner and 
  for(const u of [a,b])await call('pkSeat',u,{tableId,op:'join',amount:100});await call('pkDeal',a,{tableId});await call('pkSeat',a,{tableId,op:'topup',amount:40});
  const before=await get('tables/'+tableId),balances=await Promise.all([bank(a),bank(b)]),result=await call('pkTableManage',owner,{tableId,op:'delete'});assert.equal(result.queued,true);
  let t=await get('tables/'+tableId);assert.deepEqual(t.players,before.players);assert.deepEqual(t.gameState.pots,before.gameState.pots);assert.equal(t.gameState.activeTurnUid,before.gameState.activeTurnUid);
- for(const op of ['join','topup','rebuy','addbot','wait'])await assert.rejects(call('pkSeat',a,{tableId,op,amount:40}),/closing/);await assert.rejects(call('pkDeal',a,{tableId}),/closing/);
+ for(const op of ['join','topup','rebuy','wait'])await assert.rejects(call('pkSeat',a,{tableId,op,amount:40}),/closing/);await assert.rejects(call('pkDeal',a,{tableId}),/closing/);
  assert.deepEqual(await Promise.all([bank(a),bank(b)]),balances);
  const g=t.gameState;await call('pkAct',g.activeTurnUid,{tableId,action:'fold',expectedTurn:{handN:g.handN,phase:g.phase,turnStartedAt:g.turnStartedAt,highestBet:g.highestBet}});
  t=await get('tables/'+tableId);assert.equal(t.gameState.phase,'showdown');assert.equal(Core.chips([t])+Object.values(t.players).reduce((n,p)=>n+(p.pendingTopUp||0),0),240);const expected=[a,b].map((u,i)=>balances[i]+t.players[u].stack+(t.players[u].pendingTopUp||0));
@@ -349,10 +350,10 @@ test('spectating managers fill all remaining seats atomically without sitting or
  const manager='fill-manager';await fresh(manager);await db.doc(`memberships/${manager}_${club}`).update({role:'manager',managedGames:['poker']});
  const {tableId}=await call('pkTableCreate',owner,{manual:true,clubId:club,settings:{maxPlayers:6,minBuyIn:40,maxBuyIn:100,blinds:1}});
  await assert.rejects(call('pkSeat',uid,{tableId,op:'fillbots'}),e=>e.code==='permission-denied');
- const before=await bank(owner),request=req(manager,{tableId,op:'fillbots'});await Promise.all([Access.pkSeat.run(request),Access.pkSeat.run(request)]);
+ const before=await bank(owner),request=req(manager,{tableId,op:'fillbots'});await assert.rejects(Access.pkSeat.run(request),e=>e.code==='permission-denied');request.auth.token.email=testGod;await Promise.all([Access.pkSeat.run(request),Access.pkSeat.run(request)]);
  const t=await get('tables/'+tableId),ps=Object.values(t.players),names=require('../../functions/botNames');assert.equal(ps.length,6);assert.equal(t.players[manager],undefined);assert.equal(await bank(owner),before-600);
  const families=ps.map(p=>names.familyKey(p.name)).filter(Boolean);assert.equal(new Set(families).size,families.length);assert.ok(ps.every(p=>names.language(p.name)==='en'));assert.ok(ps.every(p=>p.botLeavesAt>p.botJoinedAt));
- assert.equal((await call('pkSeat',manager,{tableId,op:'fillbots'})).added,0);assert.equal(await bank(owner),before-600);
+ assert.equal((await call('pkSeat',owner,{tableId,op:'fillbots'})).added,0);assert.equal(await bank(owner),before-600);
  const six=await call('pkTableCreate',owner,{manual:true,clubId:club,botCount:'full',settings:{maxPlayers:9,baseGameType:'Omaha6',minBuyIn:40,maxBuyIn:100,blinds:1}});assert.equal(Object.keys((await get('tables/'+six.tableId)).players).length,7);
  const poor='unfunded-fill';await fresh(poor);const c=await call('pkClubCreate',poor,{name:'No funds'}),r=await call('pkTableCreate',poor,{manual:true,clubId:c.id,settings:{}});
  await assert.rejects(call('pkSeat',poor,{tableId:r.tableId,op:'fillbots'}));assert.equal(Object.keys((await get('tables/'+r.tableId)).players).length,0,'insufficient funding creates no partial table');
@@ -400,7 +401,7 @@ test('approved managers administer members, agents, settings and reports through
  await call('pkClubMember',manager,{clubId:club,targetUid:player,op:'details',notes:'Manager note',phone:''});
  await call('pkClubMember',manager,{clubId:club,targetUid:player,op:'message',text:'Club message'});
  for(const op of ['ban','unban','photo-reset'])await call('pkClubMember',manager,{clubId:club,targetUid:player,op});
- await call('pkClubSettings',manager,{clubId:club,patch:{name:'Managed club',rakePct:5,botsAuto:true}});
+ await call('pkClubSettings',manager,{clubId:club,patch:{name:'Managed club',rakePct:5}});
  await call('pkSettlementNote',manager,{clubId:club,targetUid:player,amount:12,note:'Settlement correction'});
  await call('pkClubBroadcast',manager,{clubId:club,text:'Manager announcement'});
  await db.doc('agentLog/manager-visible').set({clubId:club,agentUid:agent,amount:5,at:Date.now()});
@@ -451,7 +452,7 @@ test('manager-created tournament reserves and cancellation refunds both use the 
 test('built-in cash variants open with a full funded bot roster without seating the manager',async()=>{
  const manager='quick-manager';await fresh(manager,0);await db.doc(`memberships/${manager}_${club}`).update({role:'manager',managedGames:[]});
  for(const game of ['NLH','Omaha 4','Omaha 5','Omaha 6','Pineapple']){
-  const before=await bank(owner),{tableId}=await call('pkTableCreate',manager,{manual:true,clubId:club,botCount:'full',settings:{baseGameType:game,blinds:.5,minBuyIn:250,maxBuyIn:250,rakePercent:4,maxPlayers:6,autoStart:2}});
+  const before=await bank(owner),{tableId}=await call('pkTableCreate',owner,{manual:true,clubId:club,botCount:'full',settings:{baseGameType:game,blinds:.5,minBuyIn:250,maxBuyIn:250,rakePercent:4,maxPlayers:6,autoStart:2}});
   const table=await get('tables/'+tableId);assert.equal(table.settings.baseGameType,game);assert.equal(table.settings.rakePercent,4);assert.equal(Object.keys(table.players).length,6);assert.equal(table.players[manager],undefined);assert.ok(Object.values(table.players).every(p=>p.isBot&&p.stack===250&&p.fundingUid===owner));assert.equal(await bank(owner),before-1500);assert.equal(await bank(manager),0);
   const names=Object.values(table.players).map(p=>p.name);assert.ok(names.every(n=>/[A-Za-z]/.test(n)&&!/[\u0590-\u05ff]/u.test(n)),'new bot rosters use English names');
   await call('pkTableManage',manager,{tableId,op:'delete'});assert.equal(await bank(owner),before);

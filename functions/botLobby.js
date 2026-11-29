@@ -1,4 +1,5 @@
 'use strict';
+const {restrictedCallable}=require('./godIdentity');
 // Cash tables now open only through authorized manual creation. Previously
 // configured automatic pools cannot reopen deleted games or rotate tables.
 // Existing tables retain their funded bot seat/session behavior below.
@@ -114,7 +115,7 @@ async function reconcileManagedSeats(S,removeSeat,fundedBalance){
 
 // Keep the old endpoint compatible for turning an old setting off, but never
 // allow a stale client or saved template to re-enable automatic table opening.
-exports.pkBotLobbyConfigure=onCall({region:'us-central1'},async r=>{
+exports.pkBotLobbyConfigure=restrictedCallable(onCall,{region:'us-central1'},()=>true,async r=>{
  require('./pokerSecurity').requirePokerAvailable();
  return A.command(r,'bot-lobby-configure',async(tx,db,uid,now)=>{
   const clubId=A.key(r.data.clubId),club=await A.clubManager(tx,db,clubId,r);

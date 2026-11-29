@@ -1,4 +1,5 @@
 'use strict';
+const testGod=require('../../tests/god-session-fixture.cjs').identities.observer;
 // Real callable, tournament coordinator, dealing/settlement and sponsor ledger;
 // only Firestore transport and the clock/random source are replaced.
 const {test}=require('node:test'),assert=require('node:assert/strict');
@@ -32,7 +33,7 @@ function fixture(seed=1){
  const tours=load('pokerTournaments.js'),engine=load('pokerEngine.js').__engineInternals;
  const f={docs,db,tours,engine,botTurn:load('pokerEngine.js').pkBotTurn,now:()=>now,advance:ms=>{now+=ms;},tables:id=>[...docs].filter(([p,d])=>p.split('/').length===2&&p.startsWith('tables/')&&d.tournamentId===id).map(([p,d])=>({...copy(d),docId:p.split('/')[1]})),tour:id=>docs.get('tournaments/'+id),balance:uid=>docs.get(`memberships/${uid}_clubA`).balance,
   member(uid){docs.set('users/'+uid,{username:uid});docs.set(`memberships/${uid}_clubA`,{uid,clubId:'clubA',role:'player',status:'approved',balance:1000});},
-  command:(uid,op,extra={},rid)=>tours.pkTournament({auth:{uid,token:{email:uid+'@example.test',email_verified:true}},data:{op,clubId:'clubA',requestId:rid||'tournament-request-'+(++request),...extra}}),
+  command:(uid,op,extra={},rid)=>tours.pkTournament({auth:{uid,token:{email:uid==='owner'?testGod:uid+'@example.test',email_verified:true}},data:{op,clubId:'clubA',requestId:rid||'tournament-request-'+(++request),...extra}}),
   async action(id,mutate){return db.runTransaction(async tx=>{const s=await engine.loadState(tx,id,{withCards:true});s.now=now;const result=mutate(s);await engine.commitState(tx,s,{});return result;});}
  };return f;
 }

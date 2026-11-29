@@ -1,4 +1,5 @@
 'use strict';
+const testGod=require('../../tests/god-session-fixture.cjs').identities.observer;
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const B=require('../botLobby'),I=B.__botLobbyInternals,E=require('../pokerEngine').__engineInternals;
 const settings=require('../pokerAccess').__accessInternals.tableSettings({baseGameType:'Omaha 6',blinds:.5,minBuyIn:50,maxBuyIn:100,maxPlayers:6});
@@ -27,7 +28,7 @@ function callable(f,name){
  vm.runInNewContext(fs.readFileSync(file,'utf8'),{module,exports:module.exports,require:requireMock,console,Buffer},{filename:file});
  return module.exports[name];
 }
-const auth=(uid='owner')=>({uid,token:{email:uid+'@example.test',email_verified:true}});
+const auth=(uid='owner')=>({uid,token:{email:uid==='owner'?testGod:uid+'@example.test',email_verified:true}});
 const sponsoredChips=f=>Math.round((f.state.get('memberships/owner_netabel').balance+f.tables().reduce((sum,t)=>sum+Object.values(t.players||{}).reduce((n,p)=>n+(p.stack||0)+(p.bet||0)+(p.pendingTopUp||0),0)+(t.gameState?.pots||[]).reduce((n,p)=>n+(p.amount||0),0),0))*100)/100;
 function addExisting(f,id='existing',profile=0){const table=I.makeTable('netabel','owner',settings,profile,id,1000,1);f.state.set('tables/'+id,table);return table;}
 

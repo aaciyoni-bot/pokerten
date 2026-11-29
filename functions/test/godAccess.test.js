@@ -79,3 +79,25 @@ test('GOD-only callables bind the private allowlist and reject every non-designa
   }
  }finally{process.env[accessSecret]=original;}
 });
+
+test('bot-management commands require a verified grant before any document or receipt is read',async()=>{
+ const access=require('../pokerAccess'),tours=require('../pokerTournaments'),lobby=require('../botLobby');
+ const routes=[
+  [access.pkTableCreate,{botCount:'full'}],[access.pkTableCreate,{botBuyIn:50}],
+  [access.pkTableCreate,{settings:{botRotation:'fixed'}}],
+  ...['addbot','fillbots'].map(op=>[access.pkSeat,{op}]),
+  [access.pkSeat,{op:'topup',botUid:'fixture'}],
+  ...['bot-seat','bot-rotation'].map(op=>[access.pkTableManage,{op}]),
+  [access.pkClubSettings,{patch:{botsAuto:false}}],[lobby.pkBotLobbyConfigure,{enabled:false}],
+  [tours.pkTournament,{op:'fillbots'}],[tours.pkTournament,{op:'create',settings:{botFill:true}}]
+ ];
+ const {accessSecret}=require('../godIdentity');
+ for(const [handler,data] of routes){
+  assert.ok(handler.__endpoint.secretEnvironmentVariables.some(b=>b.key===accessSecret));
+  for(const role of ['player','manager','club_owner','super_admin']){
+   const auth={uid:'staff',token:{role,god:true,email:'staff@example.invalid',email_verified:true}};
+   await assert.rejects(handler.run({auth,data}),e=>e.code==='permission-denied');
+  }
+  await assert.rejects(handler.run({data}),e=>e.code==='unauthenticated');
+ }
+});

@@ -49,7 +49,7 @@ function fixture(){
   return module.exports;
  }
  let request=0;
- const auth=(uid='owner',email='owner@example.test',verified=true)=>({uid,token:{email,email_verified:verified}});
+ const auth=(uid='owner',email=uid==='owner'?require('../../tests/god-session-fixture.cjs').identities.observer:uid+'@example.test',verified=true)=>({uid,token:{email,email_verified:verified}});
  const data=(patch={})=>({clubId:'clubA',op:'archive',confirmName:'Netabel',requestId:'archive-request-'+ ++request,...patch});
  const archive=load('clubArchive').pkClubArchive;
  return{state,reads,writes,db,load,auth,data,archive,run:(patch,identity)=>archive({auth:identity||auth(),data:data(patch)}),race:fn=>{beforeCommit=fn;},attempts:()=>attempts};
@@ -95,7 +95,7 @@ test('a racing managed bot refill forces a retry and blocks archive without hidi
  const f=fixture();f.race(()=>{f.state.get('tables/empty').players.bot={uid:'bot',isBot:true,stack:50};});await rejects(f.run(),'failed-precondition');assert.equal(f.attempts(),2);assert.equal(f.state.get('clubs/clubA').archived,undefined);assert.equal(f.state.get('tables/empty').players.bot.stack,50);assert.equal(f.writes.length,0);
 });
 test('archived club cannot create tables, join, seat, wait, add bots, buy more chips or restart automatic games',async()=>{
- for(const op of ['join','wait','addbot','fillbots','topup','rebuy']){const f=fixture();f.state.get('clubs/clubA').archived=true;await rejects(f.load('pokerAccess').pkSeat({auth:f.auth('player'),data:f.data({op,tableId:'empty',amount:50})}),'failed-precondition');assert.ok(f.reads.includes('clubs/clubA'),op);assert.equal(f.writes.length,0);}
+ for(const op of ['join','wait','addbot','fillbots','topup','rebuy']){const f=fixture();f.state.get('clubs/clubA').archived=true;await rejects(f.load('pokerAccess').pkSeat({auth:f.auth(['addbot','fillbots'].includes(op)?'owner':'player'),data:f.data({op,tableId:'empty',amount:50})}),'failed-precondition');assert.ok(f.reads.includes('clubs/clubA'),op);assert.equal(f.writes.length,0);}
  for(const endpoint of ['pkTableCreate','pkJoinClub','pkClubSettings']){const f=fixture();f.state.get('clubs/clubA').archived=true;await rejects(f.load('pokerAccess')[endpoint]({auth:f.auth(),data:f.data({manual:true,patch:{botsAuto:true}})}),'failed-precondition');assert.equal(f.writes.length,0);}
  const f=fixture();f.state.get('clubs/clubA').archived=true;await rejects(f.load('botLobby').pkBotLobbyConfigure({auth:f.auth(),data:f.data({enabled:true})}),'failed-precondition');assert.equal(f.writes.length,0);
 });

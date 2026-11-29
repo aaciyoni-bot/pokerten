@@ -1,4 +1,5 @@
 'use strict';
+const testGod=require('../../tests/god-session-fixture.cjs').identities.observer;
 // Exercise the real callable, command receipts, permission checks and ledger
 // against an atomic in-memory Firestore transaction. No remote services run.
 const {test}=require('node:test');
@@ -46,7 +47,7 @@ function fixture({waitlist=[],players={},status='approved',balance=1000}={}){
  const A=load('pokerAuthority.js',{'firebase-admin/firestore':{getFirestore:()=>db}});
  const access=load('pokerAccess.js',{'./pokerAuthority':A,'firebase-functions/v2/https':{onCall:(_,handler)=>handler},'./pokerSecurity':{requirePokerAvailable(){}}});
  return{docs,table:()=>docs.get('tables/tableA'),balance:uid=>docs.get(`memberships/${uid}_clubA`).balance,advance:ms=>{now+=ms;},
-  run:(uid,op,extra={},rid)=>access.pkSeat({auth:uid?{uid,token:{email:uid+'@example.test',email_verified:true}}:null,data:{tableId:'tableA',requestId:rid||'waitlist-request-'+(++requestId),op,amount:50,...extra}})};
+  run:(uid,op,extra={},rid)=>access.pkSeat({auth:uid?{uid,token:{email:uid==='owner'?testGod:uid+'@example.test',email_verified:true}}:null,data:{tableId:'tableA',requestId:rid||'waitlist-request-'+(++requestId),op,amount:50,...extra}})};
 }
 
 test('first waiting human can take a seat ahead of bot metadata and is charged once',async()=>{

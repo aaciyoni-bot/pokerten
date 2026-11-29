@@ -1,4 +1,5 @@
 'use strict';
+const {restrictedCallable}=require('./godIdentity');
 const crypto=require('node:crypto'),{onCall}=require('firebase-functions/v2/https'),{getFirestore}=require('firebase-admin/firestore');
 const A=require('./pokerAuthority'),T=require('./pokerTournamentCore'),C=require('./pokerCore'),{prepareLedger}=require('./pokerLedger');
 const {key,cash,number,fail,payee}=A;
@@ -121,7 +122,8 @@ function settleHand(S){
  const eliminated=busts.filter(p=>!grace.includes(p.uid));let rank=all(t).filter(p=>!p.out).length+eliminated.length;for(const p of eliminated)t.players[p.uid].rank=rank--;
  t.bountyEvents={...t.bountyEvents,[id]:{at:S.now,busts:event.busts,credits:b?.credits||{}}};for(const p of eliminated){delete S.players[p.uid];delete S.priv[p.uid];S.privateDeletes=[...(S.privateDeletes||[]),p.uid];}S.torDirty=true;
 }
-exports.pkTournament=onCall({region:'us-central1',timeoutSeconds:120},async r=>{
+exports.pkTournament=restrictedCallable(onCall,{region:'us-central1',timeoutSeconds:120},
+ d => d.op==='fillbots' || (d.op==='create' && (d.settings?.botFill===true || d.settings?.demoOnly===true)),async r=>{
  require('./pokerSecurity').requirePokerAvailable();const uid=A.uid(r),op=r.data?.op;
  if(op==='tick'){const db=getFirestore(),ref=db.doc('tournaments/'+key(r.data.tournamentId)),s=await ref.get();if(!s.exists)fail('not-found','Tournament missing');const m=await db.doc(`memberships/${uid}_${s.data().clubId}`).get();if(!A.root(r)&&(!m.exists||m.data().status!=='approved'))fail('permission-denied','Club membership required');return tickTournament(r.data.tournamentId);}
  return A.command(r,'tournament',async(tx,db,uid,now)=>{

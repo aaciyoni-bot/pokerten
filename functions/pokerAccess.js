@@ -1,4 +1,5 @@
 'use strict';
+const {restrictedCallable}=require('./godIdentity');
 const crypto=require('node:crypto');
 const {onCall}=require('firebase-functions/v2/https');
 const A=require('./pokerAuthority'),C=require('./pokerCore'),{prepareLedger}=require('./pokerLedger');
@@ -41,7 +42,8 @@ function tableSettings(raw={}){
  s.aofEvery=raw.aofEvery==='orbit'?'orbit':number(raw.aofEvery,0,0,1000,true);s.name=String(raw.name||'').slice(0,60);
  if(s.spinMode)Object.assign(s,{maxPlayers:3,autoStart:3,rakePercent:0});return s;
 }
-exports.pkTableCreate=onCall(opts,async r=>{available();return command(r,'table-create',async(tx,db,uid,now)=>{
+exports.pkTableCreate=restrictedCallable(onCall,opts,
+ d => (d.botCount != null && Number(d.botCount) !== 0) || d.botBuyIn != null || d.settings?.botRotation != null,async r=>{available();return command(r,'table-create',async(tx,db,uid,now)=>{
  const cid=key(r.data.clubId),club=await A.tableManager(tx,db,cid,r),s=tableSettings(r.data.settings),n=r.data.botCount==='full'?s.maxPlayers:number(r.data.botCount,0,0,s.maxPlayers,true);
  A.assertClubOpen(club);
  if(r.data.manual!==true)fail('failed-precondition','Open tables manually from the lobby. Reload the app before creating a table.');
@@ -52,7 +54,8 @@ exports.pkTableCreate=onCall(opts,async r=>{available();return command(r,'table-
  for(let i=0;i<n;i++){const bid='bot_'+id+'_'+i;players[bid]={uid:bid,name:botName(bid,Object.values(players).map(p=>p.name)),isBot:true,...botSession(bid,now),fundingUid:club.ownerUid,botStyle:['tight','balanced','aggressive'][i%3],seatIndex:i,stack:s.spinMode?s.spinStack:cost,buyTotal:s.spinMode?0:cost,spinPaid:s.spinMode?cost:0,bet:0,status:'active',cards:[],cardCount:0};}
  write();tx.set(ref,{authorityVersion:2,type:'poker',botLobbyExcluded:true,clubId:cid,createdBy:uid,createdAt:now,settings:s,players,chat:[],leftStacks:{},gameState:{phase:'waiting',board:[],pots:[],highestBet:0,minRaise:s.blinds*2,activeTurnUid:null,turnStartedAt:null,handN:0,__seq:0}});return{ok:true,tableId:id};
 });});
-exports.pkSeat=onCall(opts,async r=>{available();return command(r,'seat',async(tx,db,uid,now)=>{
+exports.pkSeat=restrictedCallable(onCall,opts,
+ d => ['addbot','fillbots'].includes(d.op) || d.botUid != null,async r=>{available();return command(r,'seat',async(tx,db,uid,now)=>{
  const tid=key(r.data.tableId),ref=db.doc('tables/'+tid),snap=await tx.get(ref);if(!snap.exists)fail('not-found','Table missing');const t=snap.data(),s=t.settings||{},cid=t.clubId||'main';
  if(t.authorityVersion!==2||!s.serverEngine)fail('failed-precondition','Open a protected table');await member(tx,db,cid,r);
  const us=await tx.get(db.doc('users/'+uid)),profile=us.exists?us.data():{},op=r.data.op,pl=t.players||{},p=pl[uid],idle=A.idle(t),patch={},effects=[],waiting=normalizeWaitlist(t,now),humanWaiters=waiting.filter(entry=>entry.isBot!==true);let result={ok:true},avatarEvent=null,topUpAudit=null;
@@ -206,7 +209,8 @@ exports.pkClubMember=onCall(opts,async r=>command(r,'club-member',async(tx,db,ui
   tx.update(ref,patch);
  }else fail('invalid-argument','Unknown member operation');tx.set(db.collection('_pkAudit').doc(),audit);return{ok:true};
 }));
-exports.pkTableManage=onCall(opts,async r=>command(r,'table-manage',async(tx,db,uid,now)=>{
+exports.pkTableManage=restrictedCallable(onCall,opts,
+ d => ['bot-rotation','bot-seat'].includes(d.op),async r=>command(r,'table-manage',async(tx,db,uid,now)=>{
  const ref=db.doc('tables/'+key(r.data.tableId)),snap=await tx.get(ref),op=r.data.op;
  if(!snap.exists){const closed=op==='delete'?await tx.get(db.doc('_pkClosedTables/'+ref.id)):null;if(!closed?.exists)fail('not-found','Table missing');await A.tableManager(tx,db,closed.data().clubId,r);return{ok:true,deleted:true,queued:false};}
  const t=snap.data();await A.tableManager(tx,db,t.clubId||'main',r);
@@ -290,7 +294,8 @@ exports.pkTableManage=onCall(opts,async r=>command(r,'table-manage',async(tx,db,
  }else fail('invalid-argument','Unknown table operation');return{ok:true};
 }));
 exports.__accessInternals={tableSettings};
-exports.pkClubSettings=onCall(opts,async r=>command(r,'club-settings',async(tx,db,uid,now)=>{
+exports.pkClubSettings=restrictedCallable(onCall,opts,
+ d => Object.hasOwn(d.patch || {}, 'botsAuto'),async r=>command(r,'club-settings',async(tx,db,uid,now)=>{
  const cid=key(r.data.clubId),club=await A.clubManager(tx,db,cid,r);const raw=r.data.patch||{},patch={};
  for(const k of Object.keys(raw))if(!['name','logo','rakePct','closedWeeks','botsAuto'].includes(k))fail('invalid-argument','Unsupported club setting');
  if('botsAuto'in raw){if(raw.botsAuto===true)A.assertClubOpen(club);if(typeof raw.botsAuto!=='boolean')fail('invalid-argument','Invalid bot setting');patch.botsAuto=raw.botsAuto;patch.botsAutoBy=uid;patch.botsAutoAt=now;}

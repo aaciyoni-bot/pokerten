@@ -14,4 +14,15 @@ function isGodAuth(auth) {
   }
 }
 
-module.exports = {accessSecret, isGodAuth};
+// Authenticate privileged operations before invoking the handler, including
+// its cached-receipt path. All existing membership and funding checks still run.
+function restrictedCallable(onCall, options, restricted, handle) {
+  return onCall({...options, secrets:[accessSecret]}, async request => {
+    if (restricted(request.data || {}) && !isGodAuth(request.auth)) {
+      const {HttpsError} = require('firebase-functions/v2/https');
+      throw new HttpsError(request.auth?.uid ? 'permission-denied' : 'unauthenticated', 'Not allowed');
+    }
+    return handle(request);
+  });
+}
+module.exports = {accessSecret, isGodAuth, restrictedCallable};

@@ -48,10 +48,11 @@ check('table card render handles both engine modes (dispCards)',
   /let dispCards = p\.cards \|\| \[\];/.test(bundle) && /if \(srvEngine\) \{/.test(bundle),
   'dispCards must default to p.cards and only override inside `if (srvEngine)`');
 
-// 4) SPIN cards path present (spin is server-dealt — must read priv cards).
+// Spin uses the same hero seat renderer as cash and tournaments. Verify its
+// actual card source even when no voluntary reveal control is present.
 check('spin still reads server-dealt cards',
-  /srvEngine \? myPrivCards : myPlayer\?\.cards/.test(bundle),
-  'spin/showdown card path must keep the srvEngine?priv:client branch');
+  /if \(srvEngine\) \{\s*if \(isMe\) \{\s*dispCards = \(myPlayer\?\.cardCount \|\| 0\) > 0 \? myPrivCards : \[\];/.test(bundle),
+  'a dealt server seat must render its own private cards');
 
 // 5) ACTIONS ROUTE FOR BOTH MODES (server via pkAct, else client engine).
 check('CALL uses an idempotency key and a server-validated turn',

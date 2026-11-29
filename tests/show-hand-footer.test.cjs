@@ -59,3 +59,34 @@ test('a participant sees the real publication state even while the private card 
     assert.equal(state(p,game,true),null);
   assert.equal(state(seat,{phase:'preflop'},true),null);
 });
+
+test('a preflop folder can opt to show only once the entire hand ends, including a timeout fold', () => {
+  const E=require('../functions/pokerEngine').__engineInternals;
+  const view=require('../functions/pokerPlayerView');
+  const html=englishEntry(fs.readFileSync(path.join(__dirname,'../index.html'),'utf8'),require('../assets/release.json').version);
+  const state=require('node:vm').runInNewContext('('+html.slice(html.indexOf('function showdownHand('),html.indexOf('function ShowHandButton(')).trim()+')');
+  for (const auto of [false,true]) {
+    const s={id:'fixture',settings:{blinds:1,baseGameType:'Omaha 6',rakePercent:0},players:{},
+      gameState:{phase:'waiting'},table:{clubId:'main',history:[],handCount:0},raw:{},priv:{},deck:null,now:1700000000000,effects:[]};
+    for(let i=0;i<5;i++){
+      const uid='p'+i;s.players[uid]={uid,name:uid,seatIndex:i,stack:100,bet:0,status:'active',sitOut:i===4,cards:[],cardCount:0};
+    }
+    assert.equal(E.startHand(s),'dealt');
+    const hero=s.gameState.activeTurnUid;
+    assert.equal(s.players[hero].bet,0);
+    s.players[hero].missed=1;
+    E.applyAction(s,hero,'fold',undefined,auto);
+    assert.equal(s.players[hero].status,'folded');
+    const footer=uid=>state(view.actionUpdate(s).players[uid],s.gameState,true);
+    for(let turns=0;s.gameState.phase!=='showdown';turns++){
+      assert.ok(turns<40);assert.equal(footer(hero),null);
+      assert.equal(view.actionUpdate(s).players[hero].cards.length,0);
+      E.applyAction(s,s.gameState.activeTurnUid,'call',undefined,false);
+    }
+    assert.equal(s.priv[hero].length,6);
+    assert.equal(footer(hero).count,6);
+    assert.equal(footer(hero).shown,false);
+    assert.equal(footer('p4'),null);
+    assert.equal(view.actionUpdate(s).players[hero].cards.length,0);
+  }
+});

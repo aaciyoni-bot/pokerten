@@ -1,0 +1,73 @@
+.poker-room .pt-chip-stack, .poker-room .pt-chip-rack {
+    display: inline-flex;
+    position: relative;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    pointer-events: none;
+    vertical-align: middle;
+}
+.poker-room .pt-chip-column {
+    position: absolute;
+    width: var(--disc-size);
+    height: 100%;
+}
+.poker-room .pt-chip-column > .casino-chip.pt-chip-disc {
+    position: absolute;
+    display: block;
+    left: 0;
+    bottom: var(--chip-lift) !important;
+    width: var(--disc-size);
+    height: calc(var(--disc-size) * .61);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    box-sizing: border-box;
+    background: repeating-linear-gradient(94deg,var(--disc-color) 0 19%,#efe2cb 19% 28%,var(--disc-color) 28% 47%);
+    box-shadow: inset 0 -1px 0 #16141b7a, 0 1px 1px #1219248a;
+}
+.poker-room .pt-chip-disc::before {
+    content: "";
+    position: absolute;
+    inset: -1.6px 0 1.6px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse closest-side,var(--disc-color) 0 47%,#ffe9bd99 50% 54%,var(--disc-color) 59% 68%,transparent 72%),
+        repeating-conic-gradient(from var(--disc-angle),var(--disc-color) 0deg 42deg,#ffefcf 42deg 60deg);
+    box-shadow: inset 0 1px 0 #fff8;
+}
+.poker-room .pt-chip-sum {
+    display: inline-block;
+    background: #101824ed;
+    border-radius: 4px;
+    padding: 1px 4px;
+    color: #f9e4b7;
+    font: 750 clamp(10px,2.6cqw,14px)/1.15 system-ui,sans-serif;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.poker-room[data-table-finish] .poker-collected-pot {transform: translateX(-50%)}
+.poker-room .poker-collected-pot > .pt-chip-stack {position: relative; inset: auto; display: inline-flex; transform: none; padding: 0; background: none}
+.poker-room .pt-chip-transfer {
+    position: absolute;
+    inset: 0;
+    z-index: 36;
+    pointer-events: none;
+    opacity: .95;
+    transform: translate(0,0);
+}
+.poker-room .pt-chip-transfer[data-css-travel] {
+    animation: ptChipTransfer .66s cubic-bezier(.32,.05,.45,.98) both;
+}
+@keyframes ptChipTransfer {
+    from {transform: translate(0,0)}
+    to {transform: translate(var(--chip-dx),var(--chip-dy))}
+}
+.poker-room .pt-chip-packet {
+    position: absolute;
+    left: var(--chip-from-x);
+    top: var(--chip-from-y);
+    transform: translate(-50%,-50%);
+}
+@media (prefers-reduced-motion: reduce) {
+    .poker-room .pt-chip-transfer {display: none}
+}

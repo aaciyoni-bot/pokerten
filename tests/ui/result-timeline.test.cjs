@@ -84,7 +84,8 @@ const stack=uid=>w.document.querySelector('[data-player-uid="'+uid+'"] .poker-st
  await React.act(async()=>next(snapshot()));
  assert.equal(trips.size,2);
  assert.equal(w.document.querySelectorAll('.poker-rail-light').length,1);
- assert.equal(w.document.querySelectorAll('[data-award-uid="me"] .poker-award-chips > i').length,3);
+ const layers=[...w.document.querySelectorAll('[data-award-uid="me"] .pt-chip-disc')];
+ assert.ok(layers.length>1);assert.equal(layers.reduce((sum,el)=>sum+Number(el.dataset.chipCents),0),376);
  assert.equal(w.document.querySelector('[data-award-uid="me"] .poker-award-marker').textContent,'+3.76');
  await advance(now+6000);
  assert.equal(stack('me'),'208.56');assert.equal(stack('other'),'86');

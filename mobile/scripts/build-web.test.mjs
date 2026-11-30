@@ -23,6 +23,8 @@ test('packaged app has local executable dependencies and excludes server files',
       await readFile(new URL('../../' + strip, import.meta.url)));
   }
   assert.ok(html.includes('function pokerChipValues('));
+  assert.match(html, /New display name \(up to 16 characters\)/);
+  assert.ok(html.includes('assets/css/poker-player-name.css?v='));
   const chipCss='assets/css/poker-chip-stacks.css';
   assert.ok(html.includes(chipCss+'?v='));
   assert.deepEqual(await readFile(new URL('../www/'+chipCss,import.meta.url)),await readFile(new URL('../../'+chipCss,import.meta.url)));

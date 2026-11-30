@@ -1,6 +1,7 @@
 'use strict';
 
 function applyPlayerName(html, version) {
+  if (html.includes('assets/css/poker-player-name.css?v=')) return html;
   const field = '    "aria-label": "New display name",\n    maxLength: 20,';
   if (!html.includes(field) || !html.includes('if (nm.length < 2 || nm.length > 20)')) {
     throw Error('Player display name editor changed');

@@ -38,8 +38,9 @@ test('management routes the authenticated club into the POKERTEN edition',()=>{
  assert.doesNotMatch(office,/\b(?:updateDoc|addDoc|setDoc|deleteDoc|runTransaction)\b/);
  assert.ok(fs.readFileSync(require.resolve('../backoffice.html'),'utf8').includes('/?workspace=clubculation'));
 });
-test('screen, Excel and print use identical authorized rows across pages and filters',async()=>{
+test('Excel omits zero results while screen and print keep all authorized rows',async()=>{
  let response=report('owner'),calls=[],downloaded,printed,printing=false;
+ response.legacyReport.players.push({uid:'idle',name:'Other agency zero',agentUid:'agent-b',result:0,rake:50,recordedHands:1,chips:2000});
  const call=async(name,args)=>{assert.equal(name,'pkSettlementReport');calls.push(args);if(response instanceof Error)throw response;return response;};
  const mount=async(uid,role,club='demo')=>React.act(async()=>root.render(React.createElement(w.PokerClubculation.Office,{key:uid+role+club,user:{uid,role},clubId:club,clubName:'Demo club',call,onBack(){}})));
  w.URL.createObjectURL=b=>{downloaded=b;return 'blob:test';};w.URL.revokeObjectURL=()=>{};w.HTMLAnchorElement.prototype.click=()=>{};
@@ -50,11 +51,11 @@ test('screen, Excel and print use identical authorized rows across pages and fil
  await React.act(()=>find('Print report').click());assert.ok(printing && printed.includes('Player 130') && printed.includes('Other agency'));
  const input=doc.querySelector('.cc-tools input');
  await React.act(()=>{input.value='Other agency';Simulate.change(input);});
- assert.equal(doc.querySelectorAll('.cc-table tbody tr').length,1);
+ assert.equal(doc.querySelectorAll('.cc-table tbody tr').length,2);
  await React.act(()=>find('Export Excel').click());assert.ok(downloaded);
  const bytes=Buffer.from(await downloaded.arrayBuffer());assert.equal(bytes.readUInt32LE(),0x04034b50);
- assert.ok(bytes.includes(Buffer.from('Other agency')) && !bytes.includes(Buffer.from('Player 130')));
- await React.act(()=>find('Print report').click());assert.ok(printed.includes('Other agency')&&!printed.includes('Player 130'));
+ assert.ok(bytes.includes(Buffer.from('Other agency')) && !bytes.includes(Buffer.from('Player 130')) && !bytes.includes(Buffer.from('Other agency zero')));
+ await React.act(()=>find('Print report').click());assert.ok(printed.includes('Other agency zero')&&!printed.includes('Player 130'));
  assert.doesNotMatch(bytes.toString('utf8'),privateText);
  assert.doesNotMatch(printed,privateText);
  assert.doesNotMatch(doc.body.textContent,privateText);

@@ -98,17 +98,19 @@ function printReport(sheet) {
   }catch(error){dispose();throw error;}
 }
 
+function searchReport(sheet,term,column) {
+  if(!term)return sheet;
+  return {...sheet,rows:sheet.rows.filter(row=>String(row[column]??'').toLocaleLowerCase().includes(term)),totals:null,
+    notes:[...sheet.notes.slice(0,3),sheet.notes[3]+' Filtered rows only.']};
+}
+
 function ReportView({data,clubId,clubName,userId}) {
   const [selection,setSelection]=useState('Players'),[query,setQuery]=useState(''),[page,setPage]=useState(0),[notice,setNotice]=useState('');
   const report=useMemo(()=>officeSheets(data,{clubId,clubName,userId}),[data,clubId,clubName,userId]);
   const base=report.sheets.find(s=>s.name===selection)||report.sheets.find(s=>s.name==='Players');
   const term=query.trim().toLocaleLowerCase();
   const searchCol=base.columns.findIndex(c=>c.key===(base.name==='Agents'?'agent':'name'));
-  const sheet=useMemo(()=>{
-    if(!term)return base;
-    return {...base,rows:base.rows.filter(r=>String(r[searchCol]??'').toLocaleLowerCase().includes(term)),totals:null,
-      notes:[...base.notes.slice(0,3),base.notes[3]+' Filtered rows only.']};
-  },[base,query,term,searchCol]);
+  const sheet=useMemo(()=>searchReport(base,term,searchCol),[base,term,searchCol]);
   const pages=Math.max(1,Math.ceil(sheet.rows.length/25)),shownPage=Math.min(page,pages-1);
   const preview={...sheet,rows:sheet.rows.slice(shownPage*25,(shownPage+1)*25),totals:shownPage===pages-1?sheet.totals:null};
   const select=s=>{setSelection(s);setQuery('');setPage(0);setNotice('');};
@@ -116,8 +118,12 @@ function ReportView({data,clubId,clubName,userId}) {
     setNotice('');
     try{
       if(kind==='print'){printReport(sheet);return;}
+      const excel=officeSheets(data,{clubId,clubName,userId,omitZeroResults:true});
+      const selected=excel.sheets.find(s=>s.name===base.name);
+      const result=selected&&searchReport(selected,term,searchCol);
+      if(!result || !result.rows.length){setNotice('No results to export.');return;}
       const name=report.filename.replace('pokerten-agents-','POKERTEN-CLUBCULATION-').replace('.xlsx','-'+sheet.name.replace(/[^a-z0-9_-]/gi,'_')+'.xlsx');
-      global.ClubculationWorkbook.downloadReport({filename:name,sheets:[sheet]});
+      global.ClubculationWorkbook.downloadReport({filename:name,sheets:[result]});
     }catch{setNotice(kind==='print'?'Printing could not open. Try your web browser.':'The Excel file could not be downloaded. Please try again.');}
   }
   return <section className="cc-panel" aria-label="Clubculation report">

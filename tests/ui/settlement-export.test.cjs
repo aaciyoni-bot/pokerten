@@ -12,8 +12,8 @@ w.eval(fs.readFileSync(require.resolve('../../assets/js/poker-settlement-ui.js')
 const root=ReactDOM.createRoot(w.document.getElementById('root')),doc=w.document;
 const button=text=>[...doc.querySelectorAll('button')].find(b=>b.textContent===text);
 const range={fromAt:Date.parse('2026-10-04T21:00:00Z'),toAt:Date.parse('2026-10-18T21:00:00Z')};
-const players=[{uid:'p1',name:'אביב & <לוי>',agentUid:'a',recordedHands:40,handCountStatus:'Recorded cash segments only',result:-34017,rake:1200,chips:15983},{uid:'p2',name:'=HYPERLINK("bad")',agentUid:'b',recordedHands:10,handCountStatus:'Recorded cash segments only',result:12030,rake:900,chips:50000},{uid:'0007',name:'Zero',result:0,rake:0,chips:0}];
-const legacy=role=>({active:false,legacy:true,role,supportsDateRange:true,readOnly:true,dateRange:range,cycle:{id:'date_range',status:'range',startAt:range.fromAt,endAt:range.toAt},cycles:[],legacyReport:{asOf:range.toAt,players:structuredClone(players),agents:[{uid:'a',name:'סוכן אחד',commission:600},{uid:'b',name:'סוכן שני',commission:450}],totals:{balance:0,chips:65983,result:-21987,rake:2100,commission:0}}});
+const players=[{uid:'p1',name:'אביב & <לוי>',agentUid:'a',recordedHands:40,handCountStatus:'Recorded cash segments only',result:-34017,rake:1200,chips:15983},{uid:'p2',name:'=HYPERLINK("bad")',agentUid:'b',recordedHands:10,handCountStatus:'Recorded cash segments only',result:12030,rake:900,chips:50000},{uid:'0007',name:'Zero',result:0,rake:50,chips:100}];
+const legacy=role=>({active:false,legacy:true,role,supportsDateRange:true,readOnly:true,dateRange:range,cycle:{id:'date_range',status:'range',startAt:range.fromAt,endAt:range.toAt},cycles:[],legacyReport:{asOf:range.toAt,players:structuredClone(players),agents:[{uid:'a',name:'סוכן אחד',commission:600},{uid:'b',name:'סוכן שני',commission:450}],totals:{balance:0,chips:65983,result:-21987,rake:2150,commission:0}}});
 let data=legacy('owner'),calls=[],fail=false,defer=null,key=0;
 const call=async(name,args)=>{calls.push({name,args});assert.equal(name,'pkSettlementReport');if(fail)throw Error('Report unavailable');if(defer)return defer;return structuredClone(data);};
 const mount=async()=>{await React.act(async()=>root.render(React.createElement(w.PokerSettlement.Settlement,{key:++key,user:{uid:data.role==='player'?'p1':data.role,role:data.role},clubId:'netabel',call})));if(button('History & export'))await React.act(()=>button('History & export').click());};
@@ -43,18 +43,18 @@ const lookup=(file,sheet,key,value)=>file.sheets[sheet].records.find(r=>r[key]==
 (async()=>{
  await mount();await React.act(()=>button('Download Excel').click());assert.equal(calls.length,1,'export uses the authorized response without another fetch');
  assert.match(clicked.name,/2026-10-05-2026-10-18\.xlsx$/);assert.equal(downloaded.type,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
- let file=await readFile({blob:downloaded});assert.deepEqual(Object.keys(file.sheets).slice(0,3),['Agents','Players','By agent']);assert.equal(Object.keys(file.sheets).length,6);
+ let file=await readFile({blob:downloaded});assert.deepEqual(Object.keys(file.sheets).slice(0,3),['Agents','Players','By agent']);assert.equal(Object.keys(file.sheets).length,5);
  assert.match(file.sheets.Players.rows[1][0],/2026-10-05 to 2026-10-18/);
  let row=lookup(file,'Players','Player','אביב & <לוי>');
  assert.equal(row.Agent,'סוכן אחד');assert.equal(row['Profit / loss (chips)'],-340.17);assert.equal(row['Recorded cash hands'],40);assert.equal(row['Current chips (wallet + tables)'],159.83);
- row=lookup(file,'Players','Player','Zero');assert.equal(row['Profit / loss (chips)'],0);assert.equal(row['Recorded cash hands'],null);assert.equal(row['Hand count coverage'],'Not recorded');assert.equal(row['Player ID'],'0007');
+ for(const view of Object.values(file.sheets))assert.ok(!view.records.some(row=>row.Player==='Zero'||row['Player ID']==='0007'));
  assert.ok(lookup(file,'Players','Player','=HYPERLINK("bad")'));
- row=lookup(file,'Players','Player','Total');assert.equal(row['Profit / loss (chips)'],-219.87);assert.equal(row['Rake (included in result)'],21);assert.equal(row['Recorded cash hands'],50);assert.match(row['Hand count coverage'],/Partial/);
+ row=lookup(file,'Players','Player','Total');assert.equal(row['Profit / loss (chips)'],-219.87);assert.equal(row['Rake (included in result)'],21.5);assert.equal(row['Recorded cash hands'],50);assert.match(row['Hand count coverage'],/Partial/);
  row=lookup(file,'Agents','Agent','סוכן אחד');assert.equal(row.Players,1);assert.equal(row['Profit / loss (chips)'],-340.17);assert.equal(row['Recorded commission'],6);
- row=lookup(file,'Agents','Agent','Total');assert.equal(row.Players,3);assert.equal(row['Profit / loss (chips)'],-219.87);assert.equal(row['Recorded commission'],10.5);
- assert.ok(lookup(file,'Agents','Agent','Direct / no agent'));
- const subtotals=file.sheets['By agent'].records.filter(r=>r.Player==='Agent subtotal');assert.equal(subtotals.length,3);assert.equal(Math.round(subtotals.reduce((n,r)=>n+r['Profit / loss (chips)'],0)*100),-21987);
- for(const agent of file.sheets.Agents.records.filter(r=>r.Agent!=='Total')){
+ row=lookup(file,'Agents','Agent','Total');assert.equal(row.Players,2);assert.equal(row['Profit / loss (chips)'],-219.87);assert.equal(row['Recorded commission'],10.5);
+ assert.equal(lookup(file,'Agents','Agent','Direct / no agent')['Player details tab'],null);
+ const subtotals=file.sheets['By agent'].records.filter(r=>r.Player==='Agent subtotal');assert.equal(subtotals.length,2);assert.equal(Math.round(subtotals.reduce((n,r)=>n+r['Profit / loss (chips)'],0)*100),-21987);
+ for(const agent of file.sheets.Agents.records.filter(r=>r['Player details tab'])){
   const tab=file.sheets[agent['Player details tab']];assert.ok(tab,'each agent has a named player details tab');
   assert.equal(tab.records.length,agent.Players+1);assert.equal(tab.records.at(-1)['Profit / loss (chips)'],agent['Profit / loss (chips)']);
   assert.equal(tab.records.at(-1)['Rake (included in result)'],agent['Rake (included in result)']);assert.equal(tab.records.at(-1)['Recorded cash hands'],agent['Recorded cash hands']);

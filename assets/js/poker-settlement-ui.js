@@ -201,7 +201,8 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
   function buildReport(data, {
     clubId,
     userId,
-    now = Date.now()
+    now = Date.now(),
+    omitZeroResults = false
   }) {
     if (!data || data.needsPeriodStart || !data.cycle || !['owner', 'agent', 'player'].includes(data.role) || !data.legacy && !data.active) throw Error('Load a complete report with confirmed dates before downloading.');
     const range = data.dateRange,
@@ -216,6 +217,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         staff
       } = reportModel(data, userId),
       asOf = data.legacyReport?.asOf ?? now;
+    const resultRows = rows => omitZeroResults ? rows.filter(p => p.result !== 0) : rows;
+    const listedPlayers = resultRows(players);
+    const exportNote = omitZeroResults ? ' Player rows with zero profit/loss are omitted. Financial and hand totals cover the full report period.' : '';
     const context = [period, `Club: ${clubId}   |   As of: ${stamp(asOf)} (Asia/Jerusalem)`];
     const totalRow = rows => ({
       name: 'Total',
@@ -231,18 +235,29 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     const sheet = (name, title, columns, rows, totals, note) => ({
       name,
       columns,
-      notes: [title, ...context, note],
+      notes: [title, ...context, note + exportNote],
       rows: rows.map(p => columns.map(c => c.money ? amount(p[c.key]) : p[c.key] ?? null)),
       rowKinds: rows.map(p => p.kind || ''),
       totals: columns.map(c => c.money ? amount(totals[c.key]) : totals[c.key] ?? null)
     });
-    const sheets = [];
+    const sheets = [],
+      tabs = new Map();
     if (staff) {
       const used = new Set(['agents', 'players', 'by agent', 'history']);
-      for (const g of groups) g.tab = tabName(g.agent, used);
+      const agents = groups.map(g => {
+        const players = resultRows(g.rows).length;
+        const name = tabName(g.agent, used);
+        const tab = players || !omitZeroResults ? name : null;
+        if (tab) tabs.set(g.id, tab);
+        return {
+          ...g,
+          players,
+          tab
+        };
+      });
       const totals = {
         ...totalRow(players),
-        players: players.length,
+        players: listedPlayers.length,
         commission: groups.every(g => g.commission != null) ? sum(groups, 'commission') : null
       };
       sheets.push(sheet('Agents', 'POKERTEN — Agent summary', [agentColumn, {
@@ -257,21 +272,22 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         key: 'id',
         label: 'Agent ID',
         width: 30
-      }], groups, totals, basis + ' Agent results are net totals of their players. Hand totals count player participations. A player may appear under several agents; the total counts unique players.'));
+      }], agents, totals, basis + ' Agent results are net totals of their players. Hand totals count player participations. A player may appear under several agents; the total counts unique players.'));
     }
     sheets.push(sheet('Players', 'POKERTEN — Player totals', [playerColumn, ...(staff ? [agentColumn] : []), resultColumn, ...(staff ? [rakeColumn] : []), handsColumn, countStatus, ...(!data.legacy ? [{
       key: 'games',
       label: 'Recorded segments',
       width: 22
-    }] : []), money('chips', closed ? 'Chips at closing' : 'Current chips (wallet + tables)', 29), idColumn], players, totalRow(players), basis + (closed ? '' : ' Current chips are a current balance, not period profit.')));
+    }] : []), money('chips', closed ? 'Chips at closing' : 'Current chips (wallet + tables)', 29), idColumn], listedPlayers, totalRow(players), basis + (closed ? '' : ' Current chips are a current balance, not period profit.')));
     if (staff) {
       const detail = [];
       for (const g of groups) {
-        const rows = g.rows.slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        const rows = resultRows(g.rows);
+        if (omitZeroResults && !rows.length) continue;
         detail.push({
           kind: 'group',
           agent: g.agent,
-          name: `${g.players} player${g.players === 1 ? '' : 's'}`,
+          name: `${rows.length} player${rows.length === 1 ? '' : 's'}`,
           id: g.id
         });
         detail.push(...rows.map(p => ({
@@ -279,18 +295,18 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
           agent: g.agent
         })));
         detail.push({
-          ...totalRow(rows),
+          ...totalRow(g.rows),
           kind: 'subtotal',
           agent: g.agent,
           name: 'Agent subtotal'
         });
       }
       sheets.push(sheet('By agent', 'POKERTEN — Players by agent', [agentColumn, playerColumn, resultColumn, rakeColumn, handsColumn, countStatus, idColumn], detail, totalRow(players), basis + (data.legacy ? ' Agent grouping uses the membership assignment in this report.' : ' Each segment keeps its recorded agent. The Players sheet combines each player once.')));
-      for (const g of groups) sheets.push(sheet(g.tab, `POKERTEN — ${g.agent} — Player details`, [playerColumn, resultColumn, rakeColumn, handsColumn, countStatus, ...(!data.legacy ? [{
+      for (const g of groups) if (tabs.has(g.id)) sheets.push(sheet(tabs.get(g.id), `POKERTEN — ${g.agent} — Player details`, [playerColumn, resultColumn, rakeColumn, handsColumn, countStatus, ...(!data.legacy ? [{
         key: 'games',
         label: 'Recorded segments',
         width: 22
-      }] : []), idColumn], g.rows, totalRow(g.rows), basis + (data.legacy ? ' Agent grouping uses the membership assignment in this report.' : ' Only activity recorded under this agent is included. The Players sheet combines each player across agents.')));
+      }] : []), idColumn], resultRows(g.rows), totalRow(g.rows), basis + (data.legacy ? ' Agent grouping uses the membership assignment in this report.' : ' Only activity recorded under this agent is included. The Players sheet combines each player across agents.')));
     }
     return {
       sheets,
@@ -381,7 +397,10 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     });
   }
   function createFile(data, options) {
-    const report = buildReport(data, options);
+    const report = buildReport(data, {
+      ...options,
+      omitZeroResults: true
+    });
     const files = {
       '[Content_Types].xml': `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${report.sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
       '_rels/.rels': `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,

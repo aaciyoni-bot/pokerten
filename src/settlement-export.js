@@ -69,34 +69,44 @@ function reportModel(data,userId){
  return{players,groups:grouped,staff};
 }
 
-function buildReport(data,{clubId,userId,now=Date.now()}){
+function buildReport(data,{clubId,userId,now=Date.now(),omitZeroResults=false}){
  if(!data||data.needsPeriodStart||!data.cycle||!['owner','agent','player'].includes(data.role)||!data.legacy&&!data.active)throw Error('Load a complete report with confirmed dates before downloading.');
  const range=data.dateRange,closed=data.legacy&&!range&&data.cycle.status!=='open';
  const from=range?.fromAt??data.cycle.startAt,to=range?.toAt??(data.cycle.status==='open'?null:data.cycle.endAt);
  const period=range?`${day(from)} to ${day(to-1)} (inclusive)`:`${data.cycle.id}: ${stamp(from)} to ${to==null?'open':stamp(to)}`;
  const basis=(range?'Profit/loss uses cash-outs and completed tournaments recorded in these dates. Hands use cash journal segments recorded in these dates; older history may be missing.':closed?'Saved cycle results. Historical hand counts may not have been recorded.':'Selected cycle results include settled open-table activity. Hand counts cover recorded cash hands; tournament hand counts are unavailable.')+' Positive result = won; negative result = lost. Bot results are excluded.';
  const {players,groups,staff}=reportModel(data,userId),asOf=data.legacyReport?.asOf??now;
+ const resultRows=rows=>omitZeroResults?rows.filter(p=>p.result!==0):rows;
+ const listedPlayers=resultRows(players);
+ const exportNote=omitZeroResults?' Player rows with zero profit/loss are omitted. Financial and hand totals cover the full report period.':'';
  const context=[period,`Club: ${clubId}   |   As of: ${stamp(asOf)} (Asia/Jerusalem)`];
  const totalRow=rows=>({name:'Total',agent:'Total',result:sum(rows,'result'),rake:sum(rows,'rake'),hands:counted(rows),handStatus:coverage(rows),games:sum(rows,'games'),chips:rows.every(p=>p.chips!=null)?sum(rows,'chips'):null,commission:rows.every(p=>p.commission!=null)?sum(rows,'commission'):null});
- const sheet=(name,title,columns,rows,totals,note)=>({name,columns,notes:[title,...context,note],rows:rows.map(p=>columns.map(c=>c.money?amount(p[c.key]):p[c.key]??null)),rowKinds:rows.map(p=>p.kind||''),totals:columns.map(c=>c.money?amount(totals[c.key]):totals[c.key]??null)});
- const sheets=[];
+ const sheet=(name,title,columns,rows,totals,note)=>({name,columns,notes:[title,...context,note+exportNote],rows:rows.map(p=>columns.map(c=>c.money?amount(p[c.key]):p[c.key]??null)),rowKinds:rows.map(p=>p.kind||''),totals:columns.map(c=>c.money?amount(totals[c.key]):totals[c.key]??null)});
+ const sheets=[],tabs=new Map();
  if(staff){
   const used=new Set(['agents','players','by agent','history']);
-  for(const g of groups)g.tab=tabName(g.agent,used);
-  const totals={...totalRow(players),players:players.length,commission:groups.every(g=>g.commission!=null)?sum(groups,'commission'):null};
-  sheets.push(sheet('Agents','POKERTEN — Agent summary',[agentColumn,{key:'players',label:'Players',width:14},resultColumn,rakeColumn,handsColumn,countStatus,money('commission','Recorded commission'),{key:'tab',label:'Player details tab',width:28},{key:'id',label:'Agent ID',width:30}],groups,totals,basis+' Agent results are net totals of their players. Hand totals count player participations. A player may appear under several agents; the total counts unique players.'));
+  const agents=groups.map(g=>{
+   const players=resultRows(g.rows).length;
+   const name=tabName(g.agent,used);
+   const tab=players||!omitZeroResults?name:null;
+   if(tab)tabs.set(g.id,tab);
+   return {...g,players,tab};
+  });
+  const totals={...totalRow(players),players:listedPlayers.length,commission:groups.every(g=>g.commission!=null)?sum(groups,'commission'):null};
+  sheets.push(sheet('Agents','POKERTEN — Agent summary',[agentColumn,{key:'players',label:'Players',width:14},resultColumn,rakeColumn,handsColumn,countStatus,money('commission','Recorded commission'),{key:'tab',label:'Player details tab',width:28},{key:'id',label:'Agent ID',width:30}],agents,totals,basis+' Agent results are net totals of their players. Hand totals count player participations. A player may appear under several agents; the total counts unique players.'));
  }
- sheets.push(sheet('Players','POKERTEN — Player totals',[playerColumn,...(staff?[agentColumn]:[]),resultColumn,...(staff?[rakeColumn]:[]),handsColumn,countStatus,...(!data.legacy?[{key:'games',label:'Recorded segments',width:22}]:[]),money('chips',closed?'Chips at closing':'Current chips (wallet + tables)',29),idColumn],players,totalRow(players),basis+(closed?'':' Current chips are a current balance, not period profit.')));
+ sheets.push(sheet('Players','POKERTEN — Player totals',[playerColumn,...(staff?[agentColumn]:[]),resultColumn,...(staff?[rakeColumn]:[]),handsColumn,countStatus,...(!data.legacy?[{key:'games',label:'Recorded segments',width:22}]:[]),money('chips',closed?'Chips at closing':'Current chips (wallet + tables)',29),idColumn],listedPlayers,totalRow(players),basis+(closed?'':' Current chips are a current balance, not period profit.')));
  if(staff){
   const detail=[];
   for(const g of groups){
-   const rows=g.rows.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));
-   detail.push({kind:'group',agent:g.agent,name:`${g.players} player${g.players===1?'':'s'}`,id:g.id});
+   const rows=resultRows(g.rows);
+   if(omitZeroResults&&!rows.length)continue;
+   detail.push({kind:'group',agent:g.agent,name:`${rows.length} player${rows.length===1?'':'s'}`,id:g.id});
    detail.push(...rows.map(p=>({...p,agent:g.agent})));
-   detail.push({...totalRow(rows),kind:'subtotal',agent:g.agent,name:'Agent subtotal'});
+   detail.push({...totalRow(g.rows),kind:'subtotal',agent:g.agent,name:'Agent subtotal'});
   }
   sheets.push(sheet('By agent','POKERTEN — Players by agent',[agentColumn,playerColumn,resultColumn,rakeColumn,handsColumn,countStatus,idColumn],detail,totalRow(players),basis+(data.legacy?' Agent grouping uses the membership assignment in this report.':' Each segment keeps its recorded agent. The Players sheet combines each player once.')));
-  for(const g of groups)sheets.push(sheet(g.tab,`POKERTEN — ${g.agent} — Player details`,[playerColumn,resultColumn,rakeColumn,handsColumn,countStatus,...(!data.legacy?[{key:'games',label:'Recorded segments',width:22}]:[]),idColumn],g.rows,totalRow(g.rows),basis+(data.legacy?' Agent grouping uses the membership assignment in this report.':' Only activity recorded under this agent is included. The Players sheet combines each player across agents.')));
+  for(const g of groups)if(tabs.has(g.id))sheets.push(sheet(tabs.get(g.id),`POKERTEN — ${g.agent} — Player details`,[playerColumn,resultColumn,rakeColumn,handsColumn,countStatus,...(!data.legacy?[{key:'games',label:'Recorded segments',width:22}]:[]),idColumn],resultRows(g.rows),totalRow(g.rows),basis+(data.legacy?' Agent grouping uses the membership assignment in this report.':' Only activity recorded under this agent is included. The Players sheet combines each player across agents.')));
  }
  return {sheets,filename:`pokerten-agents-${String(clubId).replace(/[^a-zA-Z0-9_-]/g,'_')}-${day(from)}-${day(to==null?asOf:range?to-1:to)}.xlsx`};
 }
@@ -136,7 +146,7 @@ function zip(files){
  return new global.Blob([...parts,...directory,end.bytes],{type:MIME});
 }
 function createFile(data,options){
- const report=buildReport(data,options);
+ const report=buildReport(data,{...options,omitZeroResults:true});
  const files={
   '[Content_Types].xml':`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${report.sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
   '_rels/.rels':`<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,

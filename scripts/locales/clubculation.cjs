@@ -8,7 +8,7 @@ function clubculationEntry(html,version) {
     html=html.replace(before,()=>after);
   }
   const settlementScript='<script src="assets/js/poker-settlement-ui.js?v=385"></script>';
-  replaceOnce(settlementScript,settlementScript+'\n<script src="assets/js/clubculation.js?v='+version+'"></script>');
+  replaceOnce(settlementScript,settlementScript.replace('v=385','v='+version)+'\n<script src="assets/js/clubculation.js?v='+version+'"></script>');
   replaceOnce('</head>','<link rel="stylesheet" href="assets/css/clubculation.css?v='+version+'"></head>');
   const route="currentView === 'settlement' && activeClub && React.createElement";
   replaceOnce(route,`currentView === 'clubculation' && activeClub && React.createElement('div',{className:'club-admin scrollable-content aurora-bg'},

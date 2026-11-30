@@ -12,13 +12,13 @@ function once(source,anchor,replacement){
 let workbook=read('src/settlement-export.js');
 // Office exports share the accounting model and use member-facing notes.
 workbook=once(workbook,'negative result = lost. Bot results are excluded.', 'negative result = lost.');
-workbook=once(workbook,'function createFile(data,options){\n const report=buildReport(data,options);','function createFile(report){');
+workbook=once(workbook,'function createFile(data,options){\n const report=buildReport(data,{...options,omitZeroResults:true});','function createFile(report){');
 workbook=once(workbook,'function download(data,options){\n const {blob,filename}=createFile(data,options)', 'function downloadReport(report){\n const {blob,filename}=createFile(report)');
 workbook=once(workbook,' const total=`<row r='," const total=!report.totals?'':`<row r=");
 workbook=once(workbook,'global.PokerSettlementExcel={createFile,download};',`global.ClubculationWorkbook={buildReport,downloadReport};
 global.PokerSettlementExcel={
-  createFile(data,options){return createFile(buildReport(data,options));},
-  download(data,options){return downloadReport(buildReport(data,options));}
+  createFile(data,options){return createFile(buildReport(data,{...options,omitZeroResults:true}));},
+  download(data,options){return downloadReport(buildReport(data,{...options,omitZeroResults:true}));}
 };`);
 const code=babel.transformSync(read('src/clubculation.jsx'),{plugins:[require('../tests/ui/node_modules/@babel/plugin-transform-react-jsx')],comments:true,compact:false}).code;
 const result='// Generated from the read-only workbook model and src/clubculation.jsx.\n'+workbook+'\n'+code+'\n';

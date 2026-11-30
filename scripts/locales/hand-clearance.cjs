@@ -41,12 +41,67 @@ function fitPokerHand(hand, field, obstacles) {
   return best;
 }
 
+// Reserve the hero's Omaha fan before laying out the changing table content.
+// Only the viewport and the player's own plaque determine the reservation.
+function pinPokerHeroFan(panel, cards, field) {
+  const gap = 5;
+  const width = cards.right - cards.left, height = cards.bottom - cards.top;
+  const scale = Math.min(1, (field.width - gap * 2) / width, (panel.top - field.top - gap * 2) / height);
+  if (!(scale > 0)) return null;
+  const w = width * scale, h = height * scale;
+  const centered = (panel.left + panel.right - w) / 2;
+  const left = Math.max(field.left + gap, Math.min(centered, field.right - w - gap));
+  const bottom = panel.top - gap;
+  return {left, right:left+w, bottom, top:bottom-h, scale};
+}
+
+function clearPokerHeroLane(field, surface, hero) {
+  if (!hero) return;
+  const gap = 4;
+  const plaques = [...field.querySelectorAll('.poker-seat-plaque')];
+  const bets = [...field.querySelectorAll('.poker-bet[data-player-uid]')];
+  const bounds = el => el.getBoundingClientRect();
+  const overlap = (a,b) => a.left < b.right+gap && a.right > b.left-gap &&
+    a.top < b.bottom+gap && a.bottom > b.top-gap;
+  function move(node, blockers, propX, propY, vertical) {
+    const r = bounds(node);
+    if (!r.width || !r.height || !overlap(r,hero)) return;
+    const xs = new Set([0]), ys = new Set([0]);
+    for (const b of blockers) {
+      xs.add(b.left-r.right-gap);
+      xs.add(b.right-r.left+gap);
+      ys.add(b.top-r.bottom-gap);
+      ys.add(b.bottom-r.top+gap);
+    }
+    let best = null;
+    for (const dx of xs) for (const dy of ys) {
+      const placed = {left:r.left+dx,right:r.right+dx,top:r.top+dy,bottom:r.bottom+dy};
+      if (placed.left < surface.left+2 || placed.right > surface.right-2 ||
+          placed.top < surface.top+2 || placed.bottom > surface.bottom-2) continue;
+      const cost = vertical ? 2*dx*dx+dy*dy : dx*dx+2*dy*dy;
+      if ((!best || cost < best.cost) && !blockers.some(b=>overlap(placed,b))) best = {dx,dy,cost};
+    }
+    if (!best) return;
+    for (const [prop,delta] of [[propX,best.dx],[propY,best.dy]]) {
+      const offset = parseFloat(node.style.getPropertyValue(prop)) || 0;
+      node.style.setProperty(prop, offset+delta+'px');
+    }
+  }
+  for (const plaque of plaques) {
+    if (plaque.closest('.poker-seat-hero')) continue;
+    move(plaque, [hero,...plaques.filter(el=>el!==plaque).map(bounds)], '--plaque-shift', '--plaque-lift', true);
+  }
+  for (const bet of bets) {
+    move(bet, [hero,...plaques.map(bounds),...bets.filter(el=>el!==bet).map(bounds)],
+      '--poker-bet-clear-x', '--poker-bet-clear-y', false);
+  }
+}
+
 function positionPokerCommunity(field) {
   if (!field) return;
   field.removeAttribute('data-hands-fitted');
-  positionPokerBoardAndSeats(field);
   const room = field.closest('.poker-room[data-table-finish]');
-  if (!room) return;
+  if (!room) return positionPokerBoardAndSeats(field);
   const surface = field.getBoundingClientRect();
   if (!surface.width || !surface.height) return;
   const box = el => el.getBoundingClientRect();
@@ -56,6 +111,16 @@ function positionPokerCommunity(field) {
     return {left:Math.min(...rects.map(r=>r.left)),right:Math.max(...rects.map(r=>r.right)),
       top:Math.min(...rects.map(r=>r.top)),bottom:Math.max(...rects.map(r=>r.bottom))};
   }
+  const heroFan = field.matches('[data-omaha-fan]')
+    ? field.querySelector('.poker-seat-hero .poker-own-fan[data-omaha-count]:not([data-hand-layout="rows"])') : null;
+  let heroFit = null;
+  positionPokerBoardAndSeats(field, () => {
+    const plaque = heroFan?.closest('.poker-seat').querySelector('.poker-seat-plaque');
+    const parts = Array.from(heroFan?.children || []).filter(el => el.offsetWidth && el.offsetHeight);
+    heroFit = plaque && parts.length ? pinPokerHeroFan(box(plaque), bounds(parts), surface) : null;
+    clearPokerHeroLane(field, surface, heroFit);
+    return heroFit;
+  });
   const obstacles = Array.from(room.querySelectorAll('.poker-seat-plaque,.poker-hand-status,.poker-result-meta:not(:empty),.poker-bet,.poker-board,.poker-table-caption,.poker-total-pot,.poker-collected-pot,.poker-table-tools button,.poker-action-dock'))
     .filter(el=>getComputedStyle(el).visibility !== 'hidden').map(box).filter(r=>r.width && r.height);
   const hands = [];
@@ -81,7 +146,7 @@ function positionPokerCommunity(field) {
   hands.sort((a,b)=>Number(b.hero)-Number(a.hero) || (a.laneRight-a.laneLeft)-(b.laneRight-b.laneLeft));
   for (const hand of hands) {
     obstacles.sort((a,b)=>a.left-b.left);
-    hand.fit = fitPokerHand(hand,surface,obstacles);
+    hand.fit = hand.fan === heroFan && heroFit ? heroFit : fitPokerHand(hand,surface,obstacles);
     if (hand.fit) obstacles.push(hand.fit);
   }
   // Separate measurement and painting. The pre-existing translate/rotation
@@ -105,11 +170,15 @@ function positionPokerCommunity(field) {
 function applyHandClearance(source) {
   const before = 'const positionPokerCommunity = field => {', after = 'const usePokerFlightPoints =';
   const obstacles = 'obstacles:[...holes,...panels]';
-  if ([before,after,obstacles].some(marker=>source.split(marker).length !== 2)) throw Error('Poker hand layout changed');
+  const captionStart = '  // Branding is decorative. Never let it paint on a player';
+  const boardStart = '  // Reset before measuring so repeated renders/resizes never accumulate a shift.';
+  if ([before,after,obstacles,boardStart,captionStart].some(marker=>source.split(marker).length !== 2)) throw Error('Poker hand layout changed');
   // Lay out seats and board before fitting private hands into the remaining
   // space. Their original positions must not push a board onto a live clock.
-  return source.replace(obstacles, "obstacles:field.closest('.poker-room[data-table-finish]') ? panels : [...holes,...panels]")
-    .replace(before, 'const positionPokerBoardAndSeats = field => {')
-    .replace(after, () => fitPokerHand.toString()+'\n'+positionPokerCommunity.toString()+'\n'+after);
+  return source.replace(obstacles, "obstacles:field.closest('.poker-room[data-table-finish]') ? (reservedHero ? [...panels,rect(reservedHero)] : panels) : [...holes,...panels]")
+    .replace(boardStart, '  const reservedHero = reserveHero?.();\n'+boardStart)
+    .replace(captionStart, '  if (reservedHero) holes.push(rect(reservedHero));\n'+captionStart)
+    .replace(before, 'const positionPokerBoardAndSeats = (field, reserveHero) => {')
+    .replace(after, () => fitPokerHand.toString()+'\n'+pinPokerHeroFan.toString()+'\n'+clearPokerHeroLane.toString()+'\n'+positionPokerCommunity.toString()+'\n'+after);
 }
-module.exports={applyHandClearance};
+module.exports={applyHandClearance,pinPokerHeroFan};

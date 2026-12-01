@@ -1,0 +1,114 @@
+name: Publish table cards to Pages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-table-cards.yml'
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Verify the active deployment and its artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          selected=
+          for id in $(gh api "$api/deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$id/statuses" --jq '.[0].state')
+            case "$state" in
+              inactive|error|failure) continue ;;
+              success) selected="$id"; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$selected" = 8163219533
+          gh api "$api/actions/runs/46400443360/artifacts" |
+            jq -e 'any(.artifacts[]; .id == 15369329231 and .name == "github-pages" and .expired == false)'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46400443360
+          name: github-pages
+          path: ${{ runner.temp }}/original
+      - name: Verify and replace exactly two served files
+        env:
+          TABLE_CARD_RELEASE_PAYLOAD: ${{ secrets.TABLE_CARD_RELEASE_PAYLOAD }}
+        shell: python
+        run: |
+          import base64, copy, gzip, hashlib, io, os, pathlib, subprocess, tarfile, tempfile, urllib.request
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          original, output = temp / "original/artifact.tar", temp / "artifact.tar"
+          before = {"index.html": "54cf25b301565e2c9e289e3aba08fc0b75f2fd4fa613b167a860a9a7362d542f",
+                    "assets/css/poker-mobile-seats.css": "c55fd1db1d08153917b9974fdf57aed686c99f231e1fdccfb657ca24c84a7583"}
+          after = {"index.html": "7c8853c69a9a775133cf8e935baee0df413d01f0171f1c49ac624c67f612f7c2",
+                   "assets/css/poker-mobile-seats.css": "abe51ccc6e333b1ea975cd85982cf5016d84484c5e45419909c860b5620172e7"}
+          stage = pathlib.Path(tempfile.mkdtemp(dir=temp))
+          def digest(stream):
+              return hashlib.file_digest(stream, "sha256").hexdigest()
+          with tarfile.open(original) as src:
+              targets = {}
+              for member in src:
+                  path = member.name.removeprefix("./")
+                  if path in before:
+                      assert path not in targets and member.isfile()
+                      targets[path] = member.name
+                      data = src.extractfile(member).read()
+                      assert hashlib.sha256(data).hexdigest() == before[path]
+                      with urllib.request.urlopen("https://pokerten.com/" + path + "?build=" + os.environ["GITHUB_RUN_ID"], timeout=30) as live:
+                          assert digest(live) == before[path], "Production content changed"
+                      (stage / path).parent.mkdir(parents=True, exist_ok=True)
+                      (stage / path).write_bytes(data)
+          assert set(targets) == set(before)
+          payload = gzip.decompress(base64.b64decode(os.environ.pop("TABLE_CARD_RELEASE_PAYLOAD"), validate=True))
+          subprocess.run(["git","apply","--whitespace=nowarn","-"], input=payload, cwd=stage, check=True, capture_output=True)
+          assert {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()} == set(after)
+          changed = {n: (stage/p).read_bytes() for p,n in targets.items()}
+          assert {p: hashlib.sha256(changed[n]).hexdigest() for p,n in targets.items()} == after
+          expected = {}
+          with tarfile.open(original) as src, tarfile.open(output, "w") as dst:
+              for member in src:
+                  assert member.name not in expected and (member.isfile() or member.isdir())
+                  metadata = copy.copy(member)
+                  if member.name in changed:
+                      metadata.size = len(changed[member.name])
+                      dst.addfile(metadata, io.BytesIO(changed[member.name]))
+                      expected[member.name] = hashlib.sha256(changed[member.name]).hexdigest()
+                  elif member.isfile():
+                      expected[member.name] = digest(src.extractfile(member))
+                      dst.addfile(metadata, src.extractfile(member))
+                  else:
+                      expected[member.name] = None
+                      dst.addfile(metadata)
+          with tarfile.open(output) as result:
+              verified = {m.name: digest(result.extractfile(m)) if m.isfile() else None for m in result}
+          assert verified == expected
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

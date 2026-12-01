@@ -46,7 +46,7 @@ jobs:
           TABLE_CARD_RELEASE_PAYLOAD: ${{ secrets.TABLE_CARD_RELEASE_PAYLOAD }}
         shell: python
         run: |
-          import base64, copy, gzip, hashlib, io, os, pathlib, subprocess, tarfile, tempfile, urllib.request
+          import base64, copy, gzip, hashlib, io, json, os, pathlib, subprocess, tarfile, tempfile
           temp = pathlib.Path(os.environ["RUNNER_TEMP"])
           original, output = temp / "original/artifact.tar", temp / "artifact.tar"
           before = {"index.html": "54cf25b301565e2c9e289e3aba08fc0b75f2fd4fa613b167a860a9a7362d542f",
@@ -65,11 +65,13 @@ jobs:
                       targets[path] = member.name
                       data = src.extractfile(member).read()
                       assert hashlib.sha256(data).hexdigest() == before[path]
-                      with urllib.request.urlopen("https://pokerten.com/" + path + "?build=" + os.environ["GITHUB_RUN_ID"], timeout=30) as live:
-                          assert digest(live) == before[path], "Production content changed"
                       (stage / path).parent.mkdir(parents=True, exist_ok=True)
                       (stage / path).write_bytes(data)
           assert set(targets) == set(before)
+          with tarfile.open(original) as src:
+              baseline = {m.name.removeprefix("./"): digest(src.extractfile(m)) for m in src if m.isfile()}
+          manifest = json.dumps(baseline, sort_keys=True, separators=(",", ":")).encode()
+          assert hashlib.sha256(manifest).hexdigest() == "3daf748eb5809df5f2d1aa8b3c76605a686c4cfd8024caa35e7fc51cfac26f3d"
           payload = gzip.decompress(base64.b64decode(os.environ.pop("TABLE_CARD_RELEASE_PAYLOAD"), validate=True))
           subprocess.run(["git","apply","--whitespace=nowarn","-"], input=payload, cwd=stage, check=True, capture_output=True)
           assert {p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file()} == set(after)

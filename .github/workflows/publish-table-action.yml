@@ -1,0 +1,201 @@
+name: Publish table action update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-table-action.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [inspect, deploy]
+        default: inspect
+        required: true
+      expected_revision:
+        description: Serving revision from inspection
+        required: false
+permissions: {}
+concurrency:
+  group: pokerten-table-action-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 32
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/release-cli" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Check the serving revision and apply the selected operation
+        shell: bash
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          MODE: ${{ inputs.mode || 'inspect' }}
+          EXPECTED_REVISION: ${{ inputs.expected_revision }}
+          PK_BOT_TURN_RELEASE: ${{ inputs.mode == 'deploy' && secrets.PK_BOT_TURN_RELEASE || '' }}
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/release-cli/node_modules"
+          python3 - <<'PYTHON'
+          import base64, copy, gzip, hashlib, io, json, os, pathlib, re, subprocess, tempfile, time, urllib.error, urllib.request, zipfile
+          
+          LOCATION = "projects/pokerten/locations/us-central1"
+          NAME = LOCATION + "/functions/pkBotTurn"
+          API = "https://cloudfunctions.googleapis.com/v2/"
+          ENDPOINT = "https://us-central1-pokerten.cloudfunctions.net/pkBotTurn"
+          HANDLER = re.compile(rb"^exports\.pkBotTurn\s*=.*?^\}\);\r?\n", re.M | re.S)
+          
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+          
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          
+          def request(url, method="GET", data=None, headers=None, *, allow=()):
+              req = urllib.request.Request(url, method=method, data=data, headers=headers or {})
+              try:
+                  with urllib.request.urlopen(req, timeout=90) as response:
+                      return response.read()
+              except urllib.error.HTTPError as err:
+                  if err.code in allow:
+                      return err.read()
+                  raise SystemExit(f"{method} request failed (HTTP {err.code})") from None
+              except OSError:
+                  raise SystemExit(f"{method} request failed (connection error)") from None
+          
+          def api(resource, method="GET", body=None):
+              return json.loads(request(API+resource, method, None if body is None else json.dumps(body).encode(),
+                                        {"Authorization": "Bearer "+bearer, "Content-Type": "application/json"}))
+          
+          def revision(function):
+              return function["serviceConfig"]["revision"].split("/")[-1]
+          
+          def stable(function):
+              require(function["name"] == NAME and function["environment"] == "GEN_2" and function["state"] == "ACTIVE"
+                      and function["buildConfig"]["entryPoint"] == "pkBotTurn", "Unexpected function configuration or state")
+              return (revision(function), function["updateTime"], function["buildConfig"]["source"])
+          
+          def verify_traffic(function):
+              service = function["serviceConfig"]["service"]
+              require(service == LOCATION + "/services/pkbotturn", "Unexpected serving service")
+              run = json.loads(request("https://run.googleapis.com/v2/"+service, headers={"Authorization": "Bearer "+bearer}))
+              ready = run["latestReadyRevision"].split("/")[-1]
+              require(ready == revision(function) and run.get("terminalCondition",{}).get("state") == "CONDITION_SUCCEEDED",
+                      "Expected revision is not ready")
+              traffic = run.get("trafficStatuses", [])
+              serving = sum(t.get("percent",0) for t in traffic if
+                            t.get("revision","").split("/")[-1] == ready or
+                            (not t.get("revision") and t.get("type") == "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST"))
+              require(serving == 100, "Expected revision is not serving all production traffic")
+          
+          def probe():
+              req = urllib.request.Request(ENDPOINT, data=b'{"data":{}}', headers={"Content-Type":"application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30):
+                      raise SystemExit("Callable accepted anonymous input")
+              except urllib.error.HTTPError as err:
+                  require(err.code == 401 and json.loads(err.read()).get("error",{}).get("status") == "UNAUTHENTICATED",
+                          "Callable authentication response did not match")
+          
+          def archive():
+              signed = api(NAME+":generateDownloadUrl", "POST", {})["downloadUrl"]
+              require(signed.startswith("https://"), "Invalid source download")
+              return io.BytesIO(request(signed))
+          
+          def source_parts(source):
+              names = [p for p in source.namelist() if p.removeprefix("./") in ("pokerEngine.js", "functions/pokerEngine.js")]
+              require(len(names) == 1 and len(source.namelist()) == len(set(source.namelist())), "Unexpected source archive layout")
+              engine = source.read(names[0])
+              matches = list(HANDLER.finditer(engine))
+              require(len(matches) == 1, "Unexpected handler layout")
+              return names[0], engine, matches[0]
+          
+          def changes(handler, spec):
+              edits = spec["replacements"]
+              require(isinstance(edits,list) and len(edits) > 0, "Missing release changes")
+              for edit in edits:
+                  old, new = edit["old"].encode(), edit["new"].encode()
+                  require(old and old != new and handler.count(old) == 1, "Release no longer matches deployed source")
+                  handler = handler.replace(old,new)
+              require(sha(handler) == spec["after"], "Reviewed handler result does not match")
+              return handler
+          
+          def build(original, spec):
+              output = io.BytesIO()
+              with zipfile.ZipFile(original) as src, zipfile.ZipFile(output, "w") as dest:
+                  key, engine, match = source_parts(src)
+                  replacement = changes(match[0], spec)
+                  engine = engine[:match.start()] + replacement + engine[match.end():]
+                  with tempfile.TemporaryDirectory() as tmp:
+                      file = pathlib.Path(tmp)/"pokerEngine.js"
+                      file.write_bytes(engine)
+                      require(subprocess.run(["node","--check",str(file)], capture_output=True).returncode == 0, "Source syntax check failed")
+                  expected = {}
+                  dest.comment = src.comment
+                  for info in src.infolist():
+                      content = engine if info.filename == key else src.read(info)
+                      dest.writestr(copy.copy(info),content)
+                      expected[info.filename] = sha(content)
+              with zipfile.ZipFile(output) as checked:
+                  require({name:sha(checked.read(name)) for name in checked.namelist()} == expected, "Archive verification failed")
+              return output.getvalue(), expected
+          
+          def main():
+              global bearer
+              mode = os.environ.get("MODE","inspect")
+              require(mode in ("inspect","deploy") and os.environ["GITHUB_REF"]=="refs/heads/main", "Unknown operation or branch")
+              code = "require('firebase-tools/lib/auth').getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform']).then(t=>process.stdout.write(t.access_token)).catch(()=>process.exit(1))"
+              auth = subprocess.run(["node","-e",code], capture_output=True)
+              require(auth.returncode == 0 and bool(auth.stdout), "Firebase deployment account could not authenticate")
+              bearer = auth.stdout.decode()
+              os.environ.pop("FIREBASE_TOKEN", None)
+              current = api(NAME)
+              baseline = stable(current)
+              downloaded = archive()
+              with zipfile.ZipFile(downloaded) as source:
+                  _, _, match = source_parts(source)
+                  current_hash = sha(match[0])
+              require(stable(api(NAME)) == baseline, "The deployed source changed during read")
+              verify_traffic(current)
+              probe()
+              print(f"Active revision {baseline[0]}, handler SHA256 {current_hash}", flush=True)
+              if mode == "inspect":
+                  return
+              spec = json.loads(gzip.decompress(base64.b64decode(os.environ.pop("PK_BOT_TURN_RELEASE"),validate=True)))
+              require(all(re.fullmatch(r"[0-9a-f]{64}",spec[k]) for k in ("before","after")) and spec["before"]!=spec["after"],
+                      "Invalid release fingerprint")
+              if current_hash == spec["after"]:
+                  print("The reviewed handler is already live")
+                  return
+              require(current_hash == spec["before"] and baseline[0] == os.environ["EXPECTED_REVISION"],
+                      "Production changed since review")
+              payload, expected = build(downloaded, spec)
+              upload = api(LOCATION+"/functions:generateUploadUrl","POST",
+                           {"kmsKeyName":current["kmsKeyName"]} if current.get("kmsKeyName") else {})
+              require(upload["uploadUrl"].startswith("https://"), "Invalid source upload")
+              request(upload["uploadUrl"],"PUT",payload,{"Content-Type":"application/zip"})
+              require(stable(api(NAME)) == baseline, "Function revision changed before publication")
+              operation = api(NAME+"?updateMask=buildConfig.source","PATCH",
+                              {"name":NAME,"buildConfig":{"source":{"storageSource":upload["storageSource"]}}})
+              require(operation["name"].startswith(LOCATION+"/operations/"), "Unexpected update operation")
+              for _ in range(100):
+                  result = api(operation["name"])
+                  if result.get("done"):
+                      require("error" not in result, "Cloud Functions update failed: "+str(result.get("error",{}).get("code","unknown")))
+                      break
+                  time.sleep(12)
+              else:
+                  raise SystemExit("Cloud Functions update still pending")
+              live = api(NAME)
+              stable(live)
+              require(revision(live)!=baseline[0], "Expected a new production revision")
+              verify_traffic(live)
+              probe()
+              with zipfile.ZipFile(archive()) as checked:
+                  require({p:sha(checked.read(p)) for p in checked.namelist()} == expected, "Published package mismatch")
+              print(f"Verified serving revision {revision(live)} and deployed package")
+          
+          if __name__ == "__main__":
+              main()
+          PYTHON

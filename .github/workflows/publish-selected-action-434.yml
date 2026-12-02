@@ -1,0 +1,131 @@
+name: Publish selected player action timing
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-selected-action-434.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Verify the preceding active release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_ACTIVE: '8241500385'
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/$id/statuses" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$id; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = "$EXPECTED_ACTIVE"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46995007011
+          artifact-ids: 15665733710
+          merge-multiple: true
+          path: ${{ runner.temp }}/prior
+      - name: Apply and verify the web-only timing update
+        shell: python
+        env:
+          PACKET_SHA: '677d848e0bdb18efdd95105691267f3e4dde006fcaf598fa0438d15348072e47'
+          PRIOR_MANIFEST_SHA: 'c786c097b44fef9c9cf6eaca4db2ab39e4cdaae9fcce98ef9f463910a68cfeff'
+          TIMING_DELTA: ${{ secrets.POKERTEN_WEB_434 }}
+        run: |
+          import base64
+          import gzip
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import tarfile
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          old_tar = root / "prior" / "artifact.tar"
+          out_tar = root / "artifact.tar"
+          digest = lambda data: hashlib.sha256(data).hexdigest()
+          packet = base64.b64decode(os.environ["TIMING_DELTA"].strip(), validate=True)
+          assert digest(packet) == os.environ["PACKET_SHA"]
+          changes = json.loads(gzip.decompress(packet))
+          assert set(changes) == {"index.html", "assets/release.json", "sw.js"}
+
+          def file_hashes(path):
+              manifest = {}
+              with tarfile.open(path) as archive:
+                  for member in archive:
+                      assert member.isdir() or member.isfile()
+                      if member.isfile():
+                          name = member.name.removeprefix("./")
+                          assert name not in manifest
+                          with archive.extractfile(member) as stream:
+                              manifest[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+              return manifest
+
+          def apply(data, change):
+              assert digest(data) == change["from"]
+              position = 0
+              out = bytearray()
+              for offset, count, encoded in change["edits"]:
+                  assert position <= offset <= offset + count <= len(data)
+                  out.extend(data[position:offset])
+                  out.extend(base64.b64decode(encoded, validate=True))
+                  position = offset + count
+              out.extend(data[position:])
+              assert digest(out) == change["to"]
+              return bytes(out)
+
+          before = file_hashes(old_tar)
+          manifest_id = digest(json.dumps(before, sort_keys=True, separators=(",",":")).encode())
+          assert manifest_id == os.environ["PRIOR_MANIFEST_SHA"]
+          after = dict(before)
+          with tarfile.open(old_tar) as source, tarfile.open(out_tar, "w") as target:
+              for member in source:
+                  name = member.name.removeprefix("./")
+                  if member.isdir():
+                      target.addfile(member)
+                  else:
+                      with source.extractfile(member) as stream:
+                          if name in changes:
+                              data = apply(stream.read(), changes[name])
+                              after[name] = digest(data)
+                              member.size = len(data)
+                              target.addfile(member, io.BytesIO(data))
+                          else:
+                              target.addfile(member, stream)
+          assert {name for name in before if before[name] != after[name]} == set(changes)
+          assert file_hashes(out_tar) == after
+          print("Verified",len(before),"site files. Web update:", after["index.html"])
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,179 @@
+name: Publish verified table chip graphics
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-table-chips.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Check the active Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/$id/statuses" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$id; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = 8227904202
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46895781291
+          artifact-ids: 15611508537
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - name: Build and verify the reviewed update against the published site
+        shell: python
+        env:
+          CHIP_RELEASE: ${{ secrets.POKERTEN_CHIPS_433 }}
+          EXPECTED_PAYLOAD: b4c4320222349dca63a1569df1d7b0047806dfcd8c050682f9120d54ee99f560
+          EXPECTED_FILES: c786c097b44fef9c9cf6eaca4db2ab39e4cdaae9fcce98ef9f463910a68cfeff
+          EXPECTED_OTA: f8af8cb2fdfcc48dfb438636075e083aee90dd97f193c06a02b3c2aba0705a64
+          EXPECTED_TAR: ca1714404722800a183ec492cc46c491a83eb710ffcfc918c8b1d4eca26c2338
+        run: |
+          import base64, gzip, hashlib, json, os, pathlib, re, shutil, subprocess, tarfile, tempfile, zipfile
+          
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          source = root / 'original/artifact.tar'
+          target = root / 'artifact.tar'
+          sha = lambda data: hashlib.sha256(data).hexdigest()
+          assert hashlib.file_digest(source.open('rb'),'sha256').hexdigest()=='acb1f714ab85168cc32e0e95e3a92dd395a304db977821f6fdf9ea2abb2b20f6','Pages artifact changed'
+          stage = pathlib.Path(tempfile.mkdtemp(dir=root))
+          with tarfile.open(source) as tar:
+              entries = tar.getmembers()
+              if not all(m.isdir() or m.isfile() for m in entries): raise ValueError('Unexpected archive link')
+              tar.extractall(stage,filter='data')
+          def manifest():
+              return {f.relative_to(stage).as_posix(): sha(f.read_bytes()) for f in stage.rglob('*') if f.is_file()}
+          original = manifest()
+          encoded = json.dumps(original,sort_keys=True,separators=(',',':')).encode()
+          assert len(original)==396 and sha(encoded)=='c2c766bc9fc42e6b6404ea628596d69c1f748a9e963294e60d65ccf728e1db39','Production baseline changed'
+          incoming = os.environ.pop('CHIP_RELEASE')
+          raw = base64.b64decode(incoming,validate=True)
+          assert sha(raw)==os.environ['EXPECTED_PAYLOAD'],'Unreviewed release input'
+          payload = json.loads(gzip.decompress(raw))
+          assert set(payload)=={'web','android'}
+          core={'index.html','assets/css/poker-chip-stacks.css','assets/release.json'}
+          assert {x['path'] for x in payload['web']}==core|{'sw.js'}
+          assert {x['path'] for x in payload['android']}==core|{'assets/js/native-update.js'}
+          def apply(item, initial):
+              name=item['path']
+              assert name in ('index.html','assets/release.json','sw.js','vendor/tailwind.css') or re.fullmatch(r'assets/(css|js)/[\w.-]+\.(js|css)',name)
+              assert sha(initial)==item['from'],f'Unexpected source: {name}'
+              end=0; buf=bytearray()
+              for start,count,added in item['edits']:
+                  assert end<=start<=start+count<=len(initial)
+                  buf+=initial[end:start]; buf+=base64.b64decode(added,validate=True); end=start+count
+              buf+=initial[end:]
+              assert sha(buf)==item['to'],f'Unexpected output: {name}'
+              return bytes(buf)
+          for item in payload['web']:
+              dest=stage/item['path']
+              dest.parent.mkdir(parents=True,exist_ok=True)
+              dest.write_bytes(apply(item,dest.read_bytes() if dest.is_file() else b''))
+              original[item['path']]=item['to']
+          assert json.loads((stage/'assets/release.json').read_text())=={'version':433}
+          mobile=stage/'mobile-updates/android-13'
+          latest=mobile/'latest.json'
+          prior=json.loads(latest.read_text())
+          assert prior['version']=='0.432.1' and prior['runtime']=='android-13'
+          old=mobile/'0.432.1-4d0480601022e5f0.zip'
+          assert sha(old.read_bytes())==prior['checksum']=='4d0480601022e5f0b781460a3cfbbcfa015ed875338d4e3db8c1bc75777aff94'
+          release='0.433.1'
+          with tempfile.TemporaryDirectory(dir=root) as tmp:
+              directory=pathlib.Path(tmp)
+              changed=[]
+              with zipfile.ZipFile(old) as installed:
+                  assert len(installed.namelist())==len(set(installed.namelist()))==343
+                  native={name:sha(installed.read(name)) for name in installed.namelist() if not name.endswith('/')}
+                  for item in payload['android']:
+                      name=item['path']
+                      data=apply(item,installed.read(name) if name in native else b'')
+                      dest=directory/name
+                      dest.parent.mkdir(parents=True,exist_ok=True)
+                      dest.write_bytes(data); dest.chmod(0o644)
+                      os.utime(dest,(1796248800,1796248800))
+                      changed.append(name); native[name]=sha(data)
+              assert changed and len(set(changed))==len(changed)
+              archive=root/'update.zip'
+              shutil.copyfile(old,archive)
+              subprocess.run(['zip','-q','-X','-0',str(archive),*sorted(changed)],cwd=tmp,env={**os.environ,'TZ':'UTC'},check=True)
+              with zipfile.ZipFile(archive) as update:
+                  assert len(update.namelist())==len(set(update.namelist()))
+                  assert {n:sha(update.read(n)) for n in update.namelist() if not n.endswith('/')}==native
+                  assert update.read('assets/release.json')==(stage/'assets/release.json').read_bytes()
+                  assert b'<meta name="app-version" content="433">' in update.read('index.html')
+                  assert b'assets/js/native-update.js?v=433' in update.read('index.html')
+                  assert release.encode() in update.read('assets/js/native-update.js')
+              digest=sha(archive.read_bytes()); size=archive.stat().st_size
+              assert 0<size<50_000_000
+              if os.getenv('EXPECTED_OTA'): assert digest==os.environ['EXPECTED_OTA'],'Unexpected Android archive'
+              filename=release+'-'+digest[:16]+'.zip'
+              shutil.move(archive,mobile/filename)
+          prior.update(version=release,checksum=digest,size=size,url='https://pokerten.com/mobile-updates/android-13/'+filename)
+          latest.write_text(json.dumps(prior,indent=2)+'\n')
+          original['mobile-updates/android-13/latest.json']=sha(latest.read_bytes())
+          original['mobile-updates/android-13/'+filename]=digest
+          assert manifest()==original
+          inventory_hash=sha(json.dumps(original,sort_keys=True,separators=(',',':')).encode())
+          if os.getenv('EXPECTED_FILES'): assert inventory_hash==os.environ['EXPECTED_FILES'],'Target inventory changed'
+          print('Full release file inventory:',inventory_hash)
+          # Retain published metadata and entry order to make the Pages tar reproducible.
+          from copy import copy
+          def add_file(tar,info,path):
+              info=copy(info)
+              info.size=path.stat().st_size
+              info.pax_headers=info.pax_headers.copy()
+              if 'size' in info.pax_headers: info.pax_headers['size']=str(info.size)
+              with path.open('rb') as f: tar.addfile(info,f)
+          with tarfile.open(target,'w') as tar:
+              for entry in entries:
+                  if entry.isdir(): tar.addfile(entry)
+                  else: add_file(tar,entry,stage/entry.name)
+              old_name=str(old.relative_to(stage))
+              info=copy(next(m for m in entries if m.name.removeprefix('./')==old_name))
+              info.name=info.name.rsplit('/',1)[0]+'/'+filename
+              info.pax_headers={k:v for k,v in info.pax_headers.items() if k!='path'}
+              add_file(tar,info,mobile/filename)
+          archive_hash=hashlib.file_digest(target.open('rb'),'sha256').hexdigest()
+          if os.getenv('EXPECTED_TAR'): assert archive_hash==os.environ['EXPECTED_TAR'],'Unexpected Pages tar'
+          print('Full Pages archive:',archive_hash)
+          with tarfile.open(target) as check:
+              packed={m.name.removeprefix('./'):hashlib.file_digest(check.extractfile(m),'sha256').hexdigest() for m in check if m.isfile()}
+          assert packed==original
+          print('Verified published files:',len(original),'Android:',release,'size:',size,'SHA256:',digest)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

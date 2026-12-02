@@ -1,0 +1,105 @@
+name: Publish the table control update
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-turn-ui.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: read
+    steps:
+      - name: Confirm the source Pages deployment is still current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deployments="repos/$GITHUB_REPOSITORY/deployments"
+          selected=
+          for id in $(gh api "$deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$deployments/$id/statuses" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) selected=$id; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$selected" = 8192792537
+      - uses: actions/checkout@v4
+        with:
+          ref: c382e90f8dec3f1fa9e3e083c4d7d8c7e69dc516
+          persist-credentials: false
+      - name: Restore the deployed site and its original Android download
+        run: |
+          set -euo pipefail
+          dir=mobile-updates/android-13
+          zip=0.423.457-c27a50ba41f9547a.zip
+          mkdir -p "$dir"
+          for file in latest.json "$zip"; do
+            curl -fsSL --retry 2 --max-time 90 "https://pokerten.com/$dir/$file" -o "$dir/$file"
+          done
+          echo "54318dc8c64bd960c3991a97753e507d4150bb525fc6470999cfa29ffeff79d1  $dir/latest.json" | sha256sum -c -
+          echo "c27a50ba41f9547a88cc9f138868a0622fa88c89e3367201c3e098f741371f37  $dir/$zip" | sha256sum -c -
+          node scripts/locales/client.cjs .
+          node scripts/package-public-site.cjs
+          rm .public-site/.nojekyll
+          curl -fsSL --retry 2 --max-time 30 'https://pokerten.com/?v=poker-table' -o .public-site/index.html
+          curl -fsSL --retry 2 --max-time 30 'https://pokerten.com/assets/css/poker-mobile-seats.css?v=423-abe51ccc6e33' -o .public-site/assets/css/poker-mobile-seats.css
+      - name: Verify each existing file and apply the reviewed entry point
+        env:
+          RELEASE_PAYLOAD: ${{ secrets.POKERTEN_TURN_UI_RELEASE }}
+          FINAL_HTML_SHA256: ace1221ac818c651da25a3d6a0dd62f2f2295bfe12133083bd63f297ce0d7c26
+        shell: python
+        run: |
+          import base64, gzip, hashlib, json, os, pathlib, shutil, subprocess, tempfile
+          site = pathlib.Path(".public-site")
+          def manifest():
+              return {f.relative_to(site).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+                      for f in site.rglob("*") if f.is_file()}
+          original = manifest()
+          encoded = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+          if len(original) != 394 or hashlib.sha256(encoded).hexdigest() != "6661e4cf0605e021d28f7db0446825a5b0261898790365201ee8e7a3ed2b525e":
+              raise RuntimeError("Reconstructed site differs from the published deployment")
+          payload = gzip.decompress(base64.b64decode(os.environ.pop("RELEASE_PAYLOAD"), validate=True))
+          with tempfile.TemporaryDirectory() as temp:
+              entry = pathlib.Path(temp, "index.html")
+              shutil.copyfile(site/"index.html", entry)
+              subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=payload,
+                             cwd=temp, check=True, capture_output=True)
+              if list(pathlib.Path(temp).iterdir()) != [entry] or entry.is_symlink():
+                  raise RuntimeError("Invalid update file")
+              if hashlib.sha256(entry.read_bytes()).hexdigest() != os.environ["FINAL_HTML_SHA256"]:
+                  raise RuntimeError("Incorrect updated entry point")
+              shutil.copyfile(entry, site/"index.html")
+          original["index.html"] = os.environ["FINAL_HTML_SHA256"]
+          if manifest() != original:
+              raise RuntimeError("Other website files changed")
+      - name: Archive the verified site
+        run: tar -cf "$RUNNER_TEMP/artifact.tar" -C .public-site .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

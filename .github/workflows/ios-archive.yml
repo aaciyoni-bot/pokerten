@@ -4,6 +4,11 @@ on:
     branches: ['codex/ios-testflight-20261029']
     paths: ['mobile/**', '.github/workflows/ios-archive.yml']
   workflow_dispatch:
+    inputs:
+      internal_web_431:
+        description: Package verified web release 431 for internal TestFlight
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -15,12 +20,15 @@ jobs:
     environment: pokerten-ios
     timeout-minutes: 30
     env:
+      INTERNAL_431: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[ios-internal-431]')) || (github.event_name == 'workflow_dispatch' && inputs.internal_web_431) }}
       APP_BUNDLE_ID: com.pokerten.app
       APPLE_TEAM_ID: RX38AZ3387
       APP_VERSION: '1.0'
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.INTERNAL_431 == 'true' && '6bf6a8304e3cc52255914c06a58edaa240c37a2c' || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -28,7 +36,95 @@ jobs:
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci --prefix mobile --no-audit --no-fund
       - run: npm run verify --prefix mobile
-      - run: npm run build --prefix mobile
+      - name: Build the native branch client
+        if: env.INTERNAL_431 != 'true'
+        run: npm run build --prefix mobile
+      - name: Package and verify web release 431 using the existing iOS wrapper
+        if: env.INTERNAL_431 == 'true'
+        run: |
+          set -eu
+          shasum -a 256 mobile/www/vendor/firebase.js | cut -d' ' -f1 > native-firebase-before.sha
+          python3 - <<'PT431'
+          import concurrent.futures
+          import hashlib
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import tempfile
+          import urllib.parse
+          import urllib.request
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+          def stage(paths, expected, directory, read):
+              for path in paths:
+                  if path not in ('index.html', 'privacy.html', 'manifest.json') and not re.fullmatch(r'assets/(?:[\w.@-]+/)*[\w.@-]+', path):
+                      raise ValueError('Invalid resource path')
+                  if any(part.startswith('.') for part in pathlib.PurePosixPath(path).parts):
+                      raise ValueError('Unexpected hidden resource')
+              def copy(item):
+                  name, checksum = item
+                  target = directory/name
+                  if target.is_file() and digest(target.read_bytes()) == checksum:
+                      return
+                  raw = read(name)
+                  if digest(raw) != checksum:
+                      raise ValueError('Published bytes differ for ' + name)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(raw)
+
+              # Confirm release on the origin even when matching bytes are already present locally.
+              if json.loads(read('assets/release.json')) != {'version': 431}:
+                  raise ValueError('The expected web release is not live')
+              with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+                  list(ex.map(copy, paths.items()))
+              for file in (directory/'assets').rglob('*'):
+                  if file.is_file() and file.relative_to(directory).as_posix() not in paths:
+                      file.unlink()
+              actual = {name: digest((directory/name).read_bytes()) for name in paths}
+              if digest(json.dumps(actual,sort_keys=True,separators=(',',':')).encode()) != expected:
+                  raise ValueError('Web snapshot integrity check failed')
+
+          def live(name):
+              url = 'https://pokerten.com/' + urllib.parse.quote(name) + '?ios-build=431'
+              return subprocess.check_output(["curl", "--proto", "=https", "--fail", "--silent", "--show-error", "--retry", "2", "--max-time", "60", "--header", "Cache-Control: no-cache", url])
+
+          base=pathlib.Path('.')
+          changes = {'assets/css/poker-mobile-seats.css': 'b9fde7cd3fdf974f0a6ef652e81208e71ebc3ba7a63039cbbc65ab0daf625d4d', 'assets/css/poker-player-identity.css': 'ceaec04c7a4ef0f0d2cea8e5a09621d739891819d4697411a0e72d0687691b90', 'assets/css/poker-table-finish.css': 'd7e0fd609857013e941a89ea0affe6d9f24aec8b90b73e6a0f92895d4911b5f9', 'assets/js/clubculation.js': 'c8765c4f00af1dfef84c6b5f18383e0428551f69415829c59df7b9c24087d9d4', 'assets/js/poker-settlement-ui.js': 'ea00d1d634c8f0add769ea5fc0c024b3054b92d60eafc875195d3498401685cc', 'assets/release.json': '89d4ff68fc71b3e991ca6d98cb8ac7f29a1e9aa36d031902cb8a47e3fcd2e2d7', 'index.html': '1557b3ecfe2af3ee78661e0f1b2a188df3a9ba1e1ee6428e1b80148e7d81841c'}
+          removed = []
+          paths = {p.as_posix():digest(p.read_bytes()) for p in pathlib.Path('assets').rglob('*') if p.is_file() and p.as_posix() not in removed}
+          for name in ['manifest.json','privacy.html','index.html']:
+              paths[name]=digest(pathlib.Path(name).read_bytes())
+          paths.update(changes)
+          stage(paths, 'cdaeac2a00db8376d9dc7e9af932876bc989778ca65ea3db69fd92b0af89d8d5', base, live)
+
+          PT431
+          node mobile/scripts/native-bundle.mjs
+          python3 - <<'PT431'
+          import hashlib, json, pathlib, re
+          root=pathlib.Path('.')
+          www=root/'mobile/www'
+          read=lambda p:p.read_bytes()
+          html=(www/'index.html').read_text()
+          for token in ['window.__POKERTEN_NATIVE__','assets/js/native-update.js?v=431','pwaInstalledThisRuntime = true','vendor/firebase.js','account-deletion.html','pokerBoardFlip','poker-mobile-seats.css','<meta name="app-version" content="431">']:
+              assert token in html,token
+          assert not re.search(r'<script[^>]+src="https?:|assets/js/app-update\.js\?|poker-seat-hand-420',html)
+          for url in set(re.findall(r'(?:href|src)=["\']((?:assets|vendor)/[^"\'?#>]+)',html)):
+              assert (www/url).is_file(),url
+          for p in (root/'assets').rglob('*'):
+              if p.is_file() and p.as_posix() not in ('assets/js/app-update.js','assets/js/native-update.js'):
+                  assert p.read_bytes()==(www/p).read_bytes(),p
+          assert read(www/'assets/js/native-update.js')==read(root/'mobile/src/native-update.js')
+          assert read(www/'account-deletion.html')==read(root/'mobile/account-deletion.html')
+          assert not (www/'assets/js/app-update.js').exists()
+          assert set(p.name for p in www.iterdir())=={'assets','index.html','manifest.json','privacy.html','vendor','account-deletion.html'}
+          assert hashlib.sha256(read(www/'vendor/firebase.js')).hexdigest()==pathlib.Path('native-firebase-before.sha').read_text().strip()
+          assert json.loads((www/'assets/release.json').read_text())=={'version':431}
+          print('iOS bundle verified against release 431 and the existing native authentication bundle')
+
+          PT431
       - name: Configure the registered Apple app identifier
         working-directory: mobile
         run: |
@@ -75,6 +171,8 @@ jobs:
                      'teamID':team, 'signingCertificate':'Apple Distribution',
                      'provisioningProfiles':{bundle:uuid}, 'manageAppVersionAndBuildNumber':False,
                      'uploadSymbols':True}
+          if os.environ.get('INTERNAL_431') == 'true':
+              options['testFlightInternalTestingOnly'] = True
           (root / 'ExportOptions.plist').write_bytes(plistlib.dumps(options))
           PY
           KEYCHAIN_PATH="$RUNNER_TEMP/pokerten-signing.keychain-db"
@@ -122,6 +220,7 @@ jobs:
           codesign --verify --deep --strict "$RUNNER_TEMP/ipa-verification/Payload/App.app"
           shasum -a 256 dist/*.ipa > dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
+        if: env.INTERNAL_431 != 'true'
         with:
           name: POKERTEN-iPhone-signed-${{ github.run_number }}
           path: dist/
@@ -150,8 +249,44 @@ jobs:
           APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
           APP_STORE_CONNECT_KEY_ID: 7K6XDQ4KN9
           APP_STORE_CONNECT_ISSUER_ID: 819c35bf-256f-4a5f-9cb5-57df23a71a8c
-        run: node mobile/scripts/testflight-release.mjs
+        run: |
+          if [[ "$INTERNAL_431" != true ]]; then
+            node mobile/scripts/testflight-release.mjs
+            exit 0
+          fi
+          node --input-type=module - <<'PT431'
+          import assert from 'node:assert/strict';
+          import {appleClient} from './mobile/scripts/testflight-release.mjs';
+          const api = appleClient();
+          const appId = '6828543924';
+          const build = String(process.env.BUILD_NUMBER);
+          assert.match(build, /^\d+$/);
+          const app=await api('/v1/apps/'+appId);
+          assert.equal(app.data.attributes.bundleId, 'com.pokerten.app');
+          for (let i=0; i<42; i++) {
+            const params=new URLSearchParams({'filter[app]':appId,'filter[version]':build,include:'preReleaseVersion'});
+            const reply=await api('/v1/builds?'+params);
+            const releases=new Set((reply.included||[]).filter(p=>p.type==='preReleaseVersions' && p.attributes.version==='1.0' && p.attributes.platform==='IOS').map(p=>p.id));
+            const matches=reply.data.filter(b=>releases.has(b.relationships.preReleaseVersion.data.id));assert.ok(matches.length<=1);
+            const b=matches[0]; const state=b?.attributes.processingState;
+            if (['INVALID','FAILED'].includes(state)) throw Error('Apple processing failed');
+            if (state==='VALID') {
+              assert.equal(b.attributes.usesNonExemptEncryption,false);
+              assert.equal(b.attributes.buildAudienceType,'INTERNAL_ONLY');
+              const details=await api('/v1/builds/'+b.id+'/buildBetaDetail');
+              const internal=details.data.attributes.internalBuildState;
+              if (['READY_FOR_BETA_TESTING','IN_BETA_TESTING'].includes(internal)) {
+                console.log('Apple verified 1.0 ('+build+') as '+state+', '+b.attributes.buildAudienceType+', '+internal);
+                break;
+              }
+            }
+            if (i===41) throw Error('Apple has not confirmed internal readiness');
+            await new Promise(resolve=>setTimeout(resolve,20000));
+          }
+
+          PT431
       - name: Record remaining release work
+        if: env.INTERNAL_431 != 'true'
         run: |
           cat >> "$GITHUB_STEP_SUMMARY" <<'TEXT'
           Signed iPhone IPA for App Store Connect app 6828543924.

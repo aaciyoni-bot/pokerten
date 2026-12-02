@@ -1,0 +1,149 @@
+name: Restore previous table version
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/restore-table-432.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Check the active Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/$id/statuses" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$id; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = 8226349190
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46884586185
+          artifact-ids: 15605540715
+          merge-multiple: true
+          path: ${{ runner.temp }}/current
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46870023552
+          artifact-ids: 15597302230
+          merge-multiple: true
+          path: ${{ runner.temp }}/prior
+      - name: Restore previous verified site and Android releases
+        shell: python
+        run: |
+          import hashlib, json, os, pathlib, shutil, subprocess, tarfile, tempfile, zipfile
+          
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          stage = root/'verified-site'
+          stage.mkdir()
+          digest = lambda data: hashlib.sha256(data).hexdigest()
+          def inspect_tar(tar):
+              members = tar.getmembers()
+              assert all(m.isdir() or m.isfile() for m in members)
+              names = [m.name.removeprefix('./') for m in members if m.isfile()]
+              assert len(names) == len(set(names))
+              return {m.name.removeprefix('./'):hashlib.file_digest(tar.extractfile(m),'sha256').hexdigest() for m in members if m.isfile()}
+          def manifest_hash(m):
+              return digest(json.dumps(m,sort_keys=True,separators=(',',':')).encode())
+          def replace_one(data,before,after):
+              assert data.count(before)==1, 'Release marker not found exactly once'
+              return data.replace(before,after)
+          with tarfile.open(root/'current/artifact.tar') as current, tarfile.open(root/'prior/artifact.tar') as prior:
+              now,old=inspect_tar(current),inspect_tar(prior)
+              assert len(now)==395 and manifest_hash(now)=='4b7f693ba6bacb45994f028bd21af3526645c263b89cb6d6647faf77b30c68bd'
+              assert len(old)==394 and manifest_hash(old)=='8d1135e0a0b8d6dc59340f5c8e55d1fca19cc8c2c9176ba402c8e1b65bf19a99'
+              differences={p for p in set(now)|set(old) if now.get(p)!=old.get(p)}
+              previous_download='mobile-updates/android-13/0.431.1-aae80ed7f59e6dfc.zip'
+              latest_path='mobile-updates/android-13/latest.json'
+              assert differences=={'index.html','assets/css/poker-mobile-seats.css','assets/release.json','sw.js',previous_download,latest_path}
+              # Base all product files on the deployment immediately before 431.
+              prior.extractall(stage,filter='data')
+              target=stage/previous_download
+              member=next(m for m in current if m.name.removeprefix('./')==previous_download)
+              with current.extractfile(member) as src, target.open('wb') as dst: shutil.copyfileobj(src,dst)
+              assert digest(target.read_bytes())==now[previous_download]
+          expected=dict(old)
+          expected[previous_download]=now[previous_download]
+          def write_site(name,data):
+              (stage/name).write_bytes(data)
+              expected[name]=digest(data)
+          def release_html(html,flavor):
+              return replace_one(replace_one(html,b'<meta name="app-version" content="423">',b'<meta name="app-version" content="432">'),b'assets/js/'+flavor+b'-update.js?v=423',b'assets/js/'+flavor+b'-update.js?v=432')
+          write_site('index.html',release_html((stage/'index.html').read_bytes(),b'app'))
+          version=replace_one((stage/'assets/release.json').read_bytes(),b'423',b'432')
+          write_site('assets/release.json',version)
+          sw=replace_one((stage/'sw.js').read_bytes(),b'pokerten-shell-v423',b'pokerten-shell-v432')
+          write_site('sw.js',replace_one(sw,b"type:'POKERTEN_RELEASE',version:423",b"type:'POKERTEN_RELEASE',version:432"))
+          mobile=stage/'mobile-updates/android-13'
+          release='0.432.1'
+          pinned=mobile/'0.423.457-c27a50ba41f9547a.zip'
+          previous=json.loads((stage/latest_path).read_text())
+          assert previous['version']=='0.423.457' and previous['runtime']=='android-13' and previous['minNativeBuild']==13 and previous['maxNativeBuild']==15
+          assert digest(pinned.read_bytes())==previous['checksum']=='c27a50ba41f9547a88cc9f138868a0622fa88c89e3367201c3e098f741371f37'
+          with tempfile.TemporaryDirectory(dir=root) as tmp:
+              temp=pathlib.Path(tmp)
+              archive=root/'restored.zip'
+              shutil.copyfile(pinned,archive)
+              with zipfile.ZipFile(pinned) as original:
+                  assert len(original.namelist())==len(set(original.namelist()))==343
+                  contents={n:digest(original.read(n)) for n in original.namelist()}
+                  changes={'index.html':release_html(original.read('index.html'),b'native'),
+                           'assets/js/native-update.js':replace_one(original.read('assets/js/native-update.js'),b'0.423.457',release.encode()),
+                           'assets/release.json':replace_one(original.read('assets/release.json'),b'423',b'432')}
+                  for path,data in changes.items():
+                      f=temp/path; f.parent.mkdir(parents=True,exist_ok=True); f.write_bytes(data); f.chmod(0o644)
+                      os.utime(f,(1796220000,1796220000))
+                      contents[path]=digest(data)
+              subprocess.run(['zip','-q','-X','-0',str(archive),*sorted(changes)],cwd=temp,env={**os.environ,'TZ':'UTC'},check=True)
+              with zipfile.ZipFile(archive) as rebuilt:
+                  assert len(rebuilt.namelist())==len(set(rebuilt.namelist()))==343
+                  assert rebuilt.testzip() is None
+                  assert {n:digest(rebuilt.read(n)) for n in rebuilt.namelist()}==contents
+              checksum=digest(archive.read_bytes()); size=archive.stat().st_size
+              assert 0<size<50_000_000
+              filename=release+'-'+checksum[:16]+'.zip'
+              shutil.move(archive,mobile/filename)
+          previous.update(version=release,checksum=checksum,size=size,url='https://pokerten.com/mobile-updates/android-13/'+filename)
+          write_site(latest_path,json.dumps(previous,indent=2).encode()+b'\n')
+          expected['mobile-updates/android-13/'+filename]=checksum
+          with tarfile.open(root/'artifact.tar','w') as tar:
+              tar.add(stage,arcname='.')
+          with tarfile.open(root/'artifact.tar') as tar: assert inspect_tar(tar)==expected
+          print('Restored site checked against previous release.',len(expected),'files.')
+          print('Android',release,size,checksum)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

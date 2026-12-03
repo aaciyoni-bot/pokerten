@@ -1,0 +1,77 @@
+name: Center the desktop poker seats and cards
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-desktop-symmetry-442.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Confirm the active site and the immutable input artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=8266906098
+          api="repos/$GITHUB_REPOSITORY"
+          active=
+          for candidate in $(gh api "$api/deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$candidate/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$candidate; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = "$id"
+          gh api "$api/deployments/$id" | jq -e '.sha == "7bac573715e976051679460a65ef88dddad80e23"' >/dev/null
+          gh api "$api/actions/runs/47187058846" | jq -e '.conclusion == "success" and .head_sha == "7bac573715e976051679460a65ef88dddad80e23" and .path == ".github/workflows/publish-tournament-pot-441.yml"' >/dev/null
+          gh api "$api/actions/artifacts/15765915913" | jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 47187058846 and .digest == "sha256:e9b243e642057657a8f33cc0d733ccc9a189bf2ce592f94af2451c7c559114f4"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47187058846
+          artifact-ids: 15765915913
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/table-layout
+            releases/desktop-symmetry
+          persist-credentials: false
+      - name: Build and check the desktop web release
+        run: |
+          python releases/desktop-symmetry/package442.py "$RUNNER_TEMP/original/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          tar -xOf "$RUNNER_TEMP/artifact.tar" ./index.html > "$RUNNER_TEMP/checked.html"
+          node releases/desktop-symmetry/check.cjs "$RUNNER_TEMP/checked.html"
+          echo "b236d6743ef0bcc9080e98ad1131a9ed7ba704edc512ac6e59da6d108528a805  $RUNNER_TEMP/artifact.tar" | sha256sum --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

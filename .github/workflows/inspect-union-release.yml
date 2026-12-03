@@ -50,7 +50,7 @@ jobs:
           }
           sha = lambda b: hashlib.sha256(b).hexdigest()
           def status(url, token=None, data=None):
-              req = urllib.request.Request(url, data=data, headers={'Content-Type':'application/json'})
+              req = urllib.request.Request(url, data=data, headers={'Content-Type':'application/json'} if data is not None else {})
               if token: req.add_header('Authorization','Bearer '+token)
               try:
                   with urllib.request.urlopen(req, timeout=50) as r:

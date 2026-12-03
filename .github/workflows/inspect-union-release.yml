@@ -1,0 +1,132 @@
+name: Inspect active table and club release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-union-release.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: pokerten-union-inventory
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the current production authentication client
+        run: npm install --prefix "$RUNNER_TEMP/auth-cli" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Inspect deployed function and rules fingerprints
+        shell: python
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/auth-cli/node_modules
+        run: |
+          import concurrent.futures
+          import hashlib
+          import io
+          import json
+          import os
+          import re
+          import subprocess
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import zipfile
+          
+          project = 'projects/pokerten'
+          location = project + '/locations/us-central1'
+          functions_api = 'https://cloudfunctions.googleapis.com/v2/'
+          rules_api = 'https://firebaserules.googleapis.com/v1/'
+          names = {
+              'pkSeat', 'pkAct', 'pkActEurope', 'pkLeave', 'pkDeal', 'pkTick', 'tableAutoDrive', 'pkBotTurn',
+              'pkRit', 'pkReveal', 'pkDiscard', 'pkPickGame', 'pkTableManage', 'pkSeatPreview', 'pkTableCreate',
+              'settlementCycleClose', 'pkClubArchive', 'pkSyncTableLobby', 'pkClubCreate', 'pkClubMember',
+              'pkClubDirectory', 'pkProfile', 'pkJoinClub', 'pkClubSettings', 'pkTournament', 'pkGameHistory',
+              'pkCardTableCreate', 'pkSyncPlayerView', 'pkUnionAdmin', 'pkUnionView', 'pkUnionCash',
+          }
+          sha = lambda b: hashlib.sha256(b).hexdigest()
+          def status(url, token=None, data=None):
+              req = urllib.request.Request(url, data=data, headers={'Content-Type':'application/json'})
+              if token: req.add_header('Authorization','Bearer '+token)
+              try:
+                  with urllib.request.urlopen(req, timeout=50) as r:
+                      return r.status, r.read(80 * 1024 * 1024 + 1)
+              except urllib.error.HTTPError as e:
+                  return e.code, b''
+          def get_json(base, path, data=None):
+              status_code, content = status(base+path, bearer, data)
+              if status_code != 200: raise ValueError('HTTP '+str(status_code))
+              return json.loads(content)
+          def current(fn):
+              return [fn['name'],fn.get('updateTime'),fn.get('state'),fn.get('serviceConfig',{}).get('revision'),fn.get('buildConfig',{}).get('source',{})]
+          def include(file):
+              return bool(re.fullmatch(r'(?:[a-zA-Z][a-zA-Z0-9_.-]*/)*[a-zA-Z][a-zA-Z0-9_.-]*\.(?:js|cjs|mjs|json)',file)) and '/node_modules/' not in '/'+file and 'test' not in file.lower() and not any(x in file.lower() for x in ('serviceaccount','credential','privatekey','secret','firebase-adminsdk','service-account','service_account'))
+          def describe(fn):
+              name = fn['name'].rsplit('/',1)[-1]
+              summary = {'name': name, 'entry':fn.get('buildConfig',{}).get('entryPoint',name), 'runtime':fn.get('buildConfig',{}).get('runtime'), 'state':fn.get('state'), 'revision':fn.get('serviceConfig',{}).get('revision','').rsplit('/',1)[-1], 'updated':fn.get('updateTime')}
+              try:
+                  url = get_json(functions_api,fn['name']+':generateDownloadUrl',b'{}')['downloadUrl']
+                  host = urllib.parse.urlparse(url)
+                  if host.scheme != 'https' or not (host.hostname == 'storage.googleapis.com' or host.hostname.endswith('.storage.googleapis.com')): raise ValueError('Unexpected Google Storage host')
+                  code,data = status(url)
+                  if code != 200 or len(data)>80*1024*1024: raise ValueError('Archive download '+str(code))
+                  with zipfile.ZipFile(io.BytesIO(data)) as arc:
+                      manifest={}
+                      for member in arc.infolist():
+                          path=member.filename.removeprefix('./')
+                          if include(path):
+                              if member.file_size>12*1024*1024 or path in manifest: raise ValueError('Unexpected source archive')
+                              manifest[path]=sha(arc.read(member))
+                  if not manifest: raise ValueError('No source modules found')
+                  if current(fn) != current(get_json(functions_api,fn['name'])): raise ValueError('Production source changed during read')
+                  summary['source_sha256']=sha(json.dumps(manifest,sort_keys=True,separators=(',',':')).encode())
+                  return summary,manifest
+              except (ValueError,OSError,KeyError,zipfile.BadZipFile) as e:
+                  summary['source_status']=str(e) if isinstance(e,ValueError) else type(e).__name__
+                  return summary,{}
+          def rules():
+              release=get_json(rules_api,project+'/releases/cloud.firestore')
+              name=release['rulesetName']
+              if not re.fullmatch(r'projects/pokerten/rulesets/[A-Za-z0-9_-]+',name): raise ValueError('Unexpected ruleset identifier')
+              files=get_json(rules_api,name)['source']['files']
+              print('FIRESTORE_RULES',json.dumps({'id':name.rsplit('/',1)[-1],'updated':release.get('updateTime'),'files':{f['name']:sha(f['content'].encode()) for f in files if re.fullmatch(r'[A-Za-z0-9_./-]+',f['name'])}},sort_keys=True),flush=True)
+              if name != get_json(rules_api,project+'/releases/cloud.firestore')['rulesetName']: raise ValueError('Rules changed during read')
+          
+          def main():
+              global bearer
+              code="require('firebase-tools/lib/auth').getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform']).then(t=>process.stdout.write(t.access_token)).catch(()=>process.exit(1))"
+              proc=subprocess.run(['node','-e',code],capture_output=True)
+              os.environ.pop('FIREBASE_TOKEN',None)
+              if proc.returncode or not proc.stdout: raise SystemExit('Existing Firebase deployment account could not authenticate')
+              bearer=proc.stdout.decode()
+              issues=[]
+              try:rules()
+              except (ValueError,KeyError,OSError) as e:
+                  print('FIRESTORE_RULES_UNAVAILABLE',str(e) if isinstance(e,ValueError) else type(e).__name__,flush=True);issues.append('rules')
+              path=project+'/locations/-/functions?pageSize=1000'
+              items=[]
+              while path:
+                  page=get_json(functions_api,path)
+                  items.extend(page.get('functions',[]))
+                  next_page=page.get('nextPageToken')
+                  path=project+'/locations/-/functions?pageSize=1000&pageToken='+urllib.parse.quote(next_page,safe='') if next_page else None
+              # Only report fingerprints for the release components below.
+              selected=[]
+              for f in items:
+                  name=f['name'].rsplit('/',1)[-1]
+                  if name in names: selected.append(f)
+              if not selected: raise SystemExit('No target functions found')
+              seen=set()
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  for result,manifest in pool.map(describe,selected):
+                      print('FUNCTION',json.dumps(result,sort_keys=True),flush=True)
+                      fingerprint=result.get('source_sha256')
+                      if manifest and fingerprint not in seen:
+                          print('MODULE_HASHES',fingerprint,json.dumps({sha(path.encode())[:16]:d for path,d in manifest.items()},sort_keys=True),flush=True);seen.add(fingerprint)
+                      if not manifest:issues.append(result['name'])
+              if issues:raise SystemExit('Unable to verify: '+', '.join(issues))
+          if __name__=='__main__':main()

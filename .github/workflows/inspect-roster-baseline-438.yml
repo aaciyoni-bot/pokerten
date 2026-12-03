@@ -1,0 +1,126 @@
+name: Inspect single active callable source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-roster-baseline-438.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the existing project metadata client
+        run: npm install --prefix "$RUNNER_TEMP/auth-cli" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Read the current single-service revision and source checksums
+        shell: python
+        env:
+          NODE_PATH: ${{ runner.temp }}/auth-cli/node_modules
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          BINDING_DIGEST: "d796921c2b4fa2a83ea8d2738b84aebc70f6858c372fc27f918dd912508baa32"
+          MODULE_PATH_DIGESTS: "{\"change\":\"b4a5813e1d01836b926ae8833c4b1d2b80a099e758060c39bd04945445ef8119\",\"identity\":\"d9055af6ad19e04423887440e453b615f5c442e5ad590361dd55e256dcb7efa6\",\"binding\":\"a3ebfafd7e7d25b21383fa3496fe211a577be5bb28049ca30ed112560dbb20c9\",\"index\":\"e727e4bdf3657fd1d798edcd6b099d6e092f8573cba266154583a746bba0f346\",\"lock\":\"053150b640a7ce75eff69d1a22cae7f0f94ad64ce9a855db544dda0929316519\"}"
+        run: |
+          """Read-only source and serving identity check. Emit only status and fingerprints."""
+          import hashlib
+          import io
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          import zipfile
+
+          def sha(value):
+              return hashlib.sha256(value).hexdigest()
+
+          def digest(value):
+              return sha(json.dumps(value, sort_keys=True, separators=(',', ':')).encode())
+
+          def check(value, reason):
+              if not value:
+                  raise SystemExit(reason)
+
+          def get(url, auth=None, data=None, allow_missing=False):
+              headers = {'Authorization': 'Bearer ' + auth} if auth else {}
+              if data is not None:
+                  headers['Content-Type'] = 'application/json'
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=60) as response:
+                      blob = response.read(65 * 1024 * 1024)
+                      check(len(blob) < 65 * 1024 * 1024, 'Archive too large')
+                      return blob, response.headers
+              except urllib.error.HTTPError as error:
+                  if allow_missing and error.code == 404:
+                      return None, None
+                  raise SystemExit('Provider read returned HTTP ' + str(error.code)) from None
+              except (ValueError, OSError):
+                  raise SystemExit('Provider read failed') from None
+
+          def read_json(url, token, data=None):
+              blob, _ = get(url, token, data)
+              return json.loads(blob)
+
+          def include(name):
+              low = name.lower()
+              return (re.fullmatch(r'(?:[a-zA-Z][a-zA-Z0-9_.-]*/)*[a-zA-Z][a-zA-Z0-9_.-]*\.(?:js|cjs|mjs|json)',name)
+                      and '/node_modules/' not in '/'+name and 'test' not in low and not any(x in low for x in ('serviceaccount','credential','privatekey','secret','firebase-adminsdk','service-account','service_account')))
+
+          def main():
+              node = "require('firebase-tools/lib/auth').getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform']).then(t=>process.stdout.write(t.access_token)).catch(()=>process.exit(1))"
+              auth = subprocess.run(['node','-e',node],capture_output=True)
+              os.environ.pop('FIREBASE_TOKEN',None)
+              check(auth.returncode == 0 and auth.stdout, 'Provider authorization unavailable')
+              token=auth.stdout.decode()
+              name='godLobbyCounts'
+              api='https://cloudfunctions.googleapis.com/v2/'
+              found=[]
+              for region in ('us-central1','europe-west1'):
+                  ref='projects/pokerten/locations/'+region+'/functions/'+name
+                  value,_=get(api+ref,token,allow_missing=True)
+                  if value is not None:
+                      found.append((region,ref,json.loads(value)))
+              check(len(found)==1,'Expected one serving target')
+              region,ref,fn=found[0]
+              sc=fn['serviceConfig']
+              bc=fn['buildConfig']
+              check(fn['name']==ref and fn['state']=='ACTIVE' and fn['environment']=='GEN_2' and bc['runtime']=='nodejs22' and bc['entryPoint']==name and not fn.get('eventTrigger'),'Target identity differs')
+              check(sc['service'].startswith('projects/pokerten/locations/'+region+'/services/'),'Unexpected service')
+              run=read_json('https://run.googleapis.com/v2/'+sc['service'],token)
+              rev=sc['revision'].rsplit('/',1)[-1]
+              check(run['latestReadyRevision'].rsplit('/',1)[-1]==rev and run['terminalCondition']['state']=='CONDITION_SUCCEEDED','Source revision is not ready')
+              check(sum(x.get('percent',0) for x in run['trafficStatuses'] if x.get('revision','').rsplit('/',1)[-1]==rev or not x.get('revision') and x.get('type')=='TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST')==100,'Traffic is split')
+              bound=any(sha(x.get('key','').encode())==os.environ['BINDING_DIGEST'] for x in sc.get('secretEnvironmentVariables',[]))
+              check(bound,'Expected service binding not present')
+              signed=read_json(api+ref+':generateDownloadUrl',token,b'{}')['downloadUrl']
+              url=urllib.parse.urlparse(signed)
+              check(url.scheme=='https' and (url.hostname=='storage.googleapis.com' or (url.hostname or '').endswith('.storage.googleapis.com')),'Unexpected archive host')
+              data,headers=get(signed)
+              paths=urllib.parse.unquote(url.path.lstrip('/'))
+              if url.hostname=='storage.googleapis.com': bucket,_,obj=paths.partition('/')
+              else: bucket,obj=url.hostname.removesuffix('.storage.googleapis.com'),paths
+              original=bc['source']['storageSource']
+              proof=(bc.get('sourceProvenance') or {}).get('resolvedStorageSource',{})
+              download={'bucket':bucket,'object':obj,'generation':headers.get('x-goog-generation')}
+              versions={str(x['generation']) for x in (original,proof,download) if x and x.get('bucket')==original.get('bucket') and x.get('object')==original.get('object') and x.get('generation')}
+              check(len(versions)==1 and re.fullmatch(r'[1-9][0-9]*',next(iter(versions))),'Immutable source generation unavailable')
+              with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                  info=archive.infolist()
+                  check(len(info)<1000 and len(info)==len(set(x.filename for x in info)) and sum(x.file_size for x in info)<150*1024*1024,'Unexpected source structure')
+                  files={x.filename:sha(archive.read(x)) for x in info}
+              manifest={n.removeprefix('./'):h for n,h in files.items() if include(n.removeprefix('./'))}
+              keys=json.loads(os.environ['MODULE_PATH_DIGESTS'])
+              selected={lab:next((n for n in manifest if sha(n.encode())==fp),None) for lab,fp in keys.items()}
+              check(all(selected.values()),'Expected source module missing')
+              current=read_json(api+ref,token)
+              check(fn['updateTime']==current['updateTime'] and bc['source']==current['buildConfig']['source'] and sc['revision']==current['serviceConfig']['revision'],'Concurrent deployment')
+              print('SCOPED_READ',json.dumps({'revision':rev,'region':region,'updated':fn['updateTime'],'family':digest(manifest),'allMembers':digest(files),'immutable':True,'binding':True,'configDigest':digest({'secrets':sc.get('secretEnvironmentVariables',[]),'labels':fn.get('labels',{})}),'modules':{k:manifest[n] for k,n in selected.items()}},sort_keys=True),flush=True)
+
+          if __name__=='__main__':
+              main()

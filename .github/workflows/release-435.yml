@@ -70,10 +70,15 @@ jobs:
               digest=matches[0]
           approval={'preflight_run_id':review,'approved_plan_sha256':digest}
           deployed=promote(backend,'deploy',{'operation':'deploy',**approval})
-          published=promote(web,'publish',{'backend_run_id':deployed})
+          assert deployed == '47156686017'
+          published='47159562416'
+          live=api('runs/'+published)
+          assert live['path']=='.github/workflows/'+web and live['conclusion']=='success' and live['event']=='workflow_dispatch' and live['head_branch']=='main'
+          assert live['head_sha']=='7081ef50432261d1e0ec9ddac65df4395291637c' and live['head_repository']['full_name']==repo
+          print('Confirmed Pages release',published,flush=True)
           for host in ['pokerten.com','www.pokerten.com']:
               for i in range(40):
-                  request=urllib.request.Request('https://'+host+'/assets/release.json?verify435='+published,headers={'Cache-Control':'no-cache'})
+                  request=urllib.request.Request('https://'+host+'/assets/release.json',headers={'Cache-Control':'no-cache, no-store','Pragma':'no-cache','User-Agent':'pokerten-release-verification/1.0'})
                   try:
                       with urllib.request.urlopen(request,timeout=15) as response:
                           if json.load(response).get('version')==435: break

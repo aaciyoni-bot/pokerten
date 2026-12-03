@@ -1,0 +1,431 @@
+name: Publish verified club badges and activity counts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-club-metrics-437.yml']
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Verify the release or publish after verification
+        type: choice
+        options: [preflight, publish]
+        required: true
+        default: preflight
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Confirm the active site and the immutable input artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=8264032311
+          api="repos/$GITHUB_REPOSITORY"
+          active=
+          for candidate in $(gh api "$api/deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$candidate/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$candidate; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = "$id"
+          gh api "$api/deployments/$id" | jq -e '.sha == "bd71e40415b207e93ce610e13030c30c426c80d2"' >/dev/null
+          gh api "$api/actions/runs/47165001430" | jq -e '.conclusion == "success" and .head_sha == "bd71e40415b207e93ce610e13030c30c426c80d2" and .path == ".github/workflows/publish-round-clubs-436.yml"' >/dev/null
+          gh api "$api/actions/artifacts/15753644563" | jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 47165001430 and .digest == "sha256:2e2fdbbf4b3764c24144152e01de3d713bc15b00cdfd1aad65b13c71537c8531"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47165001430
+          artifact-ids: 15753644563
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - name: Stage the reviewed club-card module and update markers
+        shell: python
+        env:
+          METRICS_SHA: "cc9ae937d1d05056eda4697d3cd34e42762ee5cd500c0f644f514ca206a02fec"
+          REVIEWED_METRICS: "${{ secrets.POKERTEN_CLUB_METRICS_437 }}"
+        run: |
+          """Stage the frontend assets after verifying the current single-module delta."""
+          import base64,gzip,hashlib,json,os,tarfile
+          from pathlib import Path
+          r=Path(os.environ['RUNNER_TEMP']);src=r/'original/artifact.tar';out=r/'site-437'
+          raw=base64.b64decode(os.environ.pop('REVIEWED_METRICS').strip(),validate=True)
+          sha=lambda data:hashlib.sha256(data).hexdigest()
+          if sha(raw)!=os.environ['METRICS_SHA']:raise ValueError('Private update input differs')
+          patch=json.loads(gzip.decompress(raw))['web']
+          def once(body,old,new):
+              if body.count(old)!=1:raise ValueError('Prior web release entry differs')
+              return body.replace(old,new,1)
+          with tarfile.open(src) as t:
+              def read(n):return t.extractfile('./'+n).read()
+              name='assets/js/poker-unions.js';body=read(name)
+              if sha(body)!=patch['before']:raise ValueError('Previous frontend module differs')
+              code=body.decode()
+              for a,b,count in patch['replacements']:
+                  if a==b or code.count(a)!=count:raise ValueError('Unreviewed frontend patch')
+                  code=code.replace(a,b)
+              if sha(code.encode())!=patch['after']:raise ValueError('Unexpected new frontend digest')
+              html=once(read('index.html'),b'<meta name="app-version" content="436">',b'<meta name="app-version" content="437">')
+              html=once(html,b'assets/js/app-update.js?v=436',b'assets/js/app-update.js?v=437')
+              html=once(html,b'assets/js/poker-unions.js?v=435',b'assets/js/poker-unions.js?v=437')
+              worker=once(read('sw.js'),b'pokerten-shell-v436',b'pokerten-shell-v437')
+              worker=once(worker,b"type:'POKERTEN_RELEASE',version:436",b"type:'POKERTEN_RELEASE',version:437")
+              release=once(read('assets/release.json'),b'"version": 436',b'"version": 437')
+              for path,data in {name:code.encode(),'index.html':html,'sw.js':worker,'assets/release.json':release}.items():
+                  dest=out/path;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(data)
+      - name: Rebuild the Android application content
+        shell: python
+        env:
+          CLUB_METRICS_JS_SHA256: "0d4cc7812f0cad58807a298a1bbd44d92f22ee827935ba81caee941518036344"
+        run: |
+          """Update Android 436's club metrics, preserving its native shell and updater."""
+          import hashlib
+          import io
+          import json
+          import os
+          import tarfile
+          import zipfile
+          from pathlib import Path
+          
+          channel = 'mobile-updates/android-13'
+          origin = 'https://pokerten.com/' + channel + '/'
+          old_version = '0.436.1'
+          new_version = '0.437.1'
+          old_sha = 'aaa898996c4e5cdc465146325aaf3a99493cc62dc344f4c35c7ed3a5a0aadec8'
+          old_size = 24557381
+          scope = {'index.html', 'assets/js/native-update.js', 'assets/js/poker-unions.js','assets/release.json'}
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          def replace_once(data, prior, after):
+              require(data.count(prior) == 1, 'Unexpected source marker')
+              return data.replace(prior, after, 1)
+          def output_url(version, digest):
+              return origin + version + '-' + digest[:16] + '.zip'
+          def pack(runner):
+              source=runner/'original/artifact.tar'
+              web=runner/'site-437'
+              destination=runner/'android-ota'/channel
+              with tarfile.open(source) as archive:
+                  def original(path):
+                      return archive.extractfile('./'+path).read()
+                  manifest=json.loads(original(channel+'/latest.json'))
+                  require(manifest == {'version':old_version,'runtime':'android-13','minNativeBuild':13,
+                      'maxNativeBuild':15,'checksum':old_sha,'size':old_size,'url':output_url(old_version,old_sha)},
+                      'Unexpected Android channel baseline')
+                  old=original(channel+'/'+manifest['url'].rsplit('/',1)[-1])
+                  require(len(old)==old_size and sha(old)==old_sha,'Unexpected prior native ZIP')
+                  old_web_js=original('assets/js/poker-unions.js')
+              club_js=(web/'assets/js/poker-unions.js').read_bytes()
+              require(sha(club_js)==os.environ['CLUB_METRICS_JS_SHA256'] and club_js!=old_web_js,'Unexpected club metrics input')
+              require((web/'assets/release.json').read_bytes().strip() and json.loads((web/'assets/release.json').read_bytes())=={'version':437},'Wrong web release')
+              web_html=(web/'index.html').read_bytes()
+              require(web_html.count(b'assets/js/poker-unions.js?v=437')==1 and web_html.count(b'<meta name="app-version" content="437">')==1,'Unexpected web markers')
+              with zipfile.ZipFile(io.BytesIO(old)) as z:
+                  names=z.namelist()
+                  require(len(names)==len(set(names)) and scope.issubset(names) and z.read('assets/js/poker-unions.js')==old_web_js,'Previous native club module differs')
+                  html=z.read('index.html')
+                  for before,after in [(b'<meta name="app-version" content="436">',b'<meta name="app-version" content="437">'),
+                          (b'assets/js/native-update.js?v=436',b'assets/js/native-update.js?v=437'),
+                          (b'assets/js/poker-unions.js?v=435',b'assets/js/poker-unions.js?v=437')]:
+                      html=replace_once(html,before,after)
+                  files={'index.html':html,'assets/release.json':(web/'assets/release.json').read_bytes(),'assets/js/poker-unions.js':club_js,
+                          'assets/js/native-update.js':replace_once(z.read('assets/js/native-update.js'),old_version.encode(),new_version.encode())}
+                  require(set(files)==scope and all(z.read(n)!=p for n,p in files.items()),'Update extends beyond release and club metrics')
+                  buf=io.BytesIO()
+                  with zipfile.ZipFile(buf,'w',compression=zipfile.ZIP_STORED) as out:
+                      for name in sorted(names):
+                          info=zipfile.ZipInfo(name,(1980,1,1,0,0,0))
+                          info.create_system=3
+                          info.external_attr=((0o40755<<16)|0x10) if name.endswith('/') else (0o100644<<16)
+                          out.writestr(info,files[name] if name in files else z.read(name))
+                  packed=buf.getvalue()
+                  with zipfile.ZipFile(io.BytesIO(packed)) as checked:
+                      require(len(checked.namelist())==len(names) and set(checked.namelist())==set(names) and checked.testzip() is None,'Invalid output archive')
+                      for name in names:
+                          require(checked.read(name)==(files[name] if name in files else z.read(name)),'Unexpected output file '+name)
+              digest=sha(packed)
+              require(len(packed)<=50_000_000,'Native updater size limit')
+              new_manifest={**manifest,'version':new_version,'size':len(packed),'checksum':digest,'url':output_url(new_version,digest)}
+              destination.mkdir(parents=True,exist_ok=True)
+              require(not list(destination.iterdir()),'Refusing to overwrite prior outputs')
+              (destination/new_manifest['url'].rsplit('/',1)[-1]).write_bytes(packed)
+              (destination/'latest.json').write_text(json.dumps(new_manifest,indent=2)+'\n')
+              print('Android OTA '+new_version+' '+digest+' bytes='+str(len(packed)))
+          if __name__=='__main__':
+              pack(Path(os.environ['RUNNER_TEMP']))
+      - name: Verify every published asset
+        shell: python
+        env:
+          BEFORE_FILES: "{\"assets/js/poker-unions.js\":\"63370fd5d9a1c532cbddd33565b2b00afe00cb533d7495f20c678bf00ac186a2\",\"assets/release.json\":\"7bf6e82d7e6edf643c9108aaa54c8aeb3d0507e84773ccf5e1964574ce0181e7\",\"index.html\":\"7eea7d9be329d7be811ee185b4e21365a4720acd1cd766cfabc9086d45ab55ac\",\"mobile-updates/android-13/latest.json\":\"6b6df12cc2078f0c0de3abfecab0151b5800d6ad2b1a02e96d740a8750ff10e6\",\"sw.js\":\"207b2632eb35a9881fbb72891928f19edc823db6bd8d384979f5f14950ef945d\"}"
+          AFTER_FILES: "{\"assets/js/poker-unions.js\":\"0d4cc7812f0cad58807a298a1bbd44d92f22ee827935ba81caee941518036344\",\"assets/release.json\":\"4b7325c371eec8b33b757d594d57d72a7b48095fec9c4edee372018636e04379\",\"index.html\":\"3197043ada5ac21da5563c97b85f944a8b32a851507afd5a14bb130c718bd1c3\",\"mobile-updates/android-13/0.437.1-3c8ce58ca94fc064.zip\":\"3c8ce58ca94fc0646bbc6f2f7574c173497b62c71e9661aaffa39ff88055d0eb\",\"mobile-updates/android-13/latest.json\":\"28a527100b8f556b9360431814f4b3928213909bdbaee96b42c39b719523ecc2\",\"sw.js\":\"717c196642a0bd61a38fbe47636f858ce5c597b71163f0ef3ceaa3acdfdc5a0e\"}"
+          TARGET_INVENTORY: "4c050f60d3307a4cf0c3408e97e75d8377eae32d61911cdae20869eae2b7b121"
+          TARGET_TAR: "ca19e2bbddeda7d74c01c80cb0a7012aff1629984738be4096745ac0c068c584"
+        run: |
+          """Apply the reviewed web and native update to the complete prior Pages archive."""
+          import copy
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import tarfile
+          
+          root=Path(os.environ['RUNNER_TEMP'])
+          source=root/'original/artifact.tar'
+          output=root/'artifact.tar'
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          def file_hash(path):
+              with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def require(condition,description):
+              if not condition:raise ValueError(description)
+          def contents(archive,member):
+              with archive.extractfile(member) as f:return f.read()
+          def read_inventory(archive):
+              inventory={}
+              for m in archive:
+                  name=m.name.removeprefix('./')
+                  require(m.isfile() or m.isdir(),'Unexpected artifact entry type')
+                  if m.isdir():continue
+                  require(name not in inventory,'Duplicate artifact member')
+                  inventory[name]=sha(contents(archive,m))
+              return inventory
+          def inventory_hash(data):
+              return sha(json.dumps(data,sort_keys=True,separators=(',',':')).encode())
+          prior='aaa6d739e3bda6bc49fc9790689d5d08023a69b21921d6b7f7630daff9225d9c'
+          require(file_hash(source)==prior,'The reviewed 436 deployment no longer matches')
+          expected_before=json.loads(os.environ['BEFORE_FILES'])
+          expected_after=json.loads(os.environ['AFTER_FILES'])
+          require(set(expected_before)<set(expected_after),'Expected a new Android OTA resource')
+          ota_dir='mobile-updates/android-13/'
+          ota_zip=next((n for n in expected_after if n.startswith(ota_dir+'0.437.1-') and n.endswith('.zip')),None)
+          require(ota_zip and ota_dir+'latest.json' in expected_before,'Missing OTA assets')
+          sources={}
+          for name,new in expected_after.items():
+              require(not name.startswith('/') and '..' not in Path(name).parts,'Unsafe file path')
+              data=((root/'android-ota' if name.startswith(ota_dir) else root/'site-437')/name).read_bytes()
+              require(sha(data)==new,'Prepared path differs from reviewed output: '+name)
+              sources[name]=data
+          manifest=json.loads(sources[ota_dir+'latest.json'])
+          require(manifest['version']=='0.437.1' and manifest['runtime']=='android-13','Android OTA version or runtime differs')
+          require(manifest['checksum']==sha(sources[ota_zip]) and manifest['url'].split('/')[-1]==ota_zip.rsplit('/',1)[-1],'Android target archive differs from manifest')
+          require(json.loads(sources['assets/release.json'])=={'version':437},'Site release marker differs')
+          require(b'<meta name="app-version" content="437">' in sources['index.html'] and b'assets/js/app-update.js?v=437' in sources['index.html'],'Web app updater differs')
+          with tarfile.open(source) as old,tarfile.open(output,'w') as new:
+              before=read_inventory(old)
+              require(len(before)==405 and inventory_hash(before)=='e3d37fd6f26c75709d7d548f7d7a0615d568f7c79aecd31761ca9319f5287f4d','Prior full file inventory differs')
+              require(set(before)&set(sources)==set(expected_before),'Unexpected additional/replaced paths')
+              require(all(before.get(n)==h for n,h in expected_before.items()),'A prior file changed')
+              for member in old.getmembers():
+                  name=member.name.removeprefix('./')
+                  if not member.isfile():new.addfile(member);continue
+                  data=sources[name] if name in sources else contents(old,member)
+                  entry=copy.copy(member);entry.pax_headers=member.pax_headers.copy();entry.size=len(data)
+                  if 'size' in entry.pax_headers:entry.pax_headers['size']=str(entry.size)
+                  new.addfile(entry,io.BytesIO(data))
+              for name in sorted(set(sources)-set(before)):
+                  data=sources[name];entry=tarfile.TarInfo('./'+name)
+                  entry.size=len(data);entry.mode=0o644;entry.mtime=int(old.getmember('./index.html').mtime)
+                  new.addfile(entry,io.BytesIO(data))
+              desired={**before,**expected_after}
+          with tarfile.open(output) as verify:
+              require(read_inventory(verify)==desired,'The complete target does not match the approved site')
+          results={'TARGET_INVENTORY':inventory_hash(desired),'TARGET_TAR':file_hash(output)}
+          for k,v in results.items():
+              if os.environ.get(k):require(os.environ[k]==v,'Mismatch '+k)
+              print(k,v)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  backend:
+    needs: prepare
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: pokerten-production-firebase-release
+      cancel-in-progress: false
+    permissions: {}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the existing project metadata client
+        run: npm install --prefix "$RUNNER_TEMP/auth-cli" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Prepare the verified single-callable operation
+        shell: bash
+        run: |
+          cat >"$RUNNER_TEMP/metrics-437.py" <<'PY_OPERATIONS'
+          """Check and publish a single reviewed read-only callable; only its source field may change."""
+          import base64,hashlib,hmac,io,json,os
+          from pathlib import Path
+          import subprocess,sys,tempfile,urllib.error,urllib.request,zipfile
+          from weakref import finalize
+          R=Path(os.environ['RUNNER_TEMP'])
+          H=lambda data:hashlib.sha256(data).hexdigest()
+          C=lambda obj:json.dumps(obj,sort_keys=True,separators=(',',':')).encode()
+          def require(cond,msg):
+              if not cond:raise ValueError(msg)
+          def read_private():
+              raw=base64.b64decode(os.environ.pop('REVIEWED_METRICS').strip(),validate=True)
+              require(H(raw)==os.environ['METRICS_SHA'],'Input differs from reviewed change')
+              import gzip
+              packet=json.loads(gzip.decompress(raw))
+              source=base64.b64decode(''.join(os.environ.pop('PRIOR_TOOLS_'+str(i)).strip() for i in (1,2)),validate=True)
+              require(H(source)=='abcc1a8b5e71cc27824e29bef9bf05eec37214471e219c1efd4e8d2bce81388a','Existing release tools differ')
+              helper=json.loads(gzip.decompress(source))['scripts']['existing.py']
+              require(H(helper.encode())=='31bce82b8ce833a4448724b3b8eff5cd6179a3b2694f437f8d7bacd7dd412e1a','Release helper changed')
+              folder=R/'metrics-437-checks';folder.mkdir(exist_ok=True);(folder/'existing.py').write_text(helper)
+              sys.path.insert(0,str(folder))
+              return packet,hashlib.sha256(b'POKERTEN-437-SINGLE-CALLABLE-V1\0'+raw).digest()
+          P,KEY=read_private()
+          import existing as E
+          NAME='pkUnionView';REGION='us-central1';REF='projects/pokerten/locations/'+REGION+'/functions/'+NAME
+          LABEL='2d52fc0472f534d2460dc1541ba8e1f7331b5825bea7b555'
+          FILES={'pokerClubCounters.js','pokerUnion.js'}
+          require(set(P['backend'])==FILES,'Unexpected callable source edit')
+          baseline=P['manifest']
+          candidate={**baseline,**{n:p['after'] for n,p in P['backend'].items()}}
+          for n,p in P['backend'].items():require(p['before']==baseline[n],'Incorrect before hash')
+          plan_id=H(C(P['backend']))
+          family=H(C(baseline));updated_family=H(C(candidate))
+          item={'region':REGION,'familyPlans':{family:plan_id},'extra':[]}
+          spec={'targets':{NAME:item},'plans':{plan_id:P['backend']},'added':{}}
+          receipt=R/'metrics-inspection'/'previous-source.bin'
+          def crypt(data,decrypt=False):
+              args=['openssl','enc','-aes-256-cbc','-pbkdf2','-iter','210000','-pass','env:KEY437']
+              if decrypt:
+                  require(hmac.compare_digest(hmac.digest(KEY,data[32:],'sha256'),data[:32]),'Original source receipt integrity failure')
+                  data=data[32:];args.append('-d')
+              else:args.append('-salt')
+              out=subprocess.run(args,input=data,capture_output=True,check=True,env={'PATH':os.environ['PATH'],'KEY437':KEY.hex()}).stdout
+              return out if decrypt else hmac.digest(KEY,out,'sha256')+out
+          def service(fn):
+              require(fn['name']==REF and fn['environment']=='GEN_2' and fn['buildConfig']['entryPoint']==NAME and fn['buildConfig']['runtime']=='nodejs22','Callable identity or runtime differs')
+              require(fn['labels'].get('firebase-functions-codebase')=='club-unions' and fn['labels'].get('pokerten-union-release')==LABEL,'Function is owned by a different release')
+              require(not fn.get('eventTrigger'),'Expected a callable service')
+              return E.serving(fn)
+          def unrelated():
+              import urllib.parse
+              fields='nextPageToken,unreachable,functions(name,updateTime,serviceConfig/revision)'
+              url=E.GC+'projects/pokerten/locations/-/functions?pageSize=1000&fields='+urllib.parse.quote(fields,safe=',()/')
+              rows={};cursor=''
+              while True:
+                  result=E.get(url+('&pageToken='+urllib.parse.quote(cursor,safe='') if cursor else ''))
+                  require(not result.get('unreachable'),'Project function inventory incomplete')
+                  for f in result.get('functions',[]):
+                      if f['name']!=REF:rows[f['name']]=[f['updateTime'],f.get('serviceConfig',{}).get('revision')]
+                  cursor=result.get('nextPageToken')
+                  if not cursor:break
+              require(len(rows)>=32,'Too few project functions found')
+              return H(C(rows))
+          def exercise(work):
+              testdir=work/'test';testdir.mkdir(exist_ok=True)
+              (testdir/'pokerUnionBotCounts.test.js').write_text(P['test']);(testdir/'unionFixture.cjs').write_text(P['fixture'])
+              env={k:os.environ[k] for k in ['PATH','HOME','LANG','HTTP_PROXY','HTTPS_PROXY','NO_PROXY','http_proxy','https_proxy','no_proxy'] if k in os.environ}
+              install=subprocess.run(['npm','ci','--ignore-scripts','--no-audit','--no-fund','--silent'],cwd=work,env=env,capture_output=True,timeout=240)
+              require(install.returncode==0,'Pinned callable test dependencies could not be installed')
+              env['PK_UNION_TEST_SOURCE']=str(work)
+              probe=subprocess.run(['node','--test','--test-reporter=tap','--test-name-pattern','newly affiliated member and master','test/pokerUnionBotCounts.test.js'],cwd=work,env=env,capture_output=True,timeout=90)
+              require(probe.returncode==0 and b'# pass 1' in probe.stdout and b'# fail 0' in probe.stdout,'Authenticated card regression failed on candidate source')
+          def inspect():
+              fn=E.get(E.GC+REF);rev=service(fn);other=unrelated()
+              original=E.source(REF)
+              possible={family:'before',updated_family:'after'}
+              state=E.select_plan({'familyPlans':possible},original)
+              print('Inspected callable revision',rev,'state',state,flush=True)
+              with tempfile.TemporaryDirectory() as t:
+                  work=Path(t)
+                  if state=='before':
+                      packed,record=E.stage_function(NAME,spec,work)
+                      require(E.select_plan({'familyPlans':{updated_family:'ok'}},packed)=='ok','Built unreviewed source')
+                      require(record['oldManifest']==H(C(E.inventory(original))),'Concurrent original source change')
+                  else:
+                      packed,fp=E.build(original,{}, {}, [],work)
+                      record={'name':NAME,'ref':REF,'newManifest':fp}
+                  exercise(work)
+              require(E.liveid(fn)==E.liveid(E.get(E.GC+REF)),'Concurrent deployment detected')
+              envelope={'input':os.environ['METRICS_SHA'],'state':state,'record':record,'untouched':other}
+              receipt.parent.mkdir(exist_ok=True);receipt.write_bytes(crypt(C(envelope)))
+              print('Verified source, original rollback generation when applicable, and synthetic 97/11/12 cards comparison')
+          def publish():
+              read=json.loads(crypt(receipt.read_bytes(),True))
+              require(read['input']==os.environ['METRICS_SHA'] and read['record']['ref']==REF,'Inspection belongs to a different release')
+              require(unrelated()==read['untouched'],'An unrelated service changed before update')
+              service(E.get(E.GC+REF))
+              if read['state']=='before':E.change_one(read['record'],spec)
+              E.verify_one(read['record'])
+              service(E.get(E.GC+REF))
+              require(unrelated()==read['untouched'],'An unrelated function changed during release')
+              E.select_plan({'familyPlans':{updated_family:'ok'}},E.source(REF))
+              endpoint='https://us-central1-pokerten.cloudfunctions.net/pkUnionView'
+              try:
+                  urllib.request.urlopen(urllib.request.Request(endpoint,data=b'{"data":{"op":"cards","clubIds":[]}}',headers={'Content-Type':'application/json'}),timeout=20)
+                  raise ValueError('Unexpected anonymous access to card metrics')
+              except urllib.error.HTTPError as err:
+                  require(err.code==401 and json.loads(err.read()).get('error',{}).get('status')=='UNAUTHENTICATED','Unexpected callable authentication response')
+              print('Verified live callable source and authentication; all sibling revisions identical.',flush=True)
+          phase=os.environ['PHASE']
+          if phase=='inspect':inspect()
+          elif phase=='publish':publish()
+          else:raise ValueError('Unsupported stage')
+          PY_OPERATIONS
+      - name: Inspect the live archive and exercise both club roles
+        env:
+          METRICS_SHA: "cc9ae937d1d05056eda4697d3cd34e42762ee5cd500c0f644f514ca206a02fec"
+          REVIEWED_METRICS: "${{ secrets.POKERTEN_CLUB_METRICS_437 }}"
+          PRIOR_TOOLS_1: "${{ secrets.POKERTEN_UNION_BACKEND_435_1 }}"
+          PRIOR_TOOLS_2: "${{ secrets.POKERTEN_UNION_BACKEND_435_2 }}"
+          FIREBASE_TOKEN: "${{ secrets.FIREBASE_TOKEN }}"
+          NODE_PATH: "${{ runner.temp }}/auth-cli/node_modules"
+          PHASE: "inspect"
+        run: python "$RUNNER_TEMP/metrics-437.py"
+      - name: Retain authenticated original source metadata for scoped recovery
+        uses: actions/upload-artifact@v4
+        with:
+          name: original-callable-receipt
+          path: ${{ runner.temp }}/metrics-inspection/previous-source.bin
+          retention-days: 30
+          if-no-files-found: error
+      - name: Update and verify only the reviewed club-view source
+        if: github.event_name == 'push' || inputs.operation == 'publish'
+        env:
+          METRICS_SHA: "cc9ae937d1d05056eda4697d3cd34e42762ee5cd500c0f644f514ca206a02fec"
+          REVIEWED_METRICS: "${{ secrets.POKERTEN_CLUB_METRICS_437 }}"
+          PRIOR_TOOLS_1: "${{ secrets.POKERTEN_UNION_BACKEND_435_1 }}"
+          PRIOR_TOOLS_2: "${{ secrets.POKERTEN_UNION_BACKEND_435_2 }}"
+          FIREBASE_TOKEN: "${{ secrets.FIREBASE_TOKEN }}"
+          NODE_PATH: "${{ runner.temp }}/auth-cli/node_modules"
+          PHASE: "publish"
+        run: python "$RUNNER_TEMP/metrics-437.py"
+  deploy:
+    needs: [prepare, backend]
+    if: github.event_name == 'push' || inputs.operation == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

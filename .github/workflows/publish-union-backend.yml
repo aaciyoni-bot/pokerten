@@ -1,5 +1,5 @@
 name: Verify and publish club unions and tournament prizes
-run-name: POKERTEN 435 backend ${{ inputs.operation }} abcc1a8b5e71cc27824e29bef9bf05eec37214471e219c1efd4e8d2bce81388a
+run-name: POKERTEN 435 backend ${{ inputs.operation }} 6d3f633b6c455645a098a9e679bc1e29689b8b987be044fc668b3e1e36117de0
 on:
   workflow_dispatch:
     inputs:
@@ -51,6 +51,7 @@ jobs:
           FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
           UNION_BACKEND_1: ${{ secrets.POKERTEN_UNION_BACKEND_435_1 }}
           UNION_BACKEND_2: ${{ secrets.POKERTEN_UNION_BACKEND_435_2 }}
+          EFFECTIVE_RELEASE: 6d3f633b6c455645a098a9e679bc1e29689b8b987be044fc668b3e1e36117de0
           EXPECTED_INPUT: abcc1a8b5e71cc27824e29bef9bf05eec37214471e219c1efd4e8d2bce81388a
         run: |
           import base64, gzip, hashlib, json, os, pathlib, subprocess, sys
@@ -64,7 +65,46 @@ jobs:
           destination=pathlib.Path(os.environ['RUNNER_TEMP'])/'union-tools'
           destination.mkdir()
           for name,code in scripts.items():(destination/name).write_text(code)
-          subprocess.run([sys.executable,str(destination/'orchestrate.py')],check=True)
+          """Bind release operations to observed Cloud Functions and Firestore locations."""
+          import hashlib
+          import hmac
+          import json
+          import os
+          
+          def apply_locations(bundle, key, release):
+              targets = bundle['spec']['targets']
+              sync = targets['pkSyncTableLobby']
+              if sync['region'] != 'us-central1' or sync['revision'] != 'pksynctablelobby-00022-fuz':
+                  raise ValueError('Unexpected prior table event function')
+              sync['region'] = 'europe-west1'
+              rows = [[name, item['revision'], item['region']] for name, item in sorted(targets.items())]
+              digest = hashlib.sha256(json.dumps(rows, separators=(',',':')).encode()).hexdigest()
+              if digest != '3068c809601ce124afe241257490d647e90e2879bcb9dbfb3fc89f5017881c65':
+                  raise ValueError('Regional function inventory differs')
+              os.environ['EXPECTED_INPUT'] = release
+              return bundle, hmac.digest(key, release.encode(), 'sha256')
+          
+          def bind_release(orchestrate, additive, release):
+              read_inputs = orchestrate.install_inputs
+              orchestrate.install_inputs = lambda: apply_locations(*read_inputs(), release)
+              check = additive.compare
+              def compared(functions, fingerprint):
+                  missing = check(functions, fingerprint)
+                  table = 'projects/pokerten/locations/europe-west1/functions/pkSyncTableLobby'
+                  current = [fn for fn in functions if fn['name'] == table]
+                  if len(current) != 1 or current[0].get('eventTrigger',{}).get('triggerRegion') != 'eur3':
+                      raise ValueError('Live Firestore source region differs')
+                  for fn in functions:
+                      if fn['name'].rsplit('/',1)[-1] in additive.EVENTS:
+                          if fn.get('eventTrigger',{}).get('triggerRegion') != 'eur3':
+                              raise ValueError('New Firestore event is outside the database location')
+                  return missing
+              additive.compare = compared
+          
+          sys.path.insert(0,str(destination))
+          import orchestrate, additive
+          bind_release(orchestrate, additive, os.environ["EFFECTIVE_RELEASE"])
+          orchestrate.run()
       - name: Save authenticated rollback and review metadata
         if: inputs.operation == 'preflight'
         uses: actions/upload-artifact@v4

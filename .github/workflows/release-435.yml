@@ -20,7 +20,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          import json, os, time, urllib.parse, urllib.request
+          import json, os, re, subprocess, time, urllib.parse, urllib.request
           repo = os.environ['GITHUB_REPOSITORY']
           root = 'https://api.github.com/repos/' + repo + '/actions/'
           expected = '6d3f633b6c455645a098a9e679bc1e29689b8b987be044fc668b3e1e36117de0'
@@ -39,12 +39,12 @@ jobs:
           baseline = api('runs/'+review)
           def title(stage):
               return 'POKERTEN 435 backend '+stage+' '+expected
-          assert baseline['path']=='.github/workflows/'+backend and baseline['conclusion']=='success' and baseline['display_title']==title('preflight') and baseline['head_branch']=='main'
+          assert baseline['path']=='.github/workflows/'+backend and baseline['conclusion']=='success' and baseline['head_branch']=='main'
           def promote(workflow,stage,inputs):
               def current():
                   query=urllib.parse.urlencode({'event':'workflow_dispatch','branch':'main','per_page':30})
                   rows=api('workflows/'+workflow+'/runs?'+query)['workflow_runs']
-                  return next((r for r in rows if r['created_at']>=baseline['created_at'] and (r['display_title']==title(stage) if workflow==backend else r['head_sha']==os.environ['GITHUB_SHA'])),None)
+                  return next((r for r in rows if r['created_at']>=baseline['created_at'] and (r['conclusion']!='failure' or r['head_sha']==os.environ['GITHUB_SHA']) and (r['display_title']==title(stage) if workflow==backend else r['head_sha']==os.environ['GITHUB_SHA'])),None)
               run=current()
               if run is None:
                   api('workflows/'+workflow+'/dispatches',{'ref':'main','inputs':inputs})
@@ -60,6 +60,14 @@ jobs:
               print(stage,run['conclusion'],flush=True)
               if run['conclusion']!='success': raise RuntimeError(stage+' did not succeed')
               return str(run['id'])
+          if baseline['display_title'] != title('preflight'):
+              review=promote(backend,'preflight',{'operation':'preflight'})
+              readback=api('runs/'+review)
+              assert readback['display_title']==title('preflight') and readback['conclusion']=='success'
+              logs=subprocess.run(['gh','run','view',review,'--repo',repo,'--log'],capture_output=True,check=True,text=True).stdout
+              matches=re.findall(r'APPROVED_PLAN_SHA256 ([0-9a-f]{64})\s*$',logs,re.M)
+              if len(matches)!=1: raise RuntimeError('No unique review receipt in successful preflight')
+              digest=matches[0]
           approval={'preflight_run_id':review,'approved_plan_sha256':digest}
           deployed=promote(backend,'deploy',{'operation':'deploy',**approval})
           published=promote(web,'publish',{'backend_run_id':deployed})

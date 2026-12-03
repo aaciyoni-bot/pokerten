@@ -1,0 +1,76 @@
+name: Publish tournament chip scale and central pot presentation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-tournament-chips-440.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Confirm the active site and the immutable input artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=8265662258
+          api="repos/$GITHUB_REPOSITORY"
+          active=
+          for candidate in $(gh api "$api/deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$candidate/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$candidate; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = "$id"
+          gh api "$api/deployments/$id" | jq -e '.sha == "495a0ceaac88dc4ec3d8835bfa7cf307047232b9"' >/dev/null
+          gh api "$api/actions/runs/47177580334" | jq -e '.conclusion == "success" and .head_sha == "495a0ceaac88dc4ec3d8835bfa7cf307047232b9" and .path == ".github/workflows/publish-portrait-layout-439.yml"' >/dev/null
+          gh api "$api/actions/artifacts/15761581853" | jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 47177580334 and .digest == "sha256:200f830b7ea2e75f6e47b899bf802394f85a6c9b3e56815d32e34a6b4db1b8ad"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47177580334
+          artifact-ids: 15761581853
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/table-layout
+            releases/tournament-chips
+          persist-credentials: false
+      - name: Rebuild and check both clients
+        run: |
+          node --test releases/tournament-chips/values.test.cjs
+          python releases/tournament-chips/package440.py "$RUNNER_TEMP/original/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          echo "978967f5a9a3f7dfa9b4a005ebebecf22ed3d40594e5886e90bc0183c541a7a8  $RUNNER_TEMP/artifact.tar" | sha256sum --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

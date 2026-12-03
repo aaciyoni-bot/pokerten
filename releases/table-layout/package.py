@@ -12,40 +12,40 @@ from patch import apply, once
 
 BASE_TAR = 'ddb1df473ea5760ec477e7f3b99d73f5e6099fdbae7d3ddd8aeef942c8e0a03d'
 CHANNEL = 'mobile-updates/android-13/'
-VERSION = 439
-OLD_NATIVE = '0.437.1'
-NEW_NATIVE = f'0.{VERSION}.1'
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-def release_html(data, native):
-    html = apply(data.decode())
-    html = once(html, '<meta name="app-version" content="437">', f'<meta name="app-version" content="{VERSION}">')
+def release_html(data, native, version, previous, web_script, patch):
+    html = patch(data.decode())
+    html = once(html, f'<meta name="app-version" content="{previous}">', f'<meta name="app-version" content="{version}">')
     if native:
-        html = once(html, 'native-update.js?v=437', f'native-update.js?v={VERSION}')
+        html = once(html, f'native-update.js?v={previous}', f'native-update.js?v={version}')
     else:
-        html = once(html, 'app-update.js?v=437.1', f'app-update.js?v={VERSION}')
+        html = once(html, web_script, f'app-update.js?v={version}')
     return html.encode()
 
-def build(source, destination):
+def build(source, destination, *, version=439, previous=437, base_tar=BASE_TAR,
+          web_script='app-update.js?v=437.1', patch=apply):
+    old_native = f'0.{previous}.1'
+    new_native = f'0.{version}.1'
     with source.open('rb') as stream:
-        if hashlib.file_digest(stream, 'sha256').hexdigest() != BASE_TAR:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != base_tar:
             raise ValueError('Published base changed')
     with tarfile.open(source) as site:
         def read(name):
             return site.extractfile('./'+name).read()
-        version = once(read('assets/release.json').decode(), '"version": 437', f'"version": {VERSION}').encode()
+        release = once(read('assets/release.json').decode(), f'"version": {previous}', f'"version": {version}').encode()
         manifest = json.loads(read(CHANNEL+'latest.json'))
         old_zip = read(CHANNEL+manifest['url'].split('/')[-1])
-        if manifest['version'] != OLD_NATIVE or sha(old_zip) != manifest['checksum']:
+        if manifest['version'] != old_native or sha(old_zip) != manifest['checksum']:
             raise ValueError('Published Android package changed')
         target = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(old_zip)) as old, zipfile.ZipFile(target, 'w') as new:
             changes = {
-                'index.html': release_html(old.read('index.html'), True),
-                'assets/release.json': version,
-                'assets/js/native-update.js': once(old.read('assets/js/native-update.js').decode(), OLD_NATIVE, NEW_NATIVE).encode()
+                'index.html': release_html(old.read('index.html'), True, version, previous, web_script, patch),
+                'assets/release.json': release,
+                'assets/js/native-update.js': once(old.read('assets/js/native-update.js').decode(), old_native, new_native).encode()
             }
             for entry in old.infolist():
                 new.writestr(copy.copy(entry), changes[entry.filename] if entry.filename in changes else old.read(entry))
@@ -53,13 +53,13 @@ def build(source, destination):
         with zipfile.ZipFile(target) as archive:
             if archive.testzip() or len(data) > 50000000:
                 raise ValueError('Invalid Android package')
-        name = CHANNEL+NEW_NATIVE+'-'+sha(data)[:16]+'.zip'
-        manifest.update(version=NEW_NATIVE, checksum=sha(data), size=len(data), url='https://pokerten.com/'+name)
-        worker = once(read('sw.js').decode(), 'pokerten-shell-v437', f'pokerten-shell-v{VERSION}')
-        worker = once(worker, "type:'POKERTEN_RELEASE',version:437", f"type:'POKERTEN_RELEASE',version:{VERSION}")
+        name = CHANNEL+new_native+'-'+sha(data)[:16]+'.zip'
+        manifest.update(version=new_native, checksum=sha(data), size=len(data), url='https://pokerten.com/'+name)
+        worker = once(read('sw.js').decode(), f'pokerten-shell-v{previous}', f'pokerten-shell-v{version}')
+        worker = once(worker, f"type:'POKERTEN_RELEASE',version:{previous}", f"type:'POKERTEN_RELEASE',version:{version}")
         updates = {
-            'index.html': release_html(read('index.html'), False),
-            'assets/release.json': version,
+            'index.html': release_html(read('index.html'), False, version, previous, web_script, patch),
+            'assets/release.json': release,
             'sw.js': worker.encode(),
             CHANNEL+'latest.json': (json.dumps(manifest, indent=2)+'\n').encode()
         }
@@ -83,6 +83,6 @@ def build(source, destination):
             entry.mode = 0o644
             entry.mtime = site.getmember('./index.html').mtime
             new.addfile(entry,io.BytesIO(data))
-    print(f'Built website {VERSION} and Android {NEW_NATIVE}.')
+    print(f'Built website {version} and Android {new_native}.')
 if __name__ == '__main__':
     build(Path(sys.argv[1]), Path(sys.argv[2]))

@@ -1,0 +1,101 @@
+name: Refresh the website service worker with its release number
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-versioned-worker-437.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Confirm the active site and the immutable input artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=8264509955
+          api="repos/$GITHUB_REPOSITORY"
+          active=
+          for candidate in $(gh api "$api/deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$candidate/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$candidate; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = "$id"
+          gh api "$api/deployments/$id" | jq -e '.sha == "8a7ab49ccb062c6cbd7a3f7866dc313e5c6dbb9b"' >/dev/null
+          gh api "$api/actions/runs/47168401103" | jq -e '.conclusion == "success" and .head_sha == "8a7ab49ccb062c6cbd7a3f7866dc313e5c6dbb9b" and .path == ".github/workflows/publish-club-metrics-437.yml"' >/dev/null
+          gh api "$api/actions/artifacts/15755639471" | jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 47168401103 and .digest == "sha256:c2726e06fa24ee5accdde662b852a9015867d143066154f3c1e64b38755ef475"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47168401103
+          artifact-ids: 15755639471
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - name: Rebuild the two website update entry points
+        shell: python
+        env:
+          TARGET_TAR: ddb1df473ea5760ec477e7f3b99d73f5e6099fdbae7d3ddd8aeef942c8e0a03d
+        run: |
+          """Bind the website's worker registration URL to its release number."""
+          import copy,hashlib,io,os,tarfile
+          from pathlib import Path
+          r=Path(os.environ['RUNNER_TEMP']);src=r/'original/artifact.tar';dst=r/'artifact.tar'
+          def H(b):return hashlib.sha256(b).hexdigest()
+          def FH(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def check(ok,msg):
+              if not ok:raise ValueError(msg)
+          check(FH(src)=='ca19e2bbddeda7d74c01c80cb0a7012aff1629984738be4096745ac0c068c584','Review original 437 artifact')
+          edits={
+          'index.html': ('3197043ada5ac21da5563c97b85f944a8b32a851507afd5a14bb130c718bd1c3',b'assets/js/app-update.js?v=437"',b'assets/js/app-update.js?v=437.1"'),
+          'assets/js/app-update.js':('83f48f636f61056edb2bccdf2d4c6d92b1b3d8bc16108cc91f680bfca46d890e',b"navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})",b"navigator.serviceWorker.register('./sw.js?v='+String(current),{updateViaCache:'none'})")}
+          inventory={};modified=set()
+          with tarfile.open(src) as previous,tarfile.open(dst,'w') as out:
+              for original in previous:
+                  name=original.name.removeprefix('./')
+                  check(original.isfile() or original.isdir(),'Unexpected archive member')
+                  if original.isdir():out.addfile(original);continue
+                  check(name not in inventory,'Duplicate site path')
+                  body=previous.extractfile(original).read();member=copy.copy(original)
+                  if name in edits:
+                      expected,old,new=edits[name];check(H(body)==expected and body.count(old)==1,'File hash/anchor changed')
+                      body=body.replace(old,new);member.size=len(body);member.pax_headers=original.pax_headers.copy()
+                      if 'size' in member.pax_headers:member.pax_headers['size']=str(member.size)
+                      modified.add(name)
+                  inventory[name]=H(body);out.addfile(member,io.BytesIO(body))
+          check(modified==set(edits) and len(inventory)==406,'Incomplete web-only update')
+          with tarfile.open(dst) as actual:
+              check({m.name.removeprefix('./'):H(actual.extractfile(m).read()) for m in actual if m.isfile()}==inventory,'Complete artifact differs')
+          print(FH(dst))
+          if os.environ.get('TARGET_TAR'):check(FH(dst)==os.environ['TARGET_TAR'],'Reviewed artifact differs')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

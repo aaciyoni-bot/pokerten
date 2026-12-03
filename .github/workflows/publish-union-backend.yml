@@ -1,0 +1,75 @@
+name: Verify and publish club unions and tournament prizes
+run-name: POKERTEN 435 backend ${{ inputs.operation }} f3e1ff35bb77f27b444cadafbffdff7039d10b9265c500f14b8b3d692173d6c3
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Release stage
+        type: choice
+        options: [preflight, deploy, verify, activate, disable, rollback]
+        default: preflight
+        required: true
+      preflight_run_id:
+        description: Successful preflight workflow run (required after preflight)
+        type: string
+        required: false
+      approved_plan_sha256:
+        description: SHA256 printed by the approved preflight (required after preflight)
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: pokerten-production-firebase-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: read
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install existing Firebase release client
+        run: npm install --prefix "$RUNNER_TEMP/auth-cli" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Retrieve the protected prior review receipt
+        if: inputs.operation != 'preflight'
+        uses: actions/download-artifact@v4
+        with:
+          name: union-review
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.preflight_run_id }}
+          path: ${{ runner.temp }}/union-review
+      - name: Execute the selected reviewed release stage
+        shell: python
+        env:
+          OPERATION: ${{ inputs.operation }}
+          APPROVED_PLAN: ${{ inputs.approved_plan_sha256 }}
+          NODE_PATH: ${{ runner.temp }}/auth-cli/node_modules
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          UNION_BACKEND_1: ${{ secrets.POKERTEN_UNION_BACKEND_435_1 }}
+          UNION_BACKEND_2: ${{ secrets.POKERTEN_UNION_BACKEND_435_2 }}
+          EXPECTED_INPUT: f3e1ff35bb77f27b444cadafbffdff7039d10b9265c500f14b8b3d692173d6c3
+        run: |
+          import base64, gzip, hashlib, json, os, pathlib, subprocess, sys
+          key=os.environ['EXPECTED_INPUT']
+          encoded=''.join(os.environ.get('UNION_BACKEND_'+str(i),'').strip() for i in range(1,8))
+          blob=base64.b64decode(encoded,validate=True)
+          if hashlib.sha256(blob).hexdigest()!=key: raise ValueError('Private input checksum differs')
+          scripts=json.loads(gzip.decompress(blob))['scripts']
+          allow={'existing.py','additive.py','rules_activation.py','orchestrate.py','apply_report_store.py','report-probe.cjs','unionFixture.cjs'}
+          if set(scripts)!=allow: raise ValueError('Unreviewed entry point')
+          destination=pathlib.Path(os.environ['RUNNER_TEMP'])/'union-tools'
+          destination.mkdir()
+          for name,code in scripts.items():(destination/name).write_text(code)
+          subprocess.run([sys.executable,str(destination/'orchestrate.py')],check=True)
+      - name: Save authenticated rollback and review metadata
+        if: inputs.operation == 'preflight'
+        uses: actions/upload-artifact@v4
+        with:
+          name: union-review
+          path: ${{ runner.temp }}/union-review/approval.bin
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,155 @@
+name: Publish club unions and tournament prizes
+on:
+  workflow_dispatch:
+    inputs:
+      backend_run_id:
+        type: string
+        description: Successful release 435 backend deploy or verify run ID
+        required: true
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      deployments: read
+      actions: read
+    steps:
+      - name: Require the matching verified backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKEND_RUN_ID: ${{ inputs.backend_run_id }}
+          EXPECTED_BACKEND_INPUT: f3e1ff35bb77f27b444cadafbffdff7039d10b9265c500f14b8b3d692173d6c3
+        run: |
+          set -euo pipefail
+          [[ "$BACKEND_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BACKEND_RUN_ID" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" --arg pin "$EXPECTED_BACKEND_INPUT" '
+              .conclusion == "success" and .event == "workflow_dispatch" and .head_branch == "main"
+              and .head_repository.full_name == $repo
+              and .path == ".github/workflows/publish-union-backend.yml"
+              and (.display_title == ("POKERTEN 435 backend deploy " + $pin)
+                or .display_title == ("POKERTEN 435 backend verify " + $pin))' >/dev/null
+      - name: Require the reviewed active deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/$id/statuses" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$id; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = 8241547072
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46995382563
+          artifact-ids: 15667423118
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - name: Build and verify the complete site inventory
+        shell: python
+        env:
+          UNION_WEB_1: ${{ secrets.POKERTEN_UNION_WEB_435_1 }}
+          UNION_WEB_2: ${{ secrets.POKERTEN_UNION_WEB_435_2 }}
+          EXPECTED_PAYLOAD: 1ff2e377a64ae2459cc3b01a2c12f3858a11ff485d9f3c802430efaa1111679b
+          EXPECTED_FILES: c0afca1b66fc6415469b0208eb40330458cf22469fc757d07ce0a85f5bcd7f76
+          EXPECTED_TAR: 49390d47833540fff73fbff1665fb630ef24036f7346eeec5ba2917c73451af4
+        run: |
+          import base64, copy, gzip, hashlib, io, json, os, pathlib, tarfile
+          
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          source=root/'original/artifact.tar'
+          target=root/'artifact.tar'
+          expected_inputs=('index.html','assets/release.json','sw.js','assets/js/poker-settlement-ui.js')
+          new_modules=('assets/js/poker-unions.js','assets/js/poker-union-tables.js','assets/js/union-reports.js','assets/css/poker-unions.css','assets/js/tournament-prizes.js','assets/css/tournament-prizes.css')
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          def file_sha(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def json_sha(obj):return sha(json.dumps(obj,sort_keys=True,separators=(',',':')).encode())
+          def require(check,description):
+              if not check: raise ValueError(description)
+          def content(tar,member):
+              with tar.extractfile(member) as f:return f.read()
+          
+          require(file_sha(source)=='9949b559f3da29325a1e5c8b7cd25fb5d4c1438a349284e8b7206faa6022e2dd','Original Pages tar differs')
+          encoded=''.join(os.environ.pop('UNION_WEB_'+str(i),'').strip() for i in range(1,5))
+          data=base64.b64decode(encoded,validate=True)
+          require(sha(data)==os.environ['EXPECTED_PAYLOAD'],'Reviewed frontend input changed')
+          spec=json.loads(gzip.decompress(data))
+          require(set(spec)==set((*expected_inputs,*new_modules)),'Unexpected changed or missing paths')
+          with tarfile.open(source) as previous,tarfile.open(target,'w') as output:
+              baseline={}
+              desired={}
+              for member in previous:
+                  path=member.name.removeprefix('./')
+                  require(member.isfile() or member.isdir(),'Unexpected Pages tar entry')
+                  if member.isdir():
+                      output.addfile(member);continue
+                  require(path not in baseline,'Duplicate baseline file')
+                  raw=content(previous,member)
+                  baseline[path]=sha(raw)
+                  if path in spec:
+                      require(path in expected_inputs,'A new module would overwrite an existing module')
+                      before,after,edits=spec[path]
+                      require(before==baseline[path],'Previous file digest mismatch')
+                      chunks=[];last=0
+                      for pos,length,insert in edits:
+                          require(last<=pos<=pos+length<=len(raw),'Invalid edition bounds')
+                          chunks.extend((raw[last:pos],base64.b64decode(insert,validate=True)));last=pos+length
+                      raw=b''.join(chunks)+raw[last:]
+                      require(sha(raw)==after,'Changed file digest mismatch')
+                  desired[path]=sha(raw)
+                  meta=copy.copy(member)
+                  meta.size=len(raw);meta.pax_headers=member.pax_headers.copy()
+                  if 'size' in meta.pax_headers:meta.pax_headers['size']=str(meta.size)
+                  output.addfile(meta,io.BytesIO(raw))
+              require(len(baseline)==397 and json_sha(baseline)=='93c6d16c18957abdb58375b34263aad4537291120e4dcb9e573720b990cd878c','Original site inventory changed')
+              previous_index=previous.getmember('./index.html')
+              for name in sorted(new_modules):
+                  require(name not in baseline,'Existing file would be shadowed')
+                  released=base64.b64decode(spec[name][1],validate=True)
+                  require(sha(released)==spec[name][0],'New module digest mismatch')
+                  meta=tarfile.TarInfo('./'+name)
+                  meta.mode=0o644;meta.size=len(released);meta.mtime=int(previous_index.mtime)
+                  output.addfile(meta,io.BytesIO(released))
+                  desired[name]=sha(released)
+          with tarfile.open(target) as check:
+              actual={m.name.removeprefix('./'):sha(content(check,m)) for m in check if m.isfile()}
+              require(actual==desired,'Publication differs from staged files')
+              release=json.loads(content(check,check.getmember('./assets/release.json')))
+              require(release=={'version':435},'Unexpected publication version')
+              html=content(check,check.getmember('./index.html'))
+              require(b'<meta name="app-version" content="435">' in html and b'assets/js/app-update.js?v=435' in html,'Client release markers are missing')
+              require(all(p.encode() in html for p in new_modules),'One or more UI modules have no normal entry point')
+          for name in ('EXPECTED_FILES','EXPECTED_TAR'):
+              actual=json_sha(desired) if name=='EXPECTED_FILES' else file_sha(target)
+              if os.environ.get(name):require(actual==os.environ[name],name+' differs')
+              print(name,actual,flush=True)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

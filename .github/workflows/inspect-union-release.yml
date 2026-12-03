@@ -38,7 +38,6 @@ jobs:
           import zipfile
           
           project = 'projects/pokerten'
-          location = project + '/locations/us-central1'
           functions_api = 'https://cloudfunctions.googleapis.com/v2/'
           rules_api = 'https://firebaserules.googleapis.com/v1/'
           names = {
@@ -68,10 +67,29 @@ jobs:
               return [fn['name'],fn.get('updateTime'),fn.get('state'),fn.get('serviceConfig',{}).get('revision'),fn.get('buildConfig',{}).get('source',{})]
           def include(file):
               return bool(re.fullmatch(r'(?:[a-zA-Z][a-zA-Z0-9_.-]*/)*[a-zA-Z][a-zA-Z0-9_.-]*\.(?:js|cjs|mjs|json)',file)) and '/node_modules/' not in '/'+file and 'test' not in file.lower() and not any(x in file.lower() for x in ('serviceaccount','credential','privatekey','secret','firebase-adminsdk','service-account','service_account'))
+          def location_of(name, resource):
+              match=re.fullmatch(r'projects/(?:pokerten|861274065626)/locations/([a-z0-9-]+)/'+resource+r'/[a-zA-Z0-9_-]+',name)
+              if not match:raise ValueError('Unexpected regional resource')
+              return match[1]
+          def live_region(fn):
+              name=fn['name'].rsplit('/',1)[-1]
+              region=location_of(fn['name'],'functions')
+              service=fn.get('serviceConfig',{}).get('service','')
+              service_region=location_of(service,'services')
+              live=get_json('https://run.googleapis.com/v2/',service+'?fields=name,latestReadyRevision')
+              run_region=location_of(live.get('name',''),'services')
+              if not (region==service_region==run_region):raise ValueError('Cloud Run service and function location mismatch')
+              data={'name':name,'region':region,'runRegion':run_region,'runRevision':live.get('latestReadyRevision','').rsplit('/',1)[-1]}
+              event=fn.get('eventTrigger',{})
+              if event.get('triggerRegion'):data['triggerRegion']=event['triggerRegion']
+              if event.get('eventType'):data['eventType']=event['eventType']
+              print('SERVING_LOCATION',json.dumps(data,sort_keys=True),flush=True)
+              return data
           def describe(fn):
               name = fn['name'].rsplit('/',1)[-1]
               summary = {'name': name, 'entry':fn.get('buildConfig',{}).get('entryPoint',name), 'runtime':fn.get('buildConfig',{}).get('runtime'), 'state':fn.get('state'), 'revision':fn.get('serviceConfig',{}).get('revision','').rsplit('/',1)[-1], 'updated':fn.get('updateTime')}
               try:
+                  summary.update(live_region(fn))
                   url = get_json(functions_api,fn['name']+':generateDownloadUrl',b'{}')['downloadUrl']
                   host = urllib.parse.urlparse(url)
                   if host.scheme != 'https' or not (host.hostname == 'storage.googleapis.com' or host.hostname.endswith('.storage.googleapis.com')): raise ValueError('Unexpected Google Storage host')
@@ -107,6 +125,8 @@ jobs:
               if proc.returncode or not proc.stdout: raise SystemExit('Existing Firebase deployment account could not authenticate')
               bearer=proc.stdout.decode()
               issues=[]
+              database=get_json('https://firestore.googleapis.com/v1/',project+'/databases/(default)?fields=name,locationId')
+              print('FIRESTORE_DATABASE_LOCATION',json.dumps({'database':'(default)','location':database['locationId']},sort_keys=True),flush=True)
               try:rules()
               except (ValueError,KeyError,OSError) as e:
                   print('FIRESTORE_RULES_UNAVAILABLE',str(e) if isinstance(e,ValueError) else type(e).__name__,flush=True);issues.append('rules')

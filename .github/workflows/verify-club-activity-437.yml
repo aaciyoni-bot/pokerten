@@ -1,0 +1,101 @@
+name: Verify released union activity without publishing player data
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-club-activity-437.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'aaciyoni-bot/pokerten' && github.ref == 'refs/heads/main'
+    timeout-minutes: 3
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Permit only the successfully released backend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/aaciyoni-bot/pokerten/actions/runs/47168401103 | jq -e '.head_sha == "8a7ab49ccb062c6cbd7a3f7866dc313e5c6dbb9b" and .path == ".github/workflows/publish-club-metrics-437.yml" and .head_branch == "main" and .event == "push"' >/dev/null
+          gh api repos/aaciyoni-bot/pokerten/actions/jobs/144474960378 | jq -e '.run_id == 47168401103 and .name == "backend" and .status == "completed" and .conclusion == "success"' >/dev/null
+  verify:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the project's existing Google authorization client
+        run: npm install --prefix "$RUNNER_TEMP/union-check-auth" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Compare the scoped cards using a Firestore read-only transaction
+        shell: python
+        env:
+          NODE_PATH: ${{ runner.temp }}/union-check-auth/node_modules
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          PT437_LIVE_UNION_PROOF_1: ${{ secrets.PT437_LIVE_UNION_PROOF_1 }}
+        run: |
+          import os,subprocess,sys
+          helper="require('firebase-tools/lib/auth').getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform']).then(t=>process.stdout.write(t.access_token)).catch(()=>process.exit(1))"
+          auth=subprocess.run(['node','-e',helper],env={k:os.environ[k] for k in ['PATH','HOME','NODE_PATH','FIREBASE_TOKEN']},stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=40)
+          os.environ.pop('FIREBASE_TOKEN',None)
+          if auth.returncode!=0 or not auth.stdout or any(x in auth.stdout for x in [b' ',b'\n',b'\r']):
+              print('{"verified":false,"providerAuthorizationUnavailable":true}');sys.exit(2)
+          os.environ['UNION_API_BEARER']=auth.stdout.decode('ascii')
+          """Read-only provider proof for exactly the released club-activity callable. No deploy or data writes."""
+          import base64,gzip,hashlib,io,json,os,pathlib,subprocess,sys,tempfile,urllib.request,urllib.parse,zipfile
+          SHA=lambda b:hashlib.sha256(b).hexdigest()
+          PINNED={'pokerUnion.js': '5822df65e9ec2ff0a4b8924afee350238f13bd8208e0ec556d6b7840a2717119', 'pokerClubCounters.js': '4b92064264f89b11ef53d53173e0533341c6fc226cfacd8bc3036aea2c2fb362', 'package.json': 'f7a95a441a6fc37ae2ffe4151cc2af2e791f6f9715b19eeeb3d939f225c7be4f', 'package-lock.json': '69f833f4fa2feeb3f9656fc3e604dbf480afed376fa914a91b914e42c480941a'}
+          PROOF='34437492505d85860f0f737c5059247b1d87c5ed8bbb92aca0336f302db61462';SCRIPT='d3e32801ca34c7446596e1ff16a5740cee250440c2542ff98fa730476d4a35fe'
+          PROJECT='pokerten'
+          REGION='us-central1';FN='pkUnionView'
+          FUNCTION=f'projects/{PROJECT}/locations/{REGION}/functions/{FN}'
+          API='https://cloudfunctions.googleapis.com/v2/'
+          RUN='https://run.googleapis.com/v2/'
+          def check(ok):
+              if not ok:raise ValueError('proof condition')
+          def main():
+              packet=base64.b64decode(os.environ.pop('PT437_LIVE_UNION_PROOF_1').strip(),validate=True)
+              check(SHA(packet)==PROOF)
+              p=json.loads(gzip.decompress(packet));check(p['schema']==1 and SHA(p['verification'].encode())==SCRIPT and len(p['targets'])==2)
+              def request(url,method='GET'):
+                  check(url.startswith(API+FUNCTION) or url.startswith(RUN+'projects/'+PROJECT+'/locations/'+REGION+'/services/'))
+                  req=urllib.request.Request(url,method=method,headers={'Authorization':'Bearer '+os.environ['UNION_API_BEARER'],'Content-Type':'application/json'},data=None if method=='GET' else b'{}')
+                  with urllib.request.urlopen(req,timeout=20) as resp:return json.load(resp)
+              def active():
+                  fn=request(API+FUNCTION)
+                  check(fn.get('name')==FUNCTION and fn.get('state')=='ACTIVE' and fn.get('environment')=='GEN_2' and fn['buildConfig']['entryPoint']==FN)
+                  rev=fn['serviceConfig']['revision'].split('/')[-1]
+                  svc=request(RUN+fn['serviceConfig']['service']);check(svc['terminalCondition']['state']=='CONDITION_SUCCEEDED' and svc['latestReadyRevision'].split('/')[-1]==rev)
+                  check(sum(i.get('percent',0) for i in svc['trafficStatuses'] if i.get('revision','').split('/')[-1]==rev or (not i.get('revision') and i.get('type')=='TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST'))==100)
+                  return rev,fn['updateTime']
+              head=active();link=request(API+FUNCTION+':generateDownloadUrl','POST')['downloadUrl']
+              host=urllib.parse.urlparse(link);check(host.scheme=='https' and (host.hostname=='storage.googleapis.com' or host.hostname.endswith('.storage.googleapis.com')))
+              with urllib.request.urlopen(link,timeout=30) as r:archive=r.read(64*1024*1024+1)
+              check(len(archive)<=64*1024*1024)
+              with tempfile.TemporaryDirectory() as d, zipfile.ZipFile(io.BytesIO(archive)) as z:
+                  dest=pathlib.Path(d)
+                  for name,pin in PINNED.items():
+                      matches=[i for i in z.infolist() if pathlib.PurePosixPath(i.filename).name==name];check(len(matches)==1 and matches[0].file_size<=4*1024*1024)
+                      raw=z.read(matches[0]);check(SHA(raw)==pin)
+                      (dest/name).write_bytes(raw)
+                  check(active()==head)
+                  clean={k:os.environ[k] for k in ['PATH','HOME','LANG','HTTP_PROXY','HTTPS_PROXY','NO_PROXY'] if k in os.environ}
+                  # Ignore all lifecycle hooks and never expose provider auth to package installation.
+                  subprocess.run(['npm','ci','--ignore-scripts','--omit=dev','--no-audit','--no-fund'],cwd=d,env=clean,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=240)
+                  (dest/'proof.cjs').write_text(p['verification'])
+                  env={**clean,'PT_FUNCTIONS_DIR':d,'PT_VERIFY_CLUBS':json.dumps(p['targets']),'UNION_API_BEARER':os.environ['UNION_API_BEARER']}
+                  r=subprocess.run(['node','proof.cjs'],cwd=d,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=180)
+                  x=json.loads(r.stdout);check(isinstance(x,dict) and x and all(type(v) is bool for v in x.values()))
+                  allowed={'verified','invalidTarget','targetNotResolved','unmatchedAffiliations','approvedMembershipNotVerified','registryOrRosterUnavailable','targetNotProvided','readUnavailable','approvedMembersInBoth','sameActiveUnion','sameOpen','samePlaying','sameTotal','nonzeroOpen','validPoolTotals'}
+                  check(set(x)<=allowed and active()==head)
+                  return x
+          try:
+              result=main()
+          except Exception:
+              result={'verified':False,'providerEvidenceUnavailable':True}
+          print(json.dumps(result,sort_keys=True))
+          if not result.get('verified'):sys.exit(2)

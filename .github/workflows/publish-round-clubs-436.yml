@@ -1,0 +1,334 @@
+name: Publish the rounded club carousel and Android update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-round-clubs-436.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      deployments: read
+    steps:
+      - name: Confirm the active site and the immutable input artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=8263314213
+          api="repos/$GITHUB_REPOSITORY"
+          active=
+          for candidate in $(gh api "$api/deployments?environment=github-pages&per_page=20" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$candidate/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in
+              inactive|failure|error) continue ;;
+              success) active=$candidate; break ;;
+              *) exit 1 ;;
+            esac
+          done
+          test "$active" = "$id"
+          gh api "$api/deployments/$id" | jq -e '.sha == "7081ef50432261d1e0ec9ddac65df4395291637c"' >/dev/null
+          gh api "$api/actions/runs/47159562416" | jq -e '.conclusion == "success" and .head_sha == "7081ef50432261d1e0ec9ddac65df4395291637c" and .path == ".github/workflows/publish-union-site.yml"' >/dev/null
+          gh api "$api/actions/artifacts/15753650518" | jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 47159562416 and .digest == "sha256:d932091794c0841b31c882e3644abe56c535dc6020f0c379b31017f25a8508a1"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47159562416
+          artifact-ids: 15753650518
+          merge-multiple: true
+          path: ${{ runner.temp }}/original
+      - name: Prepare the web carousel and refresh markers
+        shell: python
+        env:
+          CAROUSEL_CSS: |
+            /* Real club cards occupy the same glass face as the existing Create club card. */
+            body.poker-theme #root .blue-club-stage .pu-picker-card{
+              position:relative;width:100%;height:100%;box-sizing:border-box;
+              display:grid;grid-template-columns:minmax(0,73%);grid-template-rows:none;grid-auto-rows:max-content;
+              justify-content:center;align-content:center;justify-items:center;align-items:center;gap:4px;padding:4% 0;
+              border:0;border-radius:50%;box-shadow:none;overflow:visible;
+              background:transparent url("../brand/club-glass-v333.webp") center/contain no-repeat;
+            }
+            body.poker-theme #root .blue-club-stage .pu-picker-art{
+              display:contents;
+            }
+            body.poker-theme #root .blue-club-stage .pu-picker-art>img,
+            body.poker-theme #root .blue-club-stage .pu-picker-monogram{
+              display:grid;grid-row:1;place-items:center;box-sizing:border-box;width:60px;height:60px;
+              padding:3px;border-radius:10px;background:#080d13;object-fit:contain;
+            }
+            body.poker-theme #root .blue-club-stage .pu-picker-identity{grid-row:2;width:100%;text-align:center;gap:2px}
+            body.poker-theme #root .blue-club-stage .pu-picker-identity>strong{
+              color:#f5f9ff;font:800 clamp(19px,5.55vw,23px)/1.05 system-ui,sans-serif;
+              display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;
+              letter-spacing:-.025em;text-shadow:0 1px 3px #0009;
+            }
+            body.poker-theme #root .blue-club-stage .pu-picker-identity>span{color:#a7c8de;font-size:11px}
+            body.poker-theme #root .blue-club-stage .pu-counts{grid-row:3;width:100%;text-align:center;}
+            body.poker-theme #root .blue-club-stage .pu-live-counts{
+              display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:2px 8px;
+              padding:2px 0 0;border:0;border-radius:0;background:none;
+            }
+            body.poker-theme #root .blue-club-stage .pu-stat{
+              display:flex;flex-direction:row;align-items:center;gap:3px;padding:0;border:0;
+            }
+            body.poker-theme #root .blue-club-stage .pu-stat-value{gap:3px}
+            body.poker-theme #root .blue-club-stage .pu-stat-value b{font:750 13px/1.1 system-ui,sans-serif}
+            body.poker-theme #root .blue-club-stage .pu-stat-value .pu-mark{width:12px;height:12px}
+            body.poker-theme #root .blue-club-stage .pu-stat-label{font:600 10px/1.2 system-ui,sans-serif;color:#d7e4ef}
+            body.poker-theme #root .blue-club-stage .pu-total{padding-top:4px;line-height:1.15;color:#b5c5d2}
+            body.poker-theme #root .blue-club-stage .pu-picker-art .pu-corner-badge{
+              position:static;grid-row:4;transform:none;
+              border-radius:20px;padding:2px 7px;line-height:1.15;
+            }
+          CAROUSEL_CSS_SHA: "a7f93d6ecbcbf669d2cbf38c957a21433a6b9a54eb51d747eee4ff8024e5e838"
+        run: |
+          """Prepare only the new carousel CSS, its entry point and PWA release markers."""
+          import hashlib
+          import os
+          from pathlib import Path
+          import tarfile
+          
+          root=Path(os.environ['RUNNER_TEMP'])
+          src=root/'original/artifact.tar'
+          destination=root/'site-436'
+          css_name='assets/css/club-carousel-orbs.css'
+          css=os.environ['CAROUSEL_CSS'].encode()
+          if hashlib.sha256(css).hexdigest()!=os.environ['CAROUSEL_CSS_SHA']:raise ValueError('Stylesheet input differs')
+          def once(data,left,right):
+              if data.count(left)!=1:raise ValueError('Current release marker or stylesheet entry differs')
+              return data.replace(left,right,1)
+          with tarfile.open(src) as tar:
+              def read(path):return tar.extractfile('./'+path).read()
+              html=once(read('index.html'),b'<meta name="app-version" content="435">',b'<meta name="app-version" content="436">')
+              html=once(html,b'assets/js/app-update.js?v=435',b'assets/js/app-update.js?v=436')
+              previous=b'<link rel="stylesheet" href="assets/css/poker-unions.css?v=435">'
+              html=once(html,previous,previous+b'<link rel="stylesheet" href="assets/css/club-carousel-orbs.css?v=436">')
+              worker=once(read('sw.js'),b'pokerten-shell-v435',b'pokerten-shell-v436')
+              worker=once(worker,b"type:'POKERTEN_RELEASE',version:435",b"type:'POKERTEN_RELEASE',version:436")
+              version=once(read('assets/release.json'),b'"version": 435',b'"version": 436')
+              files={'index.html':html,'sw.js':worker,'assets/release.json':version,css_name:css}
+              if not tar.getmember('./assets/brand/club-glass-v333.webp').isfile():
+                  raise ValueError('The referenced carousel artwork is missing')
+              for name,raw in files.items():
+                  target=destination/name
+                  target.parent.mkdir(exist_ok=True,parents=True)
+                  target.write_bytes(raw)
+      - name: Rebuild the Android update from the prior deployment
+        shell: python
+        env:
+          OTA_RECIPE: "{\"oldIndex\":\"95e9ebd236b586e22bac9f9ef93f8454f6c7478226090911176dd3fed9bca4a3\",\"webIndex\":\"7eea7d9be329d7be811ee185b4e21365a4720acd1cd766cfabc9086d45ab55ac\",\"newIndex\":\"77017a15d26ede34c4e27bcc348121f7eb82ea534f3a36fcc9f486ef849ce0db\",\"oldUpdater\":\"8f49c33f51833491a30fe8e84e3d22e9a6b4f56a4b0f36bf5291979c62715b6d\",\"newUpdater\":\"c5e3caf1742f14715d68e2a560dacc316a1ddace241dad50646fde2cd5fcf739\",\"assets\":{\"assets/css/club-carousel-orbs.css\":\"a7f93d6ecbcbf669d2cbf38c957a21433a6b9a54eb51d747eee4ff8024e5e838\",\"assets/css/poker-unions.css\":\"03194121a9165719ba01b4db05d6800ddbad502d632b485094d85d0afd4ca5f8\",\"assets/css/tournament-prizes.css\":\"7483273901c6d7c6d575db60106fb50a725fc818c017e57ef07cdbc68ea0c769\",\"assets/js/poker-settlement-ui.js\":\"4fde9129f8dd82bb4657843161666957a77785d0fdf17667aece3da9c580c9b8\",\"assets/js/poker-union-tables.js\":\"c076b0977ebeb91592ebff151b185f22ecd4d35032d203482a5df46e65b0aed6\",\"assets/js/poker-unions.js\":\"63370fd5d9a1c532cbddd33565b2b00afe00cb533d7495f20c678bf00ac186a2\",\"assets/js/tournament-prizes.js\":\"67180f42cc06eaf3ddb11482ecc345eb43f3c9bc70e63e02d1ca1c308416eee7\",\"assets/js/union-reports.js\":\"2bcd777a8c7a402806c2d9db336e58be19feb39e2086eb7625f4a0a5841323f5\",\"assets/release.json\":\"7bf6e82d7e6edf643c9108aaa54c8aeb3d0507e84773ccf5e1964574ce0181e7\"},\"ranges\":[[0,0,290],[1,238,71],[0,361,21],[1,327,19],[0,401,94759],[1,100601,361],[0,95215,132],[1,101094,67],[0,95414,186],[1,101347,189],[0,95664,5859],[1,107395,85],[0,101554,8],[1,107488,161],[0,101562,7839],[1,115488,375],[0,109614,167296],[1,284065,207],[0,277086,180],[1,284452,67],[0,277299,3225],[1,287219,337],[0,280524,575],[1,288131,1075],[0,281099,3441],[1,292647,259],[0,284645,13288],[1,305734,104],[0,298009,160],[1,305998,174],[0,298273,1079],[1,307251,108],[0,299432,6645],[1,314004,442],[0,306445,1442],[1,315888,186],[0,307887,929],[1,317003,158],[0,308909,39166],[1,356303,168],[0,348229,7811],[1,364282,166],[0,356144,3359],[0,360169,2650],[1,370457,438],[0,362819,4875],[1,375770,315],[0,367837,12485],[1,388570,260],[0,380513,173],[1,389003,273],[0,380851,801],[1,390077,319],[0,381863,105],[1,390501,566],[0,382310,673],[0,383183,649],[1,392389,116],[0,383832,693],[1,393198,526],[0,384931,673],[1,394397,322],[0,385727,9281],[0,395025,60],[0,395721,16451],[1,420340,158],[0,414502,27181],[1,447679,74],[0,441823,1585],[1,449338,136],[0,443662,142],[1,449616,184],[0,443804,7715],[1,457515,91],[0,451519,3341],[1,460947,70],[0,454904,3121],[1,464138,93],[0,458092,14917],[1,479148,791],[0,473634,15933],[1,495872,112],[0,489652,430],[1,496414,132],[0,490187,1651],[1,498197,553],[0,492198,2986],[1,501736,605],[0,495410,8361],[1,510702,117],[0,503861,4058],[1,514877,106],[0,507998,438],[1,515421,136],[0,508545,54506],[0,563826,13113],[1,583176,160],[0,577116,53],[1,583389,83],[0,577255,1959],[1,585431,306],[0,579337,20146],[1,605883,74],[0,599531,2792],[1,608749,210],[0,602507,20243],[1,629202,454],[0,623109,5070],[1,634726,169],[0,628179,1253],[1,636148,70],[0,629432,1318],[1,637536,467],[0,631067,1122],[1,639125,390],[0,632189,911],[1,640426,312],[0,633153,31604],[1,672342,46],[0,664757,239],[1,672627,131],[0,664996,1199],[1,673957,56],[0,666250,1106],[1,675119,105],[0,667442,5648],[1,680872,341],[0,673422,1753],[1,682966,412],[0,675617,108],[1,683486,170],[0,675808,3733],[1,687389,86],[0,679626,59],[1,687534,66],[0,679750,2687],[1,690287,94],[0,682530,41],[1,690422,105],[0,682675,4002],[1,694574,135],[0,686677,436],[1,695145,237],[0,687276,521],[1,695903,53],[0,687830,1799],[1,697755,99],[0,689629,6329],[1,704183,103],[0,695958,658],[1,704944,89],[0,696704,359],[1,705392,93],[0,697063,24],[1,705509,134],[0,697187,166],[1,705809,102],[0,697378,805],[1,706716,78],[0,698183,585],[1,707379,79],[0,698822,398],[1,707856,120],[0,699322,21],[1,707997,2304],[0,699905,1752],[1,712510,81],[0,701737,1633],[1,714472,31],[0,703400,177],[1,714782,107],[0,703613,242],[1,715131,102],[0,703877,388],[1,715621,315],[0,704265,22865],[1,738801,40],[0,727130,8289],[1,747130,80],[0,735505,579],[1,747789,58],[0,736148,237],[1,748084,124],[0,736515,12976],[1,761184,115],[0,749614,10036],[1,771335,96],[0,759727,7531],[1,778962,90],[0,767347,124],[1,779176,140],[0,767610,4613],[1,783929,166],[0,772396,3245],[1,787340,85],[0,775725,16401],[1,803826,908],[0,792986,9897],[1,814687,92],[0,802974,34136],[1,848885,60],[0,837148,3829],[1,852774,149],[0,841133,2383],[1,855306,108],[0,843610,195],[1,855609,143],[0,843941,1692],[1,857444,110],[0,845750,242],[1,857796,131],[0,846130,22603],[1,880530,262],[0,869002,711],[1,881503,554],[0,870281,201],[1,882258,129],[0,870618,135],[1,882522,181],[0,870933,154],[1,882857,114],[0,871200,178],[1,883149,175],[0,871561,302],[1,883626,120],[0,871982,800],[1,884546,92],[0,872882,16014],[1,900652,192],[0,889064,41216],[1,942060,67],[0,930321,36032],[1,978159,78],[0,966353,6928],[1,985165,425],[0,973657,136],[1,985726,518],[0,974251,3035],[1,989279,227],[0,977410,3263],[1,992769,226],[0,980796,44043],[1,1037038,878],[0,1024839,55],[1,1037971,106],[0,1024974,734],[1,1038811,441],[0,1025970,1152],[1,1040404,364],[0,1027445,463],[1,1041231,307],[0,1028192,529],[1,1042067,884],[0,1029394,374],[1,1043325,110],[0,1029811,101],[1,1043536,221],[0,1029978,262],[1,1044019,197],[0,1030428,289],[1,1044505,758],[0,1031198,703],[1,1045966,104],[0,1031958,92],[1,1046162,265],[0,1032174,1022],[1,1047449,354],[0,1033440,609],[1,1048412,394],[0,1034326,486],[1,1049292,163],[0,1034958,545],[1,1050000,359],[0,1035745,1323],[1,1051682,500],[0,1037383,3139],[1,1055321,216],[0,1040589,5352],[1,1060889,89],[0,1045941,1284],[1,1062262,301],[0,1047517,771],[1,1063334,73],[0,1048327,1718],[1,1063336,71],[0,1050082,3083],[1,1068279,1425],[0,1054436,12250],[1,1081954,180],[0,1066801,106],[1,1082240,222],[0,1067064,712],[1,1083174,293],[0,1068004,23605],[1,1107072,177],[0,1091643,9441],[1,1116690,297],[0,1101385,1151],[1,1118138,926],[0,1103138,18143],[1,1137207,151],[0,1121404,2921]],\"newZip\":\"aaa898996c4e5cdc465146325aaf3a99493cc62dc344f4c35c7ed3a5a0aadec8\",\"newManifest\":\"6b6df12cc2078f0c0de3abfecab0151b5800d6ad2b1a02e96d740a8750ff10e6\"}"
+        run: |
+          """Construct an Android OTA using the serving 433 native package and reviewed web assets."""
+          import argparse
+          import hashlib
+          import io
+          import json
+          import os
+          import tarfile
+          import zipfile
+          from pathlib import Path
+          
+          CHANNEL = 'mobile-updates/android-13'
+          URL = 'https://pokerten.com/' + CHANNEL + '/'
+          OLD = '0.433.1'
+          NEW = '0.436.1'
+          OLD_SHA = 'f8af8cb2fdfcc48dfb438636075e083aee90dd97f193c06a02b3c2aba0705a64'
+          NEW_FILES = {
+              'assets/js/poker-unions.js', 'assets/js/poker-union-tables.js', 'assets/js/union-reports.js',
+              'assets/js/tournament-prizes.js', 'assets/css/tournament-prizes.css', 'assets/css/poker-unions.css',
+              'assets/css/club-carousel-orbs.css',
+          }
+          ASSETS = NEW_FILES | {'assets/js/poker-settlement-ui.js', 'assets/release.json'}
+          
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          
+          def check(data, expected, name):
+              require(sha(data) == expected, 'Checksum mismatch for ' + name)
+              return data
+          
+          def baseline_manifest():
+              return dict(version=OLD, runtime='android-13', minNativeBuild=13, maxNativeBuild=15,
+                          checksum=OLD_SHA, size=20739189, url=URL+OLD+'-'+OLD_SHA[:16]+'.zip')
+          
+          def read_tar(archive, name):
+              f = archive.extractfile('./'+name)
+              require(f is not None, 'Missing artifact member ' + name)
+              return f.read()
+          
+          def prepare(archive_path, web_root, recipe):
+              require(set(recipe['assets']) == ASSETS, 'Unexpected asset scope')
+              with tarfile.open(archive_path) as archive:
+                  manifest = json.loads(read_tar(archive, CHANNEL+'/latest.json'))
+                  require(manifest == baseline_manifest(), 'Unexpected current native manifest')
+                  old_data = check(read_tar(archive,CHANNEL+'/'+manifest['url'].rsplit('/',1)[1]),OLD_SHA,'native ZIP')
+                  require(len(old_data)==manifest['size'], 'Unexpected existing ZIP length')
+                  web = check((web_root/'index.html').read_bytes(),recipe['webIndex'],'web index')
+                  assets = {}
+                  for name, expected in recipe['assets'].items():
+                      data = (web_root/name).read_bytes() if (web_root/name).is_file() else read_tar(archive,name)
+                      assets[name] = check(data,expected,name)
+          
+              with zipfile.ZipFile(io.BytesIO(old_data)) as old:
+                  names = old.namelist()
+                  require(len(names)==len(set(names)) and NEW_FILES.isdisjoint(names) and
+                          'assets/js/poker-settlement-ui.js' in names, 'Unexpected ZIP layout')
+                  native = check(old.read('index.html'),recipe['oldIndex'],'old index')
+                  sources = (native, web)
+                  fragments = []
+                  for key, offset, size in recipe['ranges']:
+                      require(key in (0,1) and offset>=0 and size>0 and offset+size<=len(sources[key]),'Bad index range')
+                      fragments.append(sources[key][offset:offset+size])
+                  assets['index.html'] = check(b''.join(fragments),recipe['newIndex'],'new native index')
+                  updater = check(old.read('assets/js/native-update.js'),recipe['oldUpdater'],'old native updater')
+                  require(updater.count(OLD.encode())==1,'Unexpected old native updater')
+                  assets['assets/js/native-update.js'] = check(updater.replace(OLD.encode(),NEW.encode()),recipe['newUpdater'],'new native updater')
+                  require(json.loads(assets['assets/release.json'])=={'version':436}, 'Wrong embedded release')
+                  output = io.BytesIO()
+                  with zipfile.ZipFile(output, 'w', compression=zipfile.ZIP_STORED) as new:
+                      for name in sorted(set(names)|NEW_FILES):
+                          info = zipfile.ZipInfo(name, (1980,1,1,0,0,0))
+                          info.create_system = 3
+                          info.external_attr = ((0o40755 << 16) | 0x10) if name.endswith('/') else (0o100644 << 16)
+                          new.writestr(info,assets[name] if name in assets else old.read(name))
+                  output_data = output.getvalue()
+                  with zipfile.ZipFile(io.BytesIO(output_data)) as verified:
+                      require(set(verified.namelist())==set(names)|NEW_FILES, 'ZIP verification failed')
+                      for name in verified.namelist():
+                          require(verified.read(name)==(assets[name] if name in assets else old.read(name)), 'ZIP mismatch '+name)
+              checksum = sha(output_data)
+              final = dict(manifest, version=NEW, checksum=checksum, size=len(output_data), url=URL+NEW+'-'+checksum[:16]+'.zip')
+              return output_data, (json.dumps(final,indent=2)+'\n').encode(), final
+          
+          def main():
+              env = Path(os.environ.get('RUNNER_TEMP', '.'))
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument('--source', type=Path, default=env/'original/artifact.tar')
+              parser.add_argument('--web', type=Path, default=env/'site-436')
+              parser.add_argument('--out', type=Path, default=env/'android-ota')
+              parser.add_argument('--recipe', type=Path, default=None)
+              args = parser.parse_args()
+              recipe = json.loads(os.environ['OTA_RECIPE'])
+              package, manifest, data = prepare(args.source, args.web, recipe)
+              check(package, recipe['newZip'], 'final native ZIP')
+              check(manifest, recipe['newManifest'], 'final native manifest')
+              destination = args.out/CHANNEL
+              destination.mkdir(parents=True,exist_ok=True)
+              require(not list(destination.iterdir()), 'Refusing to overwrite existing Android output')
+              (destination/data['url'].rsplit('/',1)[1]).write_bytes(package)
+              (destination/'latest.json').write_bytes(manifest)
+              print('Verified native OTA ' + OLD + ' -> ' + NEW + ' bytes=' + str(data['size']) + ' sha256=' + data['checksum'])
+          
+          if __name__=='__main__':
+              main()
+      - name: Verify the complete Pages publication
+        shell: python
+        env:
+          BEFORE_FILES: "{\"assets/release.json\":\"47ffd4372226576aff367e348942feade302509a667bfd24238430ed5260972e\",\"index.html\":\"3164852ec1929a45fddd1e30b371066f32a7b2805bc93d18018c910d622d18b7\",\"mobile-updates/android-13/latest.json\":\"1dc79d516ea362953b32b8f4a07fa9e9ddae0cde22f887c4c79674d210999476\",\"sw.js\":\"bb76b359b34f1248a19ab2892e8b6c6e1ce46c86ae6a15d3eb3205cf73cfc0ea\"}"
+          AFTER_FILES: "{\"assets/css/club-carousel-orbs.css\":\"a7f93d6ecbcbf669d2cbf38c957a21433a6b9a54eb51d747eee4ff8024e5e838\",\"assets/release.json\":\"7bf6e82d7e6edf643c9108aaa54c8aeb3d0507e84773ccf5e1964574ce0181e7\",\"index.html\":\"7eea7d9be329d7be811ee185b4e21365a4720acd1cd766cfabc9086d45ab55ac\",\"mobile-updates/android-13/0.436.1-aaa898996c4e5cdc.zip\":\"aaa898996c4e5cdc465146325aaf3a99493cc62dc344f4c35c7ed3a5a0aadec8\",\"mobile-updates/android-13/latest.json\":\"6b6df12cc2078f0c0de3abfecab0151b5800d6ad2b1a02e96d740a8750ff10e6\",\"sw.js\":\"207b2632eb35a9881fbb72891928f19edc823db6bd8d384979f5f14950ef945d\"}"
+          TARGET_INVENTORY: "e3d37fd6f26c75709d7d548f7d7a0615d568f7c79aecd31761ca9319f5287f4d"
+          TARGET_TAR: "aaa6d739e3bda6bc49fc9790689d5d08023a69b21921d6b7f7630daff9225d9c"
+        run: |
+          """Apply the reviewed web and native update to the complete prior Pages archive."""
+          import copy
+          import hashlib
+          import io
+          import json
+          import os
+          from pathlib import Path
+          import tarfile
+          
+          root=Path(os.environ['RUNNER_TEMP'])
+          source=root/'original/artifact.tar'
+          output=root/'artifact.tar'
+          def sha(data):
+              return hashlib.sha256(data).hexdigest()
+          def file_hash(path):
+              with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def require(condition,description):
+              if not condition:raise ValueError(description)
+          def contents(archive,member):
+              with archive.extractfile(member) as f:return f.read()
+          def read_inventory(archive):
+              inventory={}
+              for m in archive:
+                  name=m.name.removeprefix('./')
+                  require(m.isfile() or m.isdir(),'Unexpected artifact entry type')
+                  if m.isdir():continue
+                  require(name not in inventory,'Duplicate artifact member')
+                  inventory[name]=sha(contents(archive,m))
+              return inventory
+          def inventory_hash(data):
+              return sha(json.dumps(data,sort_keys=True,separators=(',',':')).encode())
+          prior='49390d47833540fff73fbff1665fb630ef24036f7346eeec5ba2917c73451af4'
+          require(file_hash(source)==prior,'The reviewed 435 deployment no longer matches')
+          expected_before=json.loads(os.environ['BEFORE_FILES'])
+          expected_after=json.loads(os.environ['AFTER_FILES'])
+          require(set(expected_before)<set(expected_after),'Expected a new Android OTA resource')
+          ota_dir='mobile-updates/android-13/'
+          ota_zip=next((n for n in expected_after if n.startswith(ota_dir+'0.436.1-') and n.endswith('.zip')),None)
+          require(ota_zip and ota_dir+'latest.json' in expected_before,'Missing OTA assets')
+          sources={}
+          for name,new in expected_after.items():
+              require(not name.startswith('/') and '..' not in Path(name).parts,'Unsafe file path')
+              data=((root/'android-ota' if name.startswith(ota_dir) else root/'site-436')/name).read_bytes()
+              require(sha(data)==new,'Prepared path differs from reviewed output: '+name)
+              sources[name]=data
+          manifest=json.loads(sources[ota_dir+'latest.json'])
+          require(manifest['version']=='0.436.1' and manifest['runtime']=='android-13','Android OTA version or runtime differs')
+          require(manifest['checksum']==sha(sources[ota_zip]) and manifest['url'].split('/')[-1]==ota_zip.rsplit('/',1)[-1],'Android target archive differs from manifest')
+          require(json.loads(sources['assets/release.json'])=={'version':436},'Site release marker differs')
+          require(b'<meta name="app-version" content="436">' in sources['index.html'] and b'assets/js/app-update.js?v=436' in sources['index.html'],'Web app updater differs')
+          with tarfile.open(source) as old,tarfile.open(output,'w') as new:
+              before=read_inventory(old)
+              require(len(before)==403 and inventory_hash(before)=='c0afca1b66fc6415469b0208eb40330458cf22469fc757d07ce0a85f5bcd7f76','Prior full file inventory differs')
+              require(set(before)&set(sources)==set(expected_before),'Unexpected additional/replaced paths')
+              require(all(before.get(n)==h for n,h in expected_before.items()),'A prior file changed')
+              for member in old.getmembers():
+                  name=member.name.removeprefix('./')
+                  if not member.isfile():new.addfile(member);continue
+                  data=sources[name] if name in sources else contents(old,member)
+                  entry=copy.copy(member);entry.pax_headers=member.pax_headers.copy();entry.size=len(data)
+                  if 'size' in entry.pax_headers:entry.pax_headers['size']=str(entry.size)
+                  new.addfile(entry,io.BytesIO(data))
+              for name in sorted(set(sources)-set(before)):
+                  data=sources[name];entry=tarfile.TarInfo('./'+name)
+                  entry.size=len(data);entry.mode=0o644;entry.mtime=int(old.getmember('./index.html').mtime)
+                  new.addfile(entry,io.BytesIO(data))
+              desired={**before,**expected_after}
+          with tarfile.open(output) as verify:
+              require(read_inventory(verify)==desired,'The complete target does not match the approved site')
+          results={'TARGET_INVENTORY':inventory_hash(desired),'TARGET_TAR':file_hash(output)}
+          for k,v in results.items():
+              if os.environ.get(k):require(os.environ[k]==v,'Mismatch '+k)
+              print(k,v)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,76 @@
+name: Complete POKERTEN release 435
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-435.yml']
+permissions: {}
+concurrency:
+  group: promote-reviewed-435
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'aaciyoni-bot/pokerten' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 215
+    permissions:
+      actions: write
+    steps:
+      - name: Promote the verified backend, publish Pages, and enable self-service unions
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json, os, time, urllib.parse, urllib.request
+          repo = os.environ['GITHUB_REPOSITORY']
+          root = 'https://api.github.com/repos/' + repo + '/actions/'
+          expected = '6d3f633b6c455645a098a9e679bc1e29689b8b987be044fc668b3e1e36117de0'
+          review = '47154288713'
+          digest = '00eb69c5532d17ba1d0c4ea80fd205e603f482b50815fe3dafff28bad1cee5bc'
+          backend = 'publish-union-backend.yml'
+          web = 'publish-union-site.yml'
+          def api(path, data=None):
+              headers = {'Authorization':'Bearer '+os.environ['GH_TOKEN'], 'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28'}
+              req = urllib.request.Request(root+path, headers=headers, data=json.dumps(data).encode() if data is not None else None)
+              if data is not None:
+                  req.add_header('Content-Type','application/json')
+              with urllib.request.urlopen(req,timeout=40) as r:
+                  raw=r.read()
+              return json.loads(raw) if raw else {}
+          baseline = api('runs/'+review)
+          def title(stage):
+              return 'POKERTEN 435 backend '+stage+' '+expected
+          assert baseline['path']=='.github/workflows/'+backend and baseline['conclusion']=='success' and baseline['display_title']==title('preflight') and baseline['head_branch']=='main'
+          def promote(workflow,stage,inputs):
+              def current():
+                  query=urllib.parse.urlencode({'event':'workflow_dispatch','branch':'main','per_page':30})
+                  rows=api('workflows/'+workflow+'/runs?'+query)['workflow_runs']
+                  return next((r for r in rows if r['created_at']>=baseline['created_at'] and (r['display_title']==title(stage) if workflow==backend else r['head_sha']==os.environ['GITHUB_SHA'])),None)
+              run=current()
+              if run is None:
+                  api('workflows/'+workflow+'/dispatches',{'ref':'main','inputs':inputs})
+                  for _ in range(36):
+                      time.sleep(5)
+                      run=current()
+                      if run is not None: break
+              if run is None: raise RuntimeError('GitHub did not return a run for '+stage)
+              print(stage,run['id'],run['html_url'],flush=True)
+              while run['status']!='completed':
+                  time.sleep(20)
+                  run=api('runs/'+str(run['id']))
+              print(stage,run['conclusion'],flush=True)
+              if run['conclusion']!='success': raise RuntimeError(stage+' did not succeed')
+              return str(run['id'])
+          approval={'preflight_run_id':review,'approved_plan_sha256':digest}
+          deployed=promote(backend,'deploy',{'operation':'deploy',**approval})
+          published=promote(web,'publish',{'backend_run_id':deployed})
+          for host in ['pokerten.com','www.pokerten.com']:
+              for i in range(40):
+                  request=urllib.request.Request('https://'+host+'/assets/release.json?verify435='+published,headers={'Cache-Control':'no-cache'})
+                  try:
+                      with urllib.request.urlopen(request,timeout=15) as response:
+                          if json.load(response).get('version')==435: break
+                  except (OSError,ValueError): pass
+                  time.sleep(5)
+              else: raise RuntimeError('Public version marker has not advanced on '+host)
+          activated=promote(backend,'activate',{'operation':'activate',**approval})
+          print('Release 435 completed',deployed,published,activated,flush=True)

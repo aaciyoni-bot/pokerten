@@ -1,0 +1,43 @@
+/* Keep the two-card hand readable at the same scale throughout the deal. */
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-table:not([data-omaha-fan]) .poker-seat-hero[data-hole-count="2"]:not([data-cards-spread="true"]) {
+    --poker-fan-width: clamp(48px, 14cqw, 68px);
+}
+
+/* Give the near pair of seats more room above the player's hand. */
+.poker-room[data-table-finish]:not([data-desktop-client]).is-seated .poker-table:not([data-omaha-fan]):is([data-seat-count="5"], [data-seat-count="6"], [data-seat-count="7"]) .poker-seat[data-seat-row="lower"] {
+    top: 51% !important;
+    --poker-compact-moved: 1;
+}
+
+/* Banner and controls take consecutive rows even when the tournament name wraps. */
+.poker-room[data-tournament-table]:not([data-desktop-client]) > .poker-tour-banner {
+    position: relative;
+    order: -3;
+    overflow-wrap: anywhere;
+    row-gap: 3px;
+}
+.poker-room[data-tournament-table]:not([data-desktop-client]) > .poker-table-tools {
+    position: relative;
+    order: -2;
+    top: auto !important;
+    left: auto;
+    align-self: flex-start;
+    max-width: 100%;
+    margin: 4px 0 0;
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+}
+.poker-room[data-tournament-table]:not([data-desktop-client]) > .poker-table-tools > div {
+    max-width: 100%;
+}
+.poker-room[data-tournament-table]:not([data-desktop-client]) > .poker-god-runout {
+    position: relative;
+    order: -1;
+    inset: auto;
+    width: auto;
+    align-self: flex-end;
+}
+
+/* These offsets are measured and applied synchronously within one layout pass. */
+.poker-room[data-table-finish]:not([data-desktop-client]) .poker-table:not([data-omaha-fan]) :is(.poker-hole-cards, .poker-seat-plaque, .poker-bet, .poker-community, .poker-collected-pot) {
+    transition-property: none !important;
+}

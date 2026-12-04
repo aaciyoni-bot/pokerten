@@ -1,0 +1,88 @@
+name: Separate guest entry and existing-account help
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/guest-recovery-444.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Verify the deployed 443 build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/47316991951" | jq -e '.conclusion=="success" and .head_sha=="4138eea18f1543e19868f0ebfa33c20045e75513"' >/dev/null
+          active=
+          for id in $(gh api "$api/deployments?environment=github-pages&per_page=15" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$id/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in inactive|failure|error) continue;; success) active=$id;break;; *) exit 1;; esac
+          done
+          test "$active" = 8283185115
+          gh api "$api/actions/artifacts/15831686095" | jq -e '.workflow_run.id==47316991951 and .expired==false and .digest=="sha256:1fdbe3f101b8a0f63e4a154b2a909a5d1dd308016ce0f291cfbcda714d889368"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47316991951
+          artifact-ids: 15831686095
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/guest-entry
+            tests/ui
+          persist-credentials: false
+      - name: Install locked UI test dependencies
+        run: npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+      - name: Build and test the two clients
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/artifact.tar"
+          python releases/guest-entry/package444.py "$RUNNER_TEMP/base/artifact.tar" "$out"
+          mkdir -p "$RUNNER_TEMP/web" "$RUNNER_TEMP/native"
+          for f in index.html assets/js/poker-auth.js; do
+            tar -xOf "$out" "./$f" > "$RUNNER_TEMP/web/$(basename "$f")"
+          done
+          manifest=./mobile-updates/android-13/latest.json
+          tar -xOf "$out" "$manifest" > "$RUNNER_TEMP/manifest.json"
+          file=$(jq -er '.url|split("/")|last' "$RUNNER_TEMP/manifest.json")
+          tar -xOf "$out" "./mobile-updates/android-13/$file" > "$RUNNER_TEMP/native.zip"
+          for f in index.html assets/js/poker-auth.js; do
+            unzip -p "$RUNNER_TEMP/native.zip" "$f" > "$RUNNER_TEMP/native/$(basename "$f")"
+          done
+          for client in web native; do
+            node releases/guest-entry/check444.cjs "$RUNNER_TEMP/$client/index.html" "$RUNNER_TEMP/$client/poker-auth.js"
+          done
+          jq -e '.version=="0.444.1"' "$RUNNER_TEMP/manifest.json" >/dev/null
+          echo "$(jq -r .checksum "$RUNNER_TEMP/manifest.json")  $RUNNER_TEMP/native.zip" | sha256sum --check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4

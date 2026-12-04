@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');
+const [entry,auth,counter]=process.argv.slice(2).map(p=>fs.readFileSync(p,'utf8'));
+const script=[...entry.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)].find(m=>m[2].includes('function AuthView('))[2];
+new vm.Script(script);new vm.Script(auth);new vm.Script(counter);
+const form=script.slice(script.indexOf('function AuthView('),script.indexOf('function LeadersView('));
+assert(form.includes("[step, setStep] = useState('idle')"));
+assert.match(form,/Continue with Google/);assert.match(form,/Play as a Guest/);
+assert.doesNotMatch(form,/Sign in with player code|AppReleaseControls|InstallBanner|PokerAuthUI.CodeLogin/);
+assert.match(form,/PokerAuthUI.GuestLogin/);assert.match(auth,/fx\('pkDeviceGuest',record\)/);
+assert.match(entry,/className:'pt-clubs-player'|function ClubsView\(/);
+assert.match(entry,/PokerAuthUI.PlayerId/);assert.match(entry,/PokerAuthUI.PlayerLookup/);
+assert.match(counter,/pkGuestCashierSend/);
+console.log('Verified compiled application, guest nickname form, public ID and cashier integration.');

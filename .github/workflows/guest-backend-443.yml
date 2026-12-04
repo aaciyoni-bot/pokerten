@@ -1,0 +1,59 @@
+name: Publish device guest access
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/guest-backend-443.yml','releases/guest-entry/stage.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pokerten-production-firebase-release
+  cancel-in-progress: false
+jobs:
+  guest:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            releases/guest-entry
+            functions/package.json
+            functions/package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the project release CLI
+        run: npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Stage the private identity, directory and cashier handlers
+        env:
+          GUEST_RELEASE_PATCH: ${{ secrets.POKERTEN_DEVICE_GUEST_443_PATCH }}
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/cli/node_modules
+        run: python releases/guest-entry/stage.py "$RUNNER_TEMP/guest"
+      - name: Verify identity and Firebase entry points
+        working-directory: ${{ runner.temp }}/guest
+        run: |
+          npm ci --prefix functions --ignore-scripts --omit=dev --no-audit --no-fund
+          node --test tests/identity.test.cjs
+          node -e "require('node:assert/strict').deepEqual(Object.keys(require('./functions')).sort(),['pkDeviceGuest','pkGuestCashierSend','pkPlayerById'])"
+      - name: Publish only the three guest handlers
+        working-directory: ${{ runner.temp }}/guest
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: '"$RUNNER_TEMP/cli/node_modules/.bin/firebase" deploy --only functions:pkDeviceGuest,functions:pkPlayerById,functions:pkGuestCashierSend --project pokerten --non-interactive'
+      - name: Confirm all guest handlers are serving
+        run: |
+          python - <<'PY'
+          import urllib.request,urllib.error,json
+          for name,body,status in [('pkDeviceGuest',{},'INVALID_ARGUMENT'),('pkPlayerById',{},'UNAUTHENTICATED'),('pkGuestCashierSend',{},'UNAUTHENTICATED')]:
+              req=urllib.request.Request('https://us-central1-pokerten.cloudfunctions.net/'+name,data=json.dumps({'data':body}).encode(),headers={'Content-Type':'application/json'})
+              try: urllib.request.urlopen(req,timeout=45)
+              except urllib.error.HTTPError as err:
+                  if json.load(err).get('error',{}).get('status')==status: continue
+              raise SystemExit(name+' readiness failed')
+          PY

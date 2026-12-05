@@ -54,19 +54,22 @@ def apply(source):
     return once(source, '</head>', '<style id="iphone-tournament-rail">\n' + (ROOT/'layout.css').read_text() + '</style></head>')
 
 
-def build(src, dest):
+def build(src, dest, *, base=BASE, version=444, patch=apply):
     with tarfile.open(src) as old, tarfile.open(dest, 'w') as new:
         def read(path):
             return old.extractfile('./' + path).read()
         html = read('index.html')
-        if hashlib.sha256(html).hexdigest() != BASE:
+        if hashlib.sha256(html).hexdigest() != base:
             raise ValueError('Active website changed')
-        page = once(apply(html.decode()), '<meta name="app-version" content="444">', '<meta name="app-version" content="445">')
-        worker = once(read('sw.js').decode(), 'pokerten-shell-v444', 'pokerten-shell-v445')
+        def bump(text, template):
+            return once(text, template.format(version), template.format(version + 1))
+
+        page = bump(patch(html.decode()), '<meta name="app-version" content="{}">')
+        worker = bump(read('sw.js').decode(), 'pokerten-shell-v{}')
         changes = {
-            'index.html': once(page, 'app-update.js?v=444','app-update.js?v=445'),
-            'sw.js': once(worker, "type:'POKERTEN_RELEASE',version:444","type:'POKERTEN_RELEASE',version:445"),
-            'assets/release.json': once(read('assets/release.json').decode(), '"version": 444', '"version": 445'),
+            'index.html': bump(page, 'app-update.js?v={}'),
+            'sw.js': bump(worker, "type:'POKERTEN_RELEASE',version:{}"),
+            'assets/release.json': bump(read('assets/release.json').decode(), '"version": {}'),
         }
         for member in old:
             name = member.name.removeprefix('./')

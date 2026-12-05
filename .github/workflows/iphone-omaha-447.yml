@@ -1,0 +1,76 @@
+name: Anchor Omaha hands to their seats on iPhone
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/iphone-omaha-447.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Verify the deployed web release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/47529878485" | jq -e '.conclusion=="success" and .head_sha=="2e5528a78fe8b6247ffbe0ce2b62aee5f2c9b167"' >/dev/null
+          active=
+          for id in $(gh api "$api/deployments?environment=github-pages&per_page=15" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$id/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in inactive|failure|error) continue;; success) active=$id;break;; *) exit 1;; esac
+          done
+          test "$active" = 8310578196
+          gh api "$api/actions/artifacts/15936707621" | jq -e '.workflow_run.id==47529878485 and .expired==false and .digest=="sha256:c706624ddd1f9d542cad5d631481f3e035403770954702e6e60e7822155d1981"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47529878485
+          artifact-ids: 15936707621
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/iphone-table
+            releases/iphone-omaha
+          persist-credentials: false
+      - name: Verify the web update and the existing Android channel
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/base/artifact.tar"
+          out="$RUNNER_TEMP/artifact.tar"
+          python releases/iphone-omaha/package447.py "$base" "$out"
+          tar -xOf "$out" ./index.html > "$RUNNER_TEMP/index.html"
+          echo "cfd78a4c2f30c877290e9841740f28fb211a191ee197e8bcee81330a6794cca6  $RUNNER_TEMP/index.html" | sha256sum --check
+          node releases/iphone-omaha/check447.cjs "$RUNNER_TEMP/index.html"
+          channel=./mobile-updates/android-13/latest.json
+          cmp <(tar -xOf "$base" "$channel") <(tar -xOf "$out" "$channel")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4

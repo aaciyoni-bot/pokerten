@@ -6,7 +6,8 @@ const vm = require('node:vm');
 const html = fs.readFileSync(process.argv[2], 'utf8');
 const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].find(m => m[1].includes('function PokerTable('))[1];
 new vm.Script(script);
-assert(html.includes('<meta name="app-version" content="447">'));
+const version = Number(process.argv[3] || 447);
+assert(html.includes(`<meta name="app-version" content="${version}">`));
 const layout = script.slice(script.indexOf('const iPhoneOmahaSeats ='), script.indexOf('function positionPokerCommunity('));
 const {slots, place} = vm.runInNewContext(layout + '\n({slots:iPhoneOmahaSeats, place:anchorIPhoneOmahaHands})', {
   getComputedStyle:() => ({visibility:'visible'})
@@ -18,7 +19,10 @@ const properties = () => {
 const box = (top, height) => ({top,bottom:top + height,height});
 const node = getBoundingClientRect => ({offsetWidth:30,getBoundingClientRect});
 
-for (const lineup of Object.values(slots)) assert.equal(new Set(lineup).size,lineup.length);
+for (const lineup of Object.values(slots)) {
+  assert.equal(new Set(lineup).size,lineup.length);
+  if (version >= 448) assert.equal(lineup[0],30);
+}
 for (const count of [5,6]) {
   const width=390, height=720, seats=[], style=properties();
   const board=node(() => box(parseFloat(style.getPropertyValue('--omaha-board-y')) || height/2, 65));
@@ -46,6 +50,14 @@ for (const count of [5,6]) {
     const next=seats.map(s=>s.style.getPropertyValue('--omaha-x'));
     if (centers) assert.deepEqual(next,centers);
     centers=next;
+    if (version >= 448) {
+      assert(parseFloat(centers[0]) < width * .30);
+      if (count === 6) {
+        const y = i => parseFloat(seats[i].style.getPropertyValue('--omaha-y'));
+        assert(y(2) > y(3) && y(4) === y(2));
+        assert(y(1) === y(5) && y(1) > y(2));
+      }
+    }
     for (const {card,plaque} of seats) {
       const c=card.getBoundingClientRect(),p=plaque.getBoundingClientRect(),b=board.getBoundingClientRect();
       assert(Math.abs(p.top-c.bottom-5)<.02);

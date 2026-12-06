@@ -1,0 +1,76 @@
+name: Keep boards and payout labels in their iPhone table lanes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/iphone-showdown-449.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Verify the deployed web release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/47544194541" | jq -e '.conclusion=="success" and .head_sha=="604915b5d07a587d784d4de400973f402937186b"' >/dev/null
+          active=
+          for id in $(gh api "$api/deployments?environment=github-pages&per_page=15" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$id/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in inactive|failure|error) continue;; success) active=$id;break;; *) exit 1;; esac
+          done
+          test "$active" = 8312458703
+          gh api "$api/actions/artifacts/15942916480" | jq -e '.workflow_run.id==47544194541 and .expired==false and .digest=="sha256:3a9fc9ccefa4e142d2ea026fc7cd1eb20510a5bde50e8994634c96abdf9f5d15"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47544194541
+          artifact-ids: 15942916480
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/iphone-table
+            releases/iphone-showdown
+          persist-credentials: false
+      - name: Verify the web update and the existing Android channel
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/base/artifact.tar"
+          out="$RUNNER_TEMP/artifact.tar"
+          python releases/iphone-showdown/package449.py "$base" "$out"
+          tar -xOf "$out" ./index.html > "$RUNNER_TEMP/index.html"
+          echo "924bf142e0858a0902d8cbb4d973ff081a9fc276d2ee9e59fbc8c422dba1ed48  $RUNNER_TEMP/index.html" | sha256sum --check
+          node releases/iphone-showdown/check449.cjs "$RUNNER_TEMP/index.html"
+          channel=./mobile-updates/android-13/latest.json
+          cmp <(tar -xOf "$base" "$channel") <(tar -xOf "$out" "$channel")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4

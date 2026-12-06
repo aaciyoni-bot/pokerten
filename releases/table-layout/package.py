@@ -26,15 +26,19 @@ def release_html(data, native, version, previous, web_script, patch):
     return html.encode()
 
 def build(source, destination, *, version=439, previous=437, base_tar=BASE_TAR,
-          web_script='app-update.js?v=437.1', patch=apply):
-    old_native = f'0.{previous}.1'
+          web_script='app-update.js?v=437.1', patch=apply, native_previous=None, base_html=None):
+    native_previous = previous if native_previous is None else native_previous
+    old_native = f'0.{native_previous}.1'
     new_native = f'0.{version}.1'
-    with source.open('rb') as stream:
-        if hashlib.file_digest(stream, 'sha256').hexdigest() != base_tar:
-            raise ValueError('Published base changed')
+    if base_html is None:
+        with source.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != base_tar:
+                raise ValueError('Published base changed')
     with tarfile.open(source) as site:
         def read(name):
             return site.extractfile('./'+name).read()
+        if base_html is not None and sha(read('index.html')) != base_html:
+            raise ValueError('Published web client changed')
         release = once(read('assets/release.json').decode(), f'"version": {previous}', f'"version": {version}').encode()
         manifest = json.loads(read(CHANNEL+'latest.json'))
         old_zip = read(CHANNEL+manifest['url'].split('/')[-1])
@@ -43,8 +47,9 @@ def build(source, destination, *, version=439, previous=437, base_tar=BASE_TAR,
         target = io.BytesIO()
         with zipfile.ZipFile(io.BytesIO(old_zip)) as old, zipfile.ZipFile(target, 'w') as new:
             changes = {
-                'index.html': release_html(old.read('index.html'), True, version, previous, web_script, patch),
-                'assets/release.json': release,
+                'index.html': release_html(old.read('index.html'), True, version, native_previous, web_script, patch),
+                'assets/release.json': once(old.read('assets/release.json').decode(),
+                                            f'"version": {native_previous}', f'"version": {version}').encode(),
                 'assets/js/native-update.js': once(old.read('assets/js/native-update.js').decode(), old_native, new_native).encode()
             }
             for entry in old.infolist():

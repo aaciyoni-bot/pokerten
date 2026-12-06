@@ -1,0 +1,91 @@
+name: Release the Dealer’s Choice portrait badge to web and Android
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/dealer-choice-450.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    steps:
+      - name: Verify the deployed web release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/actions/runs/47616750016" | jq -e '.conclusion=="success" and .head_sha=="63036ff3a8c4e6a4df0bd20d8f8ee76193e2a9f5"' >/dev/null
+          active=
+          for id in $(gh api "$api/deployments?environment=github-pages&per_page=15" --jq '.[].id'); do
+            state=$(gh api "$api/deployments/$id/statuses?per_page=1" --jq '.[0].state')
+            case "$state" in inactive|failure|error) continue;; success) active=$id;break;; *) exit 1;; esac
+          done
+          test "$active" = 8321744328
+          gh api "$api/actions/artifacts/15973936705" | jq -e '.workflow_run.id==47616750016 and .expired==false and .digest=="sha256:a72f7d910308116c1495bd0aabf1d8d50eedaad3eef3b8559cb6c57b756ffc1e"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47616750016
+          artifact-ids: 15973936705
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/table-layout
+            releases/dealer-choice
+          persist-credentials: false
+      - name: Load the reviewed seat renderer
+        uses: actions/checkout@v4
+        with:
+          ref: 2c4e9c6e0c5babf90a9a2e9b43f1b15b2ad40ed8
+          path: reviewed
+          sparse-checkout: scripts/locales
+          persist-credentials: false
+      - name: Build and check both clients
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/base/artifact.tar"
+          out="$RUNNER_TEMP/artifact.tar"
+          python releases/dealer-choice/package450.py "$base" "$out" reviewed/scripts/locales/mobile-seats.cjs
+          tar -xOf "$out" ./index.html > "$RUNNER_TEMP/web.html"
+          channel=./mobile-updates/android-13
+          tar -xOf "$out" "$channel/latest.json" > "$RUNNER_TEMP/channel.json"
+          jq -e '.version=="0.450.1" and .runtime=="android-13" and .minNativeBuild==13 and .maxNativeBuild==15' "$RUNNER_TEMP/channel.json"
+          file=$(jq -er '.url|split("/")|last' "$RUNNER_TEMP/channel.json")
+          tar -xOf "$out" "$channel/$file" > "$RUNNER_TEMP/android.zip"
+          echo "$(jq -r '.checksum' "$RUNNER_TEMP/channel.json")  $RUNNER_TEMP/android.zip" | sha256sum --check
+          test "$(stat -c%s "$RUNNER_TEMP/android.zip")" = "$(jq -r '.size' "$RUNNER_TEMP/channel.json")"
+          unzip -p "$RUNNER_TEMP/android.zip" index.html > "$RUNNER_TEMP/native.html"
+          for client in web native; do
+            grep -Fq '<meta name="app-version" content="450">' "$RUNNER_TEMP/$client.html"
+            grep -Fq 'poker-dc-marker-style' "$RUNNER_TEMP/$client.html"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4

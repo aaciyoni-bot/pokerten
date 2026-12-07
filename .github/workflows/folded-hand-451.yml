@@ -1,0 +1,63 @@
+name: Publish folded-hand shading on web and Android
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/folded-hand-451.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+    steps:
+      - name: Check the current Pages deployment and its archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          current=$(gh api "$api/deployments?environment=github-pages&per_page=1" --jq '.[0].id')
+          gh api "$api/deployments/$current" --jq .sha | grep -Fx 021662776ff08d2b55944ed806cc682606f178ff
+          gh api "$api/deployments/$current/statuses?per_page=1" --jq '.[0].state' | grep -Fx success
+          gh api "$api/actions/artifacts/15998674643" | jq -e '.expired == false and .workflow_run.id == 47677202936 and .digest == "sha256:f1f0f7b87dcc950f27917cdfb5ead5f935ea88a7cda6ad401b19aa74a5da9420"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47677202936
+          artifact-ids: 15998674643
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            releases/table-layout
+            releases/folded-hand
+          persist-credentials: false
+      - name: Package both clients from the deployed release
+        run: python releases/folded-hand/package451.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 7
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.release.outputs.page_url }}
+    steps:
+      - id: release
+        uses: actions/deploy-pages@v4

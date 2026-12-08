@@ -1,0 +1,354 @@
+--- a/src/clubculation.jsx
++++ b/src/clubculation.jsx
+@@ -151,67 +151,101 @@
+ function addCents(a,b) {
+   return Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&Number.isSafeInteger(a+b)?a+b:null;
+ }
++function settlementRow(id,name){
++  return {id,name:name||id,result:0,rake:0,cashRake:0,tournamentNet:0,tournamentRake:0,active:false};
++}
++
++// Allocate the agreed total in whole hundredths, preserving the same cent total
++// for a single agent and for that agent's players in the club-wide report.
++function allocateRake(pool,amounts,players) {
++  let base=0;
++  for(const amount of amounts.values())base=addCents(base,amount);
++  if(pool===null||base===null||base===0){
++    for(const [id,amount] of amounts){
++      if(amount!==0&&pool!==0)players.get(id).cashRake=null;
++    }
++    return base===0&&pool!==null?pool:0;
++  }
++  const parts=[];
++  let remainder=Math.abs(pool);
++  for(const [id,amount] of amounts){
++    const numerator=BigInt(amount)*BigInt(Math.abs(pool));
++    const whole=Number(numerator/BigInt(base));
++    parts.push({id,whole,fraction:numerator%BigInt(base)});
++    remainder-=whole;
++  }
++  parts.sort((a,b)=>a.fraction===b.fraction?(a.id<b.id?-1:a.id>b.id?1:0):a.fraction>b.fraction?-1:1);
++  parts.forEach(({id,whole},index)=>{
++    const player=players.get(id);
++    player.cashRake=addCents(player.cashRake,Math.sign(pool)*(whole+(index<remainder?1:0)));
++  });
++  return 0;
++}
+ function summaryModel(data,userId,selectedAgent,terms) {
+   const legacy=data.legacyReport;
+   const accounts=data.legacy?legacy.agents||[]:data.agents||[data.agent].filter(Boolean);
+   const agents=new Map(accounts.map(a=>[a.uid||a.agentId,a.name||a.agentName||a.uid||a.agentId]));
+   const agency=global.ClubculationWorkbook.reportAgency(data);
+-  const players=new Map(),rakeByAgent=new Map();
++  const players=new Map(),groups=new Map();
++  const inScope=id=>(data.role!=='agent'||id===userId)&&(!selectedAgent||id===selectedAgent);
+   for(const entry of (data.legacy?legacy.players:data.details)) {
+     const id=data.legacy?entry.uid:entry.playerId;
+     if(data.legacy&&id===legacy.ownerUid)continue;
+     const agentId=agency(id,data.legacy?entry.agentUid:entry.agentId);
+     if(data.role==='agent'&&agentId!==userId)continue;
+     if(!agents.has(agentId))agents.set(agentId,agentId);
+-    if(selectedAgent&&agentId!==selectedAgent)continue;
++    if(!inScope(agentId))continue;
+     const values=data.legacy?entry:entry.totals;
+-    if(!players.has(id))players.set(id,{id,name:entry.name||entry.playerName||id,result:0,rake:0,active:false});
++    if(!players.has(id))players.set(id,settlementRow(id,entry.name||entry.playerName));
+     const player=players.get(id);
+     player.result=addCents(player.result,values?.result);
+     player.rake=addCents(player.rake,values?.rake);
+-    player.active ||= [values?.result,values?.rake,values?.winnings,values?.losses,values?.hands,values?.games].some(v=>Number.isSafeInteger(v)&&v!==0);
+-    const previous=rakeByAgent.has(agentId)?rakeByAgent.get(agentId):0;
+-    rakeByAgent.set(agentId,addCents(previous,values?.rake));
+-  }
+-  const tournament=data.tournamentSettlement;
+-  let tournamentShare=0;
+-  for(const line of tournament?.rows||[]){
++    if(!data.legacy&&'closing' in entry){
++      if(!Object.hasOwn(player,'closing'))player.closing=0;
++      player.closing=addCents(player.closing,entry.closing);
++    }
++    player.active ||= [values?.result,values?.rake,values?.winnings,values?.losses,values?.hands,values?.games,entry.closing].some(v=>Number.isSafeInteger(v)&&v!==0);
++    if(!groups.has(agentId))groups.set(agentId,new Map());
++    const amounts=groups.get(agentId);
++    amounts.set(id,addCents(amounts.has(id)?amounts.get(id):0,values?.rake));
++  }
++  for(const line of data.tournamentSettlement?.rows||[]){
+     if(data.role==='agent'&&line.agentId!==userId)continue;
+-    if(!agents.has(line.agentId))agents.set(line.agentId,line.agentName);
+-    if(selectedAgent&&line.agentId!==selectedAgent)continue;
+-    if(!players.has(line.uid))players.set(line.uid,{id:line.uid,name:line.name,result:0,rake:0,active:true});
+-    const p=players.get(line.uid);
+-    p.active=true;
+-    p.tournamentNet=addCents(p.tournamentNet??0,line.tournamentNet);
+-    if(!Object.hasOwn(p,'entryShare'))p.entryShare=0;
+-    p.entryShare=addCents(p.entryShare,line.share);
+-    tournamentShare=addCents(tournamentShare,line.share);
++    if(!agents.has(line.agentId))agents.set(line.agentId,line.agentName||line.agentId);
++    if(!inScope(line.agentId))continue;
++    if(!players.has(line.uid))players.set(line.uid,settlementRow(line.uid,line.name));
++    const player=players.get(line.uid);
++    player.active=true;
++    player.tournamentNet=addCents(player.tournamentNet,line.tournamentNet);
++    player.tournamentRake=addCents(player.tournamentRake,line.share);
+   }
+   if(agents.has('club'))agents.set('club','No agent');
+-  const rows=[...players.values()].filter(p=>p.active||p.result==null||p.rake==null).sort((a,b)=>a.name.localeCompare(b.name,'en')||a.id.localeCompare(b.id));
+-  const net=rows.reduce((total,p)=>addCents(total,p.result),0);
+-  let share=0,label='Total rake share';
+-  const frozen=data.cycle.status==='closed'&&!data.dateRange||data.cycle.id==='all';
+-  if(frozen){
+-    // A closed statement uses recorded commissions; later agreements cannot reprice it.
+-    for(const a of accounts){
+-      const id=a.uid||a.agentId;
+-      if((selectedAgent&&id!==selectedAgent)||(data.role==='agent'&&id!==userId)||id==='club')continue;
+-      share=addCents(share,data.legacy?a.commission:a.gross);
++  const frozen=(data.cycle.status==='closed'&&!data.dateRange)||data.cycle.id==='all';
++  const recorded=new Map(accounts.map(a=>[a.uid||a.agentId,data.legacy?a.commission:a.gross]));
++  const ids=frozen?new Set([...groups.keys(),...recorded.keys()]):groups.keys();
++  let cashTotal=0;
++  const adjustments=[];
++  for(const id of ids){
++    if(id==='club'||!inScope(id))continue;
++    const amounts=groups.get(id)||new Map();
++    const base=[...amounts.values()].reduce(addCents,0);
++    const rate=agreementRate(terms?.get(id));
++    const pool=frozen?(recorded.has(id)?recorded.get(id)??null:(base===0?0:null)):
++      base===0?0:base===null||rate===null?null:Math.round(base*rate/100);
++    cashTotal=addCents(cashTotal,pool);
++    const unallocated=allocateRake(pool,amounts,players);
++    if(unallocated!==0){
++      const row=settlementRow('recorded:'+id,'Recorded rake · '+(agents.get(id)||id));
++      row.cashRake=unallocated;row.adjustment=true;
++      adjustments.push(row);
+     }
+-    label='Total recorded rake share';
+-  }else{
+-    for(const [id,rake] of rakeByAgent){
+-      if(id==='club'||rake===0)continue;
+-      const agreement=terms?.get(id);
+-      const pct=agreementRate(agreement);
+-      const part=pct===null||rake===null?null:Math.round(rake*pct/100);
+-      share=addCents(share,part);
+-    }
+-    const pct=agreementRate(terms?.get(selectedAgent));
+-    if(selectedAgent&&selectedAgent!=='club'&&pct!==null)label+=' ('+number.format(pct)+'%)';
+-  }
+-  return {rows,agents,net,share,label,tournamentShare,total:addCents(addCents(net,share),tournamentShare)};
++  }
++  const rows=[...players.values()].filter(p=>p.active||p.result===null||p.rake===null).sort((a,b)=>a.name.localeCompare(b.name,'en')||a.id.localeCompare(b.id)).concat(adjustments);
++  const net=rows.reduce((sum,p)=>addCents(sum,p.result),0);
++  const tournamentRake=rows.reduce((sum,p)=>addCents(sum,p.tournamentRake),0);
++  const rake=addCents(cashTotal,tournamentRake);
++  const cashRate=!frozen&&selectedAgent?agreementRate(terms?.get(selectedAgent)):null;
++  return {rows,agents,net,rake,cashTotal,cashRate,tournamentRake,frozen,total:addCents(net,rake)};
+ }
+ function agreementRate(agreement) {
+   if(agreement?.agentType==='result')return 0;
+@@ -241,7 +275,7 @@
+   }
+   return <details className="st-panel"><summary>Tournament entry agreement</summary>
+     <form className="st-filters" onSubmit={save}>
+-      <label>Agent share (%)<input required type="number" min="1" max="100" step="1" value={rate} onChange={e=>setRate(e.target.value)}/></label>
++      <label>Tournament rake (%)<input required type="number" min="1" max="100" step="1" value={rate} onChange={e=>setRate(e.target.value)}/></label>
+       <label>Effective from<input required type="date" value={date} onChange={e=>setDate(e.target.value)}/></label>
+       <button disabled={pending} type="submit">Save tournament agreement</button>
+     </form>{message&&<p role="status">{message}</p>}</details>;
+@@ -265,10 +299,12 @@
+     return ()=>{active=false;};
+   },[data,call,clubId,needsTerms,retry]);
+   const current=agreements?.data===data?agreements:null;
+-  const {rows,agents,net,share,label,tournamentShare,total}=useMemo(()=>summaryModel(data,userId,selected,current?.terms),[data,userId,selected,current]);
++  const {rows,agents,net,rake,cashTotal,cashRate,tournamentRake,frozen,total}=useMemo(()=>summaryModel(data,userId,selected,current?.terms),[data,userId,selected,current]);
+   const start=data.dateRange?.fromAt??data.cycle.startAt;
+   const end=data.dateRange?data.dateRange.toAt-1:data.cycle.endAt??data.legacyReport?.asOf??Date.now();
+-  const split=data.tournamentSettlement,span=split?4:2;
++  const split=data.tournamentSettlement;
++  const hasActivity=rows.length>0||cashTotal!==0;
++  const direction=amount=>amount===null?'Pending':amount<0?'Owes':amount>0?'Is owed':'Even';
+   const money=cents=><td><bdi dir="ltr">{summaryMoney(cents)}</bdi></td>;
+   return <section id="cc-player-summary" className="cc-summary" aria-labelledby="cc-summary-heading">
+     {data.canConfigureTournamentEntryShare&&<TournamentAgreement clubId={clubId} call={call}/>}
+@@ -281,22 +317,31 @@
+       <span dir="ltr">{summaryDates(start,end)}</span></header>
+       <div className="cc-summary-scroll" tabIndex="0" role="region" aria-labelledby="cc-summary-heading">
+         <table><thead><tr><th scope="col">Player</th>
+-          {split?<><th scope="col">Cash net</th><th scope="col">Tournament net</th><th scope="col">Cash rake</th><th scope="col">Tournament share ({split.percent}%)</th></>:<><th scope="col">Net (chips)</th><th scope="col">Rake</th></>}
++          {split&&<><th scope="col">Cash</th><th scope="col">Cash rake{cashRate!==null&&<small> ({cashRate}%)</small>}</th>
++            <th scope="col">Tournament</th><th scope="col">Tournament rake<small> ({split.percent}%)</small></th></>}
++          <th scope="col">Total result</th><th scope="col">Total rake{!split&&cashRate!==null&&<small> ({cashRate}%)</small>}</th>
+         </tr></thead>
+-        <tbody>{rows.map(row=><tr key={row.id}><th scope="row"><bdi>{row.name}</bdi></th>
+-          {split?<>{money(addCents(row.result,-(row.tournamentNet||0)))}{money(row.tournamentNet||0)}{money(row.rake)}{money(row.entryShare===undefined?0:row.entryShare)}</>:<>{money(row.result)}{money(row.rake)}</>}
+-        </tr>)}</tbody>
+-        {(rows.length>0||share!==0)&&<tfoot>
+-          <tr><th scope="row" colSpan={span}>Total net</th>{money(net)}</tr>
+-          <tr><th scope="row" colSpan={span}>{split?label.replace('rake','cash rake'):label}</th>{money(share)}</tr>
+-          {split&&<tr><th scope="row" colSpan={span}>Total tournament entry share ({split.percent}%)</th>{money(tournamentShare)}</tr>}
+-          <tr><th scope="row" colSpan={span}>{split?'Total (net + cash rake share + tournament share)':'Total (net + rake share)'}</th>{money(total)}</tr>
+-        </tfoot>}</table></div>
+-      {!rows.length&&share===0&&<p role="status">No activity for this period and selection.</p>}
+-      {share===null&&needsTerms&&!current&&<p role="status">Loading agent agreements…</p>}
+-      {share===null&&current?.error&&<p role="alert">Could not load agent agreements. <button type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
+-      {split&&tournamentShare===null&&<p role="alert">A paid tournament entry could not be verified. The settlement total is pending.</p>}
+-      {total===null&&tournamentShare!==null&&!(share===null&&needsTerms&&(!current||current.error))&&<p role="status">A required amount or agent agreement is unavailable for this period.</p>}
++        <tbody>{rows.map(row=>{
++          const due=Object.hasOwn(row,'closing')?row.closing:row.result;
++          return <tr key={row.id}><th scope="row"><bdi>{row.name}</bdi></th>
++            {split&&<>{money(row.tournamentNet===null?null:addCents(row.result,-row.tournamentNet))}{money(row.cashRake)}
++              {money(row.tournamentNet)}{money(row.tournamentRake)}</>}
++            <td className="cc-result"><bdi dir="ltr">{summaryMoney(row.result)}</bdi>
++              {!row.adjustment&&<small>{direction(due)}{due!==null&&due!==row.result&&<> <bdi dir="ltr">{summaryMoney(Math.abs(due))}</bdi></>}</small>}</td>
++            {money(addCents(row.cashRake,row.tournamentRake))}
++          </tr>;
++        })}</tbody>
++        {hasActivity&&<tfoot><tr><th scope="row" colSpan={split?5:1}>Total</th>
++          {money(net)}{money(rake)}</tr></tfoot>}</table></div>
++      {hasActivity&&<div className="cc-settlement-total" aria-label="Settlement total">
++        <div><strong>Total result + total rake</strong><span dir="ltr">{summaryMoney(net)} + {summaryMoney(rake)}</span></div>
++        <bdi dir="ltr">{summaryMoney(total)}</bdi></div>}
++      {frozen&&cashTotal!==0&&<p>Recorded rake is allocated in proportion to each player’s recorded rake.</p>}
++      {!hasActivity&&<p role="status">No activity for this period and selection.</p>}
++      {cashTotal===null&&needsTerms&&!current&&<p role="status">Loading agent agreements…</p>}
++      {cashTotal===null&&current?.error&&<p role="alert">Could not load agent agreements. <button type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
++      {split&&tournamentRake===null&&<p role="alert">A paid tournament entry could not be verified. The settlement total is pending.</p>}
++      {total===null&&tournamentRake!==null&&!(cashTotal===null&&needsTerms&&(!current||current.error))&&<p role="status">A required amount or agent agreement is unavailable for this period.</p>}
+     </div>
+   </section>;
+ }
+--- a/assets/css/clubculation.css
++++ b/assets/css/clubculation.css
+@@ -103,3 +103,41 @@
+   #cc-player-summary :is(th, td) { padding: 10px 4px !important; }
+   #cc-player-summary th[scope=row] { min-width: 5.1em; }
+ }
++
++#cc-player-summary thead small, #cc-player-summary .cc-result small {
++  display: block;
++  font-size: .76em;
++  line-height: 1.3;
++  font-weight: 600;
++}
++#cc-player-summary .cc-result small { color: #405f5b; }
++#cc-player-summary tbody td:nth-last-child(-n+2) { font-weight: 750; }
++.cc-settlement-total {
++  display: flex;
++  flex-wrap: wrap;
++  justify-content: space-between;
++  align-items: center;
++  gap: 10px 20px;
++  margin-top: 16px;
++  padding: clamp(16px, 2.2vw, 30px);
++  border-radius: 12px;
++  background: #173f40;
++  color: #fff;
++}
++.cc-settlement-total strong { font-size: clamp(17px, 1.6vw, 24px); }
++.cc-settlement-total span { display: block; margin-top: 4px; color: #cfe5df; }
++.cc-settlement-total > bdi {
++  font-size: clamp(26px, 3vw, 44px);
++  font-weight: 800;
++  white-space: nowrap;
++  font-variant-numeric: tabular-nums;
++}
++@media (max-width: 700px) {
++  #cc-player-summary table:has(th:nth-child(7)) { min-width: 620px; }
++  #cc-player-summary tbody th[scope=row], #cc-player-summary thead th:first-child {
++    position: sticky;
++    left: 0;
++    max-width: 9em;
++    z-index: 1;
++  }
++}
+--- a/tests/club-summary.test.cjs
++++ b/tests/club-summary.test.cjs
+@@ -42,59 +42,68 @@
+   const legacyData=(role,uid)=>({role,legacy:true,cycle,cycles:[],legacyReport:projectLegacy(full,{role,uid})});
+   const doc=w.document, table=()=>doc.querySelector('.cc-summary table');
+   const footer=()=>[...table().tFoot.rows].map(row=>[...row.cells].map(c=>c.textContent));
++  const totals=()=>[...footer()[0].slice(1),doc.querySelector('.cc-settlement-total > bdi').textContent];
+   const body=()=>[...table().tBodies[0].rows].map(r=>[...r.cells].map(c=>c.textContent));
+   const select=async id=>{const el=doc.querySelector('.cc-summary-filter select');await React.act(()=>{el.value=id;el.dispatchEvent(new w.Event('change',{bubbles:true}));});};
+   await mount(legacyData('owner','owner'),{uid:'owner',role:'manager'},false);
+   await React.act(()=>[...doc.querySelectorAll('button')].find(b=>b.textContent==='Summary').click());
+   assert.equal(doc.querySelector('#cc-summary-heading').textContent,'Player settlement');
+   assert.equal(table().closest('[dir]').dir,'ltr');
+-  assert.deepEqual([...table().tHead.rows[0].cells].map(c=>c.textContent),['Player','Net (chips)','Rake']);
+-  assert.deepEqual(footer(),[['Total net','−14.85'],['Total rake share','3'],['Total (net + rake share)','−11.85']]);
+-  await select('A');assert.deepEqual(body(),[['Sam','0','3']]);
+-  assert.deepEqual(footer(),[['Total net','0'],['Total rake share (70%)','2.1'],['Total (net + rake share)','2.1']]);
+-  await select('club');assert.deepEqual(body(),[['Desk','15.75','0']]);
++  assert.deepEqual([...table().tHead.rows[0].cells].map(c=>c.textContent),['Player','Total result','Total rake']);
++  assert.deepEqual(totals(),['−14.85','3','−11.85']);
++  await select('A');assert.deepEqual(body(),[['Sam','0Even','2.1']]);
++  assert.deepEqual(totals(),['0','2.1','2.1']);
++  await select('club');assert.deepEqual(body(),[['Desk','15.75Is owed','0']]);
+   await mount(legacyData('agent','B'),{uid:'B',role:'agent'},true);
+-  assert.equal(doc.querySelector('.cc-summary-filter'),null);assert.deepEqual(body(),[['Pat','−30.6','1.8']]);
++  assert.equal(doc.querySelector('.cc-summary-filter'),null);assert.deepEqual(body(),[['Pat','−30.6Owes','0.9']]);
+   const activity=(primaryAgentId,result)=>({playerId:'Sam',tableId:'same',primaryAgentId,result,rake:10});
+   const calculated=computeCycle({sessions:[activity('A',3650),activity('A',-2800),activity('B',-850)]});
+   await mount({role:'owner',active:true,cycle,details:Object.values(calculated.pairs),agents:Object.values(calculated.agents),cycles:[]},{uid:'owner',role:'manager'},true);
+   assert.equal(doc.querySelector('.cc-summary-filter select').value,'club');
+-  await select('');assert.deepEqual(body(),[['Sam','0','0.3']]);
+-  await select('B');assert.deepEqual(body(),[['Sam','−8.5','0.1']]);
++  await select('');assert.deepEqual(body(),[['Sam','0Even','0.19']]);
++  await select('B');assert.deepEqual(body(),[['Sam','−8.5Owes','0.05']]);
+   full.players.forEach(p=>{delete p.winnings;delete p.losses;});
+   await mount(legacyData('owner','owner'),{uid:'owner',role:'owner'},true);
+-  assert.deepEqual(footer(),[['Total net','−14.85'],['Total rake share','3'],['Total (net + rake share)','−11.85']]);
++  assert.deepEqual(totals(),['−14.85','3','−11.85']);
+   const example={...legacyData('owner','owner'),dateRange:{fromAt:1000,toAt:4000},legacyReport:{
+    agents:[{uid:'A'},{uid:'B'}],players:[
+     {uid:'A',agentUid:'B',result:-14200,rake:515},{uid:'p',agentUid:'A',result:-60800,rake:11795},
+     {uid:'B',result:12500,rake:1111},{uid:'direct',result:500,rake:8100}]}};
+   await mount(example,{uid:'owner',role:'manager'},true);
+-  await select('A');assert.deepEqual(footer(),[['Total net','−750'],['Total rake share (70%)','86.17'],['Total (net + rake share)','−663.83']]);
+-  await select('B');assert.deepEqual(footer(),[['Total net','125'],['Total rake share (50%)','5.56'],['Total (net + rake share)','130.56']]);
+-  await select('');assert.deepEqual(footer(),[['Total net','−620'],['Total rake share','91.73'],['Total (net + rake share)','−528.27']]);
++  await select('A');assert.deepEqual(totals(),['−750','86.17','−663.83']);
++  await select('B');assert.deepEqual(totals(),['125','5.56','130.56']);
++  await select('');assert.deepEqual(totals(),['−620','91.73','−528.27']);
+   await mount(example,{uid:'owner',role:'manager'},true,[]);await select('A');
+-  assert.deepEqual(footer(),[['Total net','−750'],['Total rake share','—'],['Total (net + rake share)','—']]);
++  assert.deepEqual(totals(),['−750','—','—']);
+   await mount(example,{uid:'owner',role:'manager'},true,[{uid:'A',agentPct:0}]);await select('A');
+-  assert.deepEqual(footer(),[['Total net','−750'],['Total rake share (0%)','0'],['Total (net + rake share)','−750']]);
+-  assert.deepEqual(body(),[['A','−142','5.15'],['p','−608','117.95']]);
++  assert.deepEqual(totals(),['−750','0','−750']);
++  assert.deepEqual(body(),[['A','−142Owes','0'],['p','−608Owes','0']]);
+   const splitReport={...example,tournamentSettlement:{percent:30,rows:[
+     {uid:'p',name:'p',agentId:'A',tournamentNet:-20000,buyIns:20000,share:6000},
+     {uid:'new',name:'New entrant',agentId:'A',tournamentNet:0,buyIns:10000,share:3000},
+     {uid:'B',name:'B',agentId:'B',tournamentNet:20000,buyIns:20000,share:6000}]}};
+   await mount(splitReport,{uid:'owner',role:'manager'},true);await select('A');
+-  assert.deepEqual([...table().tHead.rows[0].cells].map(c=>c.textContent),['Player','Cash net','Tournament net','Cash rake','Tournament share (30%)']);
+-  assert.deepEqual(body(),[['A','−142','0','5.15','0'],['New entrant','0','0','0','30'],['p','−408','−200','117.95','60']]);
+-  assert.deepEqual(footer().map(c=>c[1]),['−750','86.17','90','−573.83']);
++  assert.deepEqual([...table().tHead.rows[0].cells].map(c=>c.textContent),['Player','Cash','Cash rake (70%)','Tournament','Tournament rake (30%)','Total result','Total rake']);
++  assert.deepEqual(body(),[['A','−142','3.61','0','0','−142Owes','3.61'],['New entrant','0','0','0','30','0Even','30'],['p','−408','82.56','−200','60','−608Owes','142.56']]);
++  assert.deepEqual(footer(),[['Total','−750','176.17']]);
++  assert.equal(table().tFoot.rows[0].cells[0].colSpan,5);
++  assert.deepEqual(totals(),['−750','176.17','−573.83']);
++  assert.doesNotMatch(doc.querySelector('#cc-player-summary').textContent,/share/i);
++  const missingTournament={...splitReport,tournamentSettlement:{percent:30,rows:[
++    {...splitReport.tournamentSettlement.rows[0],tournamentNet:null,share:null},splitReport.tournamentSettlement.rows[0]]}};
++  await mount(missingTournament,{uid:'owner',role:'manager'},true);await select('A');
++  assert.deepEqual(body()[1],['p','—','82.56','—','—','−608Owes','—']);
++  assert.deepEqual(totals(),['−750','—','—']);
+   const centExample={...example,legacyReport:{agents:[{uid:'A'}],players:[
+     {uid:'A',result:-20000,rake:20000},{uid:'a',agentUid:'A',result:-30000,rake:10005},
+     {uid:'b',agentUid:'A',result:10000,rake:20005}]}};
+   await mount(centExample,{uid:'owner',role:'manager'},true);await select('A');
+-  assert.deepEqual(footer(),[['Total net','−400'],['Total rake share (70%)','350.07'],['Total (net + rake share)','−49.93']]);
+-  assert.deepEqual(body(),[['a','−300','100.05'],['A','−200','200'],['b','100','200.05']]);
+-  assert.ok([...table().tFoot.rows].every(row=>row.cells[0].colSpan===2));
++  assert.deepEqual(totals(),['−400','350.07','−49.93']);
++  assert.deepEqual(body(),[['a','−300Owes','70.04'],['A','−200Owes','140'],['b','100Is owed','140.03']]);
++  assert.ok([...table().tFoot.rows].every(row=>row.cells[0].colSpan===1));
+   const closed={...example,dateRange:null,cycle:{...cycle,status:'closed'},legacyReport:{...example.legacyReport,agents:[{uid:'A',commission:370},{uid:'B',commission:111}]}};
+   await mount(closed,{uid:'owner',role:'manager'},true);await select('A');
+-  assert.deepEqual(footer(),[['Total net','−750'],['Total recorded rake share','3.7'],['Total (net + rake share)','−746.3']]);
++  assert.deepEqual(totals(),['−750','3.7','−746.3']);
+   await mount(legacyData('player','Sam'),{uid:'Sam',role:'player'},true);assert.equal(table(),null);
+  }finally{await React.act(()=>root.unmount());w.close();}
+ });

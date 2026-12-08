@@ -1,0 +1,38 @@
+name: Include agents' personal play in staff reports
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/report-personal-play.yml'
+      - 'releases/report-personal-play/**'
+permissions:
+  contents: read
+concurrency:
+  group: pokerten-production-firebase-release
+  cancel-in-progress: false
+jobs:
+  report:
+    if: github.repository == 'aaciyoni-bot/pokerten' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/report-personal-play
+            releases/settlement-summary
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/firebase" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Verify both report scopes and update only pkSettlementReport
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: python releases/report-personal-play/release.py
+      - name: Recheck the active report revision
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: python releases/report-personal-play/release.py --verify

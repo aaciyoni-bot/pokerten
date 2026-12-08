@@ -1,0 +1,78 @@
+name: Publish web version 454
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/web-version-454.yml'
+      - 'releases/web-version-454/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check previous Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16172982009" | jq -e '.expired == false and .workflow_run.id == 48073152182 and .digest == "sha256:27afeae9a7173576e2e130b021e45c37b618ff2d3ab217adbae796e37ca7134e"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48073152182
+          artifact-ids: 16172982009
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Update the web release markers
+        run: python releases/web-version-454/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+      - name: Test the published updater against the packaged release
+        run: |
+          tar -xf "$RUNNER_TEMP/artifact.tar" ./assets/js/app-update.js ./index.html ./sw.js ./update.html ./assets/release.json
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          node --test tests/app-update.test.cjs releases/web-version-454/version.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm the current Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = eaeb68256b68360f4ae82d1c7e2441eb094403ea
+      - name: Publish website
+        id: pages
+        uses: actions/deploy-pages@v4

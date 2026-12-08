@@ -1,0 +1,199 @@
+--- a/src/clubculation.jsx
++++ b/src/clubculation.jsx
+@@ -25,9 +25,10 @@
+ const clubDay=n=>{if(!Number.isFinite(n))return '';const p=clubParts(n);return `${p.year}-${String(p.month).padStart(2,'0')}-${String(p.day).padStart(2,'0')}`;};
+ const rangeDates = range => clubDay(range.fromAt) + " – " + clubDay(range.toAt - 1);
+-function ReportDates({data,range,onRange,onCurrent,busy}){
+- const [from,setFrom]=useState(''),[to,setTo]=useState(''),[error,setError]=useState('');
+- useEffect(()=>{if(range){setFrom(clubDay(range.fromAt));setTo(clubDay(range.toAt-1));}},[range?.fromAt,range?.toAt]);
++function ReportDates({data,range,onRange,onCurrent,busy,filters,changeFilters}){
++ const {from,to}=filters;
++ const [error,setError]=useState('');
++ const setFrom=from=>changeFilters({from}),setTo=to=>changeFilters({to});
+  if(!data.supportsDateRange)return null;
+- return <details className="st-panel" open={!!range}><summary style={{minHeight:44,cursor:'pointer',fontWeight:750}}>Report dates · View history</summary><p className="st-muted">The current cycle stays open until a manager closes it manually. Viewing history does not reset the cycle or change balances.</p><form className="st-filters" aria-label="Report date range" onSubmit={e=>{e.preventDefault();const fromAt=clubDayStart(from),toAt=clubDayStart(to,true);if(!Number.isFinite(fromAt)||!Number.isFinite(toAt)||fromAt>=toAt){setError('Choose a valid start and end date. The end date must be on or after the start date.');return;}setError('');onRange({fromAt,toAt});}}><label>From date<input type="date" required value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To date (inclusive)<input type="date" required value={to} onChange={e=>setTo(e.target.value)}/></label><button disabled={busy} className="st-primary">View date range</button></form>{error&&<p role="alert" className="st-error">{error}</p>}<p className="st-muted">All dates use club time (Asia/Jerusalem). Both selected dates are included. Historical reports use cash-outs and completed tournaments recorded within the selected dates. Chips shown are the current balance.</p>{range&&<div className="st-actions"><strong>Date range · Read only · {rangeDates(range)}</strong><button disabled={busy} onClick={onCurrent}>Back to current cycle</button></div>}</details>;
++ return <details className="st-panel" open={!!range||!!from||!!to}><summary style={{minHeight:44,cursor:'pointer',fontWeight:750}}>Report dates · View history</summary><p className="st-muted">The current cycle stays open until a manager closes it manually. Viewing history does not reset the cycle or change balances.</p><form className="st-filters" aria-label="Report date range" onSubmit={e=>{e.preventDefault();const fromAt=clubDayStart(from),toAt=clubDayStart(to,true);if(!Number.isFinite(fromAt)||!Number.isFinite(toAt)||fromAt>=toAt){setError('Choose a valid start and end date. The end date must be on or after the start date.');return;}setError('');onRange({fromAt,toAt});}}><label>From date<input type="date" required value={from} onChange={e=>setFrom(e.target.value)}/></label><label>To date (inclusive)<input type="date" required value={to} onChange={e=>setTo(e.target.value)}/></label><button disabled={busy} className="st-primary">View date range</button></form>{error&&<p role="alert" className="st-error">{error}</p>}<p className="st-muted">All dates use club time (Asia/Jerusalem). Both selected dates are included. Historical reports use cash-outs and completed tournaments recorded within the selected dates. Chips shown are the current balance.</p>{range&&<div className="st-actions"><strong>Date range · Read only · {rangeDates(range)}</strong><button disabled={busy} onClick={onCurrent}>Back to current cycle</button></div>}</details>;
+ }
+ function previousCycle(data){
+@@ -112,6 +113,7 @@
+ }
+ 
+-function ReportView({data,clubId,clubName,userId}) {
+-  const [selection,setSelection]=useState('Players'),[query,setQuery]=useState(''),[page,setPage]=useState(0),[notice,setNotice]=useState('');
++function ReportView({data,clubId,clubName,userId,filters,changeFilters}) {
++  const {selection,query,page}=filters;
++  const [notice,setNotice]=useState('');
+   const report=useMemo(()=>officeSheets(data,{clubId,clubName,userId}),[data,clubId,clubName,userId]);
+   const base=report.sheets.find(s=>s.name===selection)||report.sheets.find(s=>s.name==='Players');
+@@ -121,5 +123,5 @@
+   const pages=Math.max(1,Math.ceil(sheet.rows.length/25)),shownPage=Math.min(page,pages-1);
+   const preview={...sheet,rows:sheet.rows.slice(shownPage*25,(shownPage+1)*25),totals:shownPage===pages-1?sheet.totals:null};
+-  const select=s=>{setSelection(s);setQuery('');setPage(0);setNotice('');};
++  const select=s=>{changeFilters({selection:s,query:'',page:0});setNotice('');};
+   function output(kind){
+     setNotice('');
+@@ -136,5 +138,5 @@
+   return <section className="cc-panel" aria-label="Clubculation report">
+     <div className="cc-tools"><label>Report<select value={base.name} onChange={e=>select(e.target.value)}>{report.sheets.map(s=><option key={s.name} value={s.name}>{s.name==='Agents'?'Agent summary':s.name==='Players'?'Player totals':s.notes[0].replace(/^POKERTEN — /,'')}</option>)}</select></label>
+-      <label>{base.name==='Agents'?'Search agents':'Search players'}<input type="search" value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}}/></label>
++      <label>{base.name==='Agents'?'Search agents':'Search players'}<input type="search" value={query} onChange={e=>{changeFilters({query:e.target.value,page:0});}}/></label>
+       <button type="button" onClick={()=>output('excel')}>Export Excel</button><button type="button" onClick={()=>output('print')}>Print report</button></div>
+     {global.__POKERTEN_NATIVE__&&<a className="cc-browser" href="https://pokerten.com/backoffice.html" target="_blank" rel="noopener noreferrer">Open in browser to print or save files</a>}
+@@ -142,5 +144,5 @@
+     <h2>{base.notes[0].replace(/^POKERTEN — /,'')}</h2><p className="cc-muted">{base.notes[1]} · {sheet.rows.length} rows</p>
+     {sheet.rows.length?<div className="cc-scroll"><ReportTable sheet={preview}/></div>:<p role="status">No matching records.</p>}
+-    {pages>1&&<div className="cc-pager"><button disabled={!shownPage} onClick={()=>setPage(shownPage-1)}>Previous</button><span>{shownPage+1} / {pages}</span><button disabled={shownPage>=pages-1} onClick={()=>setPage(shownPage+1)}>Next</button></div>}
++    {pages>1&&<div className="cc-pager"><button disabled={!shownPage} onClick={()=>changeFilters({page:shownPage-1})}>Previous</button><span>{shownPage+1} / {pages}</span><button disabled={shownPage>=pages-1} onClick={()=>changeFilters({page:shownPage+1})}>Next</button></div>}
+   </section>;
+ }
+@@ -221,5 +223,5 @@
+       try{
+         const request=call('pkSettlementTerms',{clubId,action:'list'});
+-        const answer=await (global.PokerAuthUI?.withTimeout?global.PokerAuthUI.withTimeout(request,30000):request);
++        const answer=await request;
+         if(!Array.isArray(answer.members)||answer.role!==data.role)throw Error('Invalid agreement list');
+         if(active)setAgreements({data,terms:new Map(answer.members.map(m=>[m.uid,m]))});
+@@ -258,17 +260,44 @@
+ }
+ 
+-function Office({user,clubId,clubName,call,onBack,initialSummary=false}) {
+-  const [summary,setSummary]=useState(initialSummary),[agent,setAgent]=useState('');
+-  const [cycle,setCycle]=useState(''),[range,setRange]=useState(null),[attempt,setAttempt]=useState(0),[state,setState]=useState(null);
++function readFilters(key) {
++  const defaults={cycle:'',range:null,from:'',to:'',agent:'',selection:'Players',query:'',page:0};
++  try {
++    const saved=JSON.parse(global.localStorage.getItem(key));
++    if(!saved||typeof saved!=='object')return defaults;
++    const restored={...defaults};
++    for(const k of ['cycle','agent','selection','query'])if(typeof saved[k]==='string')restored[k]=saved[k];
++    for(const k of ['from','to'])if(clubDayStart(saved[k])!=null)restored[k]=saved[k];
++    if(Number.isSafeInteger(saved.page)&&saved.page>=0)restored.page=saved.page;
++    const range=saved.range;
++    if(range&&Number.isSafeInteger(range.fromAt)&&Number.isSafeInteger(range.toAt)
++      &&range.fromAt>=0&&range.fromAt<range.toAt&&range.toAt<=8640000000000000){
++      restored.range={fromAt:range.fromAt,toAt:range.toAt};
++      restored.cycle='';
++    }
++    return restored;
++  }catch{return defaults;}
++}
++function Office(props) {
++  const identity=JSON.stringify([props.clubId,props.user.uid,props.user.role]);
++  return <ScopedOffice key={identity} storageKey={'pokerten:report-filters:'+identity} {...props}/>;
++}
++function ScopedOffice({user,clubId,clubName,call,onBack,initialSummary=false,storageKey}) {
++  const [filters,setFilters]=useState(()=>readFilters(storageKey));
++  const changeFilters=patch=>setFilters(previous=>({...previous,...patch}));
++  const {agent,cycle,range}=filters;
++  const setAgent=agent=>changeFilters({agent}),setCycle=cycle=>changeFilters({cycle,range:null,page:0});
++  useEffect(()=>{try{global.localStorage.setItem(storageKey,JSON.stringify(filters));}catch{}},[storageKey,filters]);
++  const [summary,setSummary]=useState(initialSummary),[attempt,setAttempt]=useState(0),[state,setState]=useState(null);
+   const scope=JSON.stringify([clubId,user.uid,user.role,cycle,range,attempt]);
+   const fresh=state?.scope===scope?state:null;
+   useEffect(()=>{
+-    let alive=true,seq=0;
++    let alive=true,pending=false;
+     const load=async()=>{
+-      const id=++seq;
++      if(pending)return;
++      pending=true;
+       try{
+         const request=call('pkSettlementReport',{clubId,...(range|| (cycle?{cycleId:cycle}:{}))});
+-        const d=await (global.PokerAuthUI?.withTimeout?global.PokerAuthUI.withTimeout(request,30000):request);
+-        if(!alive||id!==seq)return;
++        const d=await request;
++        if(!alive)return;
+         if(!['owner','agent'].includes(d.role)){
+           setState({scope,error:'Club manager or agent access is required.'});
+@@ -281,10 +310,12 @@
+         }
+       }catch(e){
+-        if(!alive||id!==seq)return;
++        if(!alive)return;
+         const code=String(e?.code||'').split('/').pop();
+         const error=code==='permission-denied'?'Club manager or agent access is required.':
+           code==='unauthenticated'?'Sign in to view this club report.':'Unable to load this club report. Please try again.';
+-        setState({scope,error});
+-      }
++        const temporary=['timeout','unavailable','deadline-exceeded','network-request-failed'].includes(code);
++        setState(previous=>temporary&&previous?.scope===scope&&previous.data
++          ? {...previous,refreshFailed:true} : {scope,error});
++      }finally{pending=false;}
+     };
+     const wake=()=>{if(!document.hidden)load();};
+@@ -293,11 +324,12 @@
+     return()=>{alive=false;clearInterval(timer);global.removeEventListener('pk-club-changed',wake);document.removeEventListener('visibilitychange',wake);};
+   },[scope,call]);
+-  const d=fresh?.data,reset=()=>{setCycle('');setRange(null);};
++  const d=fresh?.data,reset=()=>changeFilters({cycle:'',range:null,from:'',to:'',page:0});
+   return <main className="cc-office settlement-app" dir="ltr">
+     <header className="cc-head"><div><p>POKERTEN · {clubName||clubId}</p><h1>{summary?'Summary':'CLUBCULATION'}</h1>{d&&!summary&&<p>{d.role==='agent'?'Agent reports':'Club management reports'}</p>}</div><div className="cc-tools">{d&&<button type="button" onClick={()=>setSummary(!summary)}>{summary?'Detailed reports':'Summary'}</button>}<button type="button" onClick={onBack}>Back to management</button></div></header>
+     {fresh?.error?<div className="cc-panel" role="alert">{fresh.error} <button onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>:!d?<p role="status">Loading your club report…</p>:<>
++      {fresh?.refreshFailed&&<p role="status">Showing the last loaded report. Refresh is pending.</p>}
+       <div className="cc-period">{!range&&d.cycles?.length>0&&<CyclePicker data={d} cycleId={cycle} setCycleId={setCycle}/>}
+-        <ReportDates data={d} range={range} onRange={x=>{setRange(x);setCycle('');}} onCurrent={reset} busy={false}/></div>
+-      {d.needsPeriodStart||!d.legacy&&!d.active?<p role="status">A confirmed reporting period is required. Select a previous cycle or date range.</p>:summary?<PlayerSummary call={call} clubId={clubId} data={d} userId={user.uid} agent={agent} setAgent={setAgent}/>:<ReportView data={d} clubId={clubId} clubName={clubName||clubId} userId={user.uid}/>}
++        <ReportDates data={d} range={range} filters={filters} changeFilters={changeFilters} onRange={range=>changeFilters({range,cycle:'',page:0})} onCurrent={reset} busy={false}/></div>
++      {d.needsPeriodStart||!d.legacy&&!d.active?<p role="status">A confirmed reporting period is required. Select a previous cycle or date range.</p>:summary?<PlayerSummary call={call} clubId={clubId} data={d} userId={user.uid} agent={agent} setAgent={setAgent}/>:<ReportView data={d} clubId={clubId} clubName={clubName||clubId} userId={user.uid} filters={filters} changeFilters={changeFilters}/>}
+     </>}
+     {(!d||fresh?.error)&&(cycle||range)&&<button onClick={reset}>Back to current cycle</button>}
+--- a/tests/club-summary.test.cjs
++++ b/tests/club-summary.test.cjs
+@@ -59,5 +59,6 @@
+   const calculated=computeCycle({sessions:[activity('A',3650),activity('A',-2800),activity('B',-850)]});
+   await mount({role:'owner',active:true,cycle,details:Object.values(calculated.pairs),agents:Object.values(calculated.agents),cycles:[]},{uid:'owner',role:'manager'},true);
+-  assert.deepEqual(body(),[['Sam','0','0.3']]);
++  assert.equal(doc.querySelector('.cc-summary-filter select').value,'club');
++  await select('');assert.deepEqual(body(),[['Sam','0','0.3']]);
+   await select('B');assert.deepEqual(body(),[['Sam','−8.5','0.1']]);
+   full.players.forEach(p=>{delete p.winnings;delete p.losses;});
+@@ -96,2 +97,49 @@
+  assert.ok(html.includes("setClubSummary(summary); changeView('clubculation')"));
+ });
++
++test('report filters survive exit and reload, stay scoped, and reset on current cycle',async()=>{
++ const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',pretendToBeVisual:true,url:'https://test.invalid'});
++ const w=dom.window;Object.assign(global,{window:w,document:w.document,IS_REACT_ACT_ENVIRONMENT:true});
++ w.React=React;
++ const root=require('./ui/node_modules/react-dom/client').createRoot(w.document.getElementById('root'));
++ const {Simulate}=require('./ui/node_modules/react-dom/test-utils');
++ const doc=w.document,calls=[];
++ let version=0,pendingError=null;
++ async function mount(uid='owner',clubId='test'){
++  const call=async(name,args)=>{
++   if(name==='pkSettlementTerms')return {role:'owner',members:[{uid:'A',agentPct:70}]};
++   calls.push({...args});
++   if(pendingError)throw pendingError;
++   const report={role:'owner',legacy:true,supportsDateRange:true,cycle,legacyReport:projectLegacy(legacy(),{role:'owner',uid})};
++   if(args.fromAt)return {...report,readOnly:true,dateRange:{fromAt:args.fromAt,toAt:args.toAt}};
++   return report;
++  };
++  await React.act(()=>root.render(React.createElement(w.PokerClubculation.Office,{key:++version,user:{role:'manager',uid},clubId,call,initialSummary:true})));
++ }
++ const dates=()=>[...doc.querySelectorAll('input[type=date]')];
++ try{
++  w.eval(fs.readFileSync(require.resolve('../assets/js/clubculation.js'),'utf8'));
++  await mount();
++  await React.act(()=>{const [from,to]=dates();from.value='2026-11-24';Simulate.change(from);to.value='2026-12-08';Simulate.change(to);});
++  await React.act(()=>Simulate.submit(doc.querySelector('form')));
++  const range={...calls.at(-1)};
++  assert.equal(range.fromAt,Date.parse('2026-11-23T22:00:00Z'));
++  assert.equal(range.toAt,Date.parse('2026-12-08T22:00:00Z'));
++  await React.act(()=>{const el=doc.querySelector('.cc-summary-filter select');el.value='A';Simulate.change(el);});
++  await mount();assert.deepEqual(calls.at(-1),range);
++  assert.deepEqual(dates().map(d=>d.value),['2026-11-24','2026-12-08']);
++  assert.equal(doc.querySelector('.cc-summary-filter select').value,'A');
++  pendingError=Object.assign(Error(),{code:'functions/unavailable'});
++  await React.act(()=>w.dispatchEvent(new w.Event('pk-club-changed')));
++  assert.ok(doc.querySelector('.cc-summary table')&&doc.body.textContent.includes('last loaded report'));
++  pendingError=Object.assign(Error(),{code:'functions/permission-denied'});
++  await React.act(()=>w.dispatchEvent(new w.Event('pk-club-changed')));
++  assert.equal(doc.querySelector('.cc-summary table'),null);
++  pendingError=null;
++  await mount('owner','another');assert.deepEqual(calls.at(-1),{clubId:'another'});
++  await mount('someone');assert.deepEqual(calls.at(-1),{clubId:'test'});assert.equal(doc.querySelector('.cc-summary-filter select').value,'');
++  await mount();assert.deepEqual(calls.at(-1),range);
++  await React.act(()=>[...doc.querySelectorAll('button')].find(b=>b.textContent==='Back to current cycle').click());
++  await mount();assert.deepEqual(calls.at(-1),{clubId:'test'});assert.deepEqual(dates().map(d=>d.value),['','']);
++ }finally{await React.act(()=>root.unmount());dom.window.close();}
++});

@@ -1,0 +1,87 @@
+name: Publish web settlement filter persistence and loading fixes
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/report-filters.yml'
+      - 'releases/report-filters/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check net results, agreed share, role and period scopes
+        run: |
+          git apply releases/settlement-summary/client.patch releases/settlement-summary/report.patch
+          git apply releases/report-agent-attribution/ui.patch
+          git apply releases/english-summary/ui.patch
+          git apply releases/net-summary/ui.patch
+          git apply releases/player-rake-summary/ui.patch
+          git apply releases/report-filters/ui.patch
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          node scripts/build-clubculation.cjs
+          node --test tests/club-summary.test.cjs tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs tests/ui/settlement-export.test.cjs
+      - name: Check previous Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16180794711" | jq -e '.expired == false and .workflow_run.id == 48090571241 and .digest == "sha256:d44890dd5824bdc6db377cbcf82611a937e3853c0d8f74dda442d385415c683f"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48090571241
+          artifact-ids: 16180794711
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Package the web report
+        run: |
+          python releases/report-filters/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          tar -xf "$RUNNER_TEMP/artifact.tar" ./assets/js/app-update.js ./index.html ./sw.js ./update.html ./assets/release.json
+          node --test tests/app-update.test.cjs releases/report-filters/version.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm the current Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = bf1cb5fbeee1069add3a7ee710bb8c4db31dbdac
+      - name: Publish the web report
+        id: pages
+        uses: actions/deploy-pages@v4

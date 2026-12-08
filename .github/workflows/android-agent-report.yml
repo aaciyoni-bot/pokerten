@@ -1,0 +1,82 @@
+name: Publish Android staff report update
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-agent-report.yml'
+      - 'releases/android-agent-report/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify previous Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16167601059" | jq -e '.expired == false and .workflow_run.id == 48059552396 and .digest == "sha256:48f2b41255b87556934051d81d48cf70664cf4c555a8ade583f2665997f8afb0"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48059552396
+          artifact-ids: 16167601059
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Package and test the Android report
+        run: |
+          set -euo pipefail
+          python releases/android-agent-report/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          cd "$RUNNER_TEMP"
+          file=$(tar -xOf artifact.tar ./mobile-updates/android-13/latest.json | jq -er '.url | split("/") | last')
+          tar -xOf artifact.tar "./mobile-updates/android-13/$file" > report.zip
+          unzip -p report.zip assets/js/clubculation.js > android-report.js
+          cd "$GITHUB_WORKSPACE"
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          REPORT_CLIENT="$RUNNER_TEMP/android-report.js" node --test tests/report-agent-attribution.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm active Pages release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 1b5341a844efcb01795077f6b44ebcf986292d8b
+      - name: Publish verified Android update
+        id: pages
+        uses: actions/deploy-pages@v4

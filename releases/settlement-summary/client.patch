@@ -1,0 +1,219 @@
+diff --git a/assets/css/clubculation.css b/assets/css/clubculation.css
+index f384865..c9d1f32 100644
+--- a/assets/css/clubculation.css
++++ b/assets/css/clubculation.css
+@@ -10,3 +10,22 @@
+ .cc-table td,.cc-table th{padding:9px 12px;border-bottom:1px solid #334553;text-align:start}.cc-table th,.cc-table tfoot{color:#fff;background:#203345}
+ .cc-number{font-variant-numeric:tabular-nums;white-space:nowrap}.cc-pager{margin-top:12px}.cc-print-frame{position:fixed;width:1px;height:1px;left:0;bottom:0;border:0;pointer-events:none;opacity:0}
+ @media(max-width:550px){.cc-tools label{width:100%}.cc-tools select,.cc-tools input{width:100%}.cc-table td,.cc-table th{padding:7px 8px}}
++
++.cc-summary{min-width:0;color:#193b3b;font-family:Heebo,Arial,sans-serif}
++.cc-summary-filter{display:flex;align-items:center;gap:.65rem;color:#eef2f7;margin-bottom:.75rem;font-weight:700}
++.cc-summary-filter select{color-scheme:dark;max-width:75%;min-height:44px;padding:5px 12px;background:#152635;color:#eef2f7;border:1px solid #536776;border-radius:8px;font:inherit}
++.cc-paper{background:#f8f9f6;padding:clamp(12px,2.35vw,36px);color:#193b3b}
++.cc-paper header{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 18px;margin-bottom:clamp(14px,1.7vw,26px)}
++.cc-paper header h2{margin:0;font-size:clamp(23px,3vw,42px);font-weight:800;line-height:1.18}
++.cc-paper header span{color:#526865;font-size:clamp(15px,1.9vw,27px);font-variant-numeric:tabular-nums}
++.cc-summary-scroll{overflow:auto}
++.cc-summary .cc-paper table{border-collapse:collapse;table-layout:fixed;width:100%;min-width:520px;font-size:clamp(16px,1.9vw,28px);line-height:1.3}
++.cc-summary th,.cc-summary td{border:0;border-bottom:1px solid #c7d3cf;padding:clamp(12px,1.65vw,25px) 7px;text-align:center;vertical-align:middle;color:inherit;white-space:normal}
++.cc-summary thead th{background:#183f41;color:white;font-weight:750}
++.cc-summary tr>:first-child{width:25%;text-align:start;padding-inline-start:clamp(10px,2vw,30px);overflow-wrap:anywhere}
++.cc-summary tbody tr{background:white}.cc-summary tbody tr:nth-child(even){background:#eff4f2}
++.cc-summary tbody th,.cc-summary td:nth-last-child(-n+2),.cc-summary tfoot{font-weight:800}
++.cc-summary td bdi{white-space:nowrap;font-variant-numeric:tabular-nums}
++.cc-summary tfoot tr{background:#daf0e9}
++.cc-paper p{font-size:15px;margin:14px 0 0}
++@media(max-width:600px){.cc-summary .cc-paper table{min-width:0;font-size:clamp(11px,3.3vw,16px)}.cc-summary th,.cc-summary td{padding:12px 3px}.cc-summary td bdi{white-space:normal;overflow-wrap:anywhere}.cc-summary tr>:first-child{width:25%;padding-inline-start:4px}}
+diff --git a/scripts/locales/clubculation.cjs b/scripts/locales/clubculation.cjs
+index 0598700..7492ea6 100644
+--- a/scripts/locales/clubculation.cjs
++++ b/scripts/locales/clubculation.cjs
+@@ -13,18 +13,18 @@ function clubculationEntry(html,version) {
+   const route="currentView === 'settlement' && activeClub && React.createElement";
+   replaceOnce(route,`currentView === 'clubculation' && activeClub && React.createElement('div',{className:'club-admin scrollable-content aurora-bg'},
+     canOpenBackoffice(effUser) ? React.createElement(window.PokerClubculation.Office,{
+-      key:JSON.stringify([activeClub.id,effUser.uid,effUser.role,effUser.status]), user:effUser,clubId:activeClub.id,clubName:activeClub.name,call:pokerCommand,onBack:()=>changeView('backoffice')
++      key:JSON.stringify([activeClub.id,effUser.uid,effUser.role,effUser.status]), user:effUser,clubId:activeClub.id,clubName:activeClub.name,call:pokerCommand,initialSummary:clubSummary,onBack:()=>changeView('backoffice')
+     }) : React.createElement('div',{role:'alert',className:'p-4'},'Club manager or agent access is required. ',React.createElement('button',{type:'button',onClick:()=>changeView('lobby')},'Back to lobby'))), `+route);
+   // Keep the shared navigation and show a plain profile avatar in the report.
+   const profileImage="'aria-label':'My profile'},React.createElement('img',{src:avatarUrl(user),alt:''}),";
+   replaceOnce(profileImage,profileImage+"currentView!=='clubculation' && ");
+   const action="cashierOnly: currentView === 'cashier',";
+-  replaceOnce(action,action+"\n    onClubculation: () => changeView('clubculation'),");
++  replaceOnce(action,action+"\n    onClubculation: (summary=false) => { setClubSummary(summary); changeView('clubculation'); },");
+   replaceOnce("function BackofficeView({\n  cashierOnly", "function BackofficeView({\n  onClubculation,\n  cashierOnly");
+   const nav="React.createElement('nav',{className:'management-tabs','aria-label':'Management navigation'},";
+-  replaceOnce(nav,nav+"\n  canOpenBackoffice(user)&&onClubculation&&React.createElement('button',{type:'button','data-clubculation-entry':true,onClick:onClubculation},'CLUBCULATION'),");
++  replaceOnce(nav,nav+"\n  canOpenBackoffice(user)&&onClubculation&&React.createElement('button',{type:'button','data-clubculation-entry':true,onClick:()=>onClubculation(true)},'סיכום'),\n  canOpenBackoffice(user)&&onClubculation&&React.createElement('button',{type:'button',onClick:()=>onClubculation(false)},'CLUBCULATION'),");
+   const initial="const [currentView, setCurrentView] = useState('auth');";
+-  replaceOnce(initial,initial+"\n  const openClubReports=useRef(new URLSearchParams(location.search).get('workspace')==='clubculation');");
++  replaceOnce(initial,initial+"\n  const [clubSummary,setClubSummary]=useState(false);\n  const openClubReports=useRef(new URLSearchParams(location.search).get('workspace')==='clubculation');");
+   const entered="setActiveClubState(club);\n      changeView('lobby');";
+   replaceOnce(entered,"setActiveClubState(club);\n      const target=openClubReports.current?'clubculation':'lobby';\n      openClubReports.current=false;\n      changeView(target);");
+   // An explicit browser launch opens the club selector, even with a saved table.
+diff --git a/src/clubculation.jsx b/src/clubculation.jsx
+index e5c83de..70ce338 100644
+--- a/src/clubculation.jsx
++++ b/src/clubculation.jsx
+@@ -138,7 +138,68 @@ function ReportView({data,clubId,clubName,userId}) {
+   </section>;
+ }
+ 
+-function Office({user,clubId,clubName,call,onBack}) {
++const summaryColumns=[
++  ['winnings','סכום הזכיות'], ['losses','סכום ההפסדים'],
++  ['result','תוצאה נטו בצ׳יפים'], ['rake','רייק מחושב']
++];
++function summaryModel(data,userId,selectedAgent) {
++  const legacy=data.legacyReport;
++  const agents=new Map();
++  const direct='club';
++  const accounts=data.legacy?legacy.agents||[]:data.agents||[data.agent].filter(Boolean);
++  for(const a of accounts)agents.set(a.uid||a.agentId,a.name||a.agentName||a.uid||a.agentId);
++  const players=new Map();
++  const entries=data.legacy?legacy.players:data.details;
++  if(!Array.isArray(entries))throw Error('Missing settlement rows');
++  for(const entry of entries) {
++    const id=data.legacy?entry.uid:entry.playerId;
++    if(data.legacy&&id===legacy.ownerUid)continue;
++    const agentId=data.legacy?(entry.agentUid&&entry.agentUid!==id?entry.agentUid:direct):entry.agentId||direct;
++    if(data.role==='agent'&&agentId!==userId)continue;
++    if(!agents.has(agentId))agents.set(agentId,agentId);
++    if(selectedAgent&&agentId!==selectedAgent)continue;
++    const values=data.legacy?entry:entry.totals;
++    if(!players.has(id))players.set(id,{id,name:entry.name||entry.playerName||id,winnings:0,losses:0,result:0,rake:0});
++    const player=players.get(id);
++    for(const [key] of summaryColumns) {
++      const value=values?.[key];
++      player[key]=Number.isSafeInteger(value)&&player[key]!==null?player[key]+value:null;
++    }
++  }
++  if(agents.has(direct))agents.set(direct,'ללא סוכן');
++  const rows=[...players.values()].filter(p=>summaryColumns.some(([key])=>p[key]!==0))
++    .sort((a,b)=>a.name.localeCompare(b.name,'he')||a.id.localeCompare(b.id));
++  const totals=Object.fromEntries(summaryColumns.map(([key])=>[key,
++    rows.every(p=>Number.isSafeInteger(p[key]))?rows.reduce((total,p)=>total+p[key],0):null]));
++  return {rows,agents,totals};
++}
++const summaryDate=new Intl.DateTimeFormat('he-IL',{timeZone:CLUB_TIME_ZONE,year:'numeric',month:'numeric',day:'numeric'});
++const summaryMoney=cents=>cents===null?'—':number.format(cents/100).replace('-','−');
++function PlayerSummary({data,userId,agent,setAgent}) {
++  const {rows,agents,totals}=useMemo(()=>summaryModel(data,userId,data.role==='agent'?userId:agent),[data,userId,agent]);
++  const start=data.dateRange?.fromAt??data.cycle.startAt;
++  const end=data.dateRange?data.dateRange.toAt-1:data.cycle.endAt??data.legacyReport?.asOf??Date.now();
++  const cells=row=>summaryColumns.map(([key])=><td key={key}><bdi dir="ltr">{summaryMoney(row[key])}</bdi></td>);
++  return <section className="cc-summary" dir="rtl" lang="he" aria-labelledby="cc-summary-heading">
++    {data.role==='owner'&&<label className="cc-summary-filter">הצג לפי
++      <select value={agent} onChange={e=>setAgent(e.target.value)}><option value="">כל הקלאב</option>
++        {[...agents].sort((a,b)=>a[1].localeCompare(b[1],'he')).map(([id,name])=><option key={id} value={id}>{name}</option>)}
++        {agent&&!agents.has(agent)&&<option value={agent}>הסוכן שנבחר</option>}
++      </select></label>}
++    <div className="cc-paper"><header><h2 id="cc-summary-heading">התחשבנות שחקנים</h2>
++      <span dir="ltr">{summaryDate.formatRange(start,end)}</span></header>
++      <div className="cc-summary-scroll" tabIndex="0" role="region" aria-label="טבלת התחשבנות">
++        <table><thead><tr><th scope="col">שחקן</th>{summaryColumns.map(([key,label])=><th key={key} scope="col">{label}</th>)}</tr></thead>
++        <tbody>{rows.map(row=><tr key={row.id}><th scope="row"><bdi>{row.name}</bdi></th>{cells(row)}</tr>)}</tbody>
++        {rows.length>0&&<tfoot><tr><th scope="row">סה״כ</th>{cells(totals)}</tr></tfoot>}</table></div>
++      {!rows.length&&<p role="status">אין פעילות בתקופה ובשיוך שנבחרו.</p>}
++      {rows.some(row=>summaryColumns.some(([key])=>row[key]===null))&&<p>הסימן — מציין נתון שלא נשמר בפירוט של התקופה.</p>}
++    </div>
++  </section>;
++}
++
++function Office({user,clubId,clubName,call,onBack,initialSummary=false}) {
++  const [summary,setSummary]=useState(initialSummary),[agent,setAgent]=useState('');
+   const [cycle,setCycle]=useState(''),[range,setRange]=useState(null),[attempt,setAttempt]=useState(0),[state,setState]=useState(null);
+   const scope=JSON.stringify([clubId,user.uid,user.role,cycle,range,attempt]);
+   const fresh=state?.scope===scope?state:null;
+@@ -174,11 +235,11 @@ function Office({user,clubId,clubName,call,onBack}) {
+   },[scope,call]);
+   const d=fresh?.data,reset=()=>{setCycle('');setRange(null);};
+   return <main className="cc-office settlement-app" dir="ltr">
+-    <header className="cc-head"><div><p>POKERTEN · {clubName||clubId}</p><h1>CLUBCULATION</h1>{d&&<p>{d.role==='agent'?'Agent reports':'Club management reports'}</p>}</div><button type="button" onClick={onBack}>Back to management</button></header>
++    <header className="cc-head"><div><p>POKERTEN · {clubName||clubId}</p><h1>{summary?'סיכום':'CLUBCULATION'}</h1>{d&&!summary&&<p>{d.role==='agent'?'Agent reports':'Club management reports'}</p>}</div><div className="cc-tools">{d&&<button type="button" onClick={()=>setSummary(!summary)}>{summary?'דוחות מפורטים':'סיכום'}</button>}<button type="button" onClick={onBack}>{summary?'חזרה לניהול':'Back to management'}</button></div></header>
+     {fresh?.error?<div className="cc-panel" role="alert">{fresh.error} <button onClick={()=>setAttempt(n=>n+1)}>Retry</button></div>:!d?<p role="status">Loading your club report…</p>:<>
+       <div className="cc-period">{!range&&d.cycles?.length>0&&<CyclePicker data={d} cycleId={cycle} setCycleId={setCycle}/>}
+         <ReportDates data={d} range={range} onRange={x=>{setRange(x);setCycle('');}} onCurrent={reset} busy={false}/></div>
+-      {d.needsPeriodStart||!d.legacy&&!d.active?<p role="status">A confirmed reporting period is required. Select a previous cycle or date range.</p>:<ReportView data={d} clubId={clubId} clubName={clubName||clubId} userId={user.uid}/>}
++      {d.needsPeriodStart||!d.legacy&&!d.active?<p role="status">A confirmed reporting period is required. Select a previous cycle or date range.</p>:summary?<PlayerSummary data={d} userId={user.uid} agent={agent} setAgent={setAgent}/>:<ReportView data={d} clubId={clubId} clubName={clubName||clubId} userId={user.uid}/>}
+     </>}
+     {(!d||fresh?.error)&&(cycle||range)&&<button onClick={reset}>Back to current cycle</button>}
+   </main>;
+diff --git a/tests/club-summary.test.cjs b/tests/club-summary.test.cjs
+new file mode 100644
+index 0000000..e596f0a
+--- /dev/null
++++ b/tests/club-summary.test.cjs
+@@ -0,0 +1,71 @@
++'use strict';
++const {test}=require('node:test');
++const assert=require('node:assert/strict');
++const fs=require('node:fs');
++const {JSDOM}=require('./ui/node_modules/jsdom');
++const React=require('./ui/node_modules/react');
++const {buildLegacy,projectLegacy}=require('../functions/legacySettlement');
++const {computeCycle}=require('../functions/settlementEngine');
++const {englishEntry}=require('../scripts/locales/english.cjs');
++
++const cycle={id:'current',status:'open',startAt:1000};
++const member=(uid,agentUid,extra={})=>({uid,agentUid,username:uid,status:'approved',...extra});
++const members=[member('owner'),member('A',null,{role:'agent'}),member('B',null,{role:'agent'}),
++  member('Sam','A'),member('Pat','B'),member('Desk'),member('Computer','A',{isBot:true})];
++const logs=[['Sam',51.25,2],['Sam',-51.25,1],['Pat',-30.6,1.8],['Desk',15.75,0],
++  ['owner',100,1],['Computer',700,25]].map(([uid,profit,rake])=>({uid,profit,rake,at:2000}));
++function legacy(tables=[],period={...cycle,legacy:true}){
++  return buildLegacy(members,logs,tables,[],{ownerUid:'owner',period,now:3000});
++}
++test('legacy summary uses recorded results and each eligible open sitting once',()=>{
++  const table=stack=>({players:{0:{uid:'Sam',stack,buyTotal:100}}});
++  const full=legacy([table(105.25),table(99.25)]),p=full.players.find(p=>p.uid==='Sam');
++  assert.deepEqual([p.winnings,p.losses,p.result,p.rake],[5650,5200,450,300]);
++  const archived=legacy([table(400)],{...cycle,legacy:true,historicalRange:true,endAt:3000});
++  assert.equal(archived.players.find(p=>p.uid==='Sam').winnings,5125);
++  const own=projectLegacy(full,{role:'player',uid:'Sam'}).players[0];
++  assert.ok(!('rake' in own)&&!('winnings' in own));
++});
++test('staff summary filters both gross sides by agent, preserves offsetting games, and reconciles cents',async()=>{
++ const dom=new JSDOM('<div id="root"></div>',{runScripts:'outside-only',url:'https://test.invalid'});
++ const w=dom.window;Object.assign(global,{window:w,document:w.document,IS_REACT_ACT_ENVIRONMENT:true});
++ w.React=React;
++ const root=require('./ui/node_modules/react-dom/client').createRoot(w.document.getElementById('root'));
++ try{
++  w.eval(fs.readFileSync(require.resolve('../assets/js/clubculation.js'),'utf8'));
++  let full=legacy(),n=0;
++  async function mount(data,user,initialSummary){
++   const call=async(name,args)=>{assert.equal(name,'pkSettlementReport');assert.equal(args.clubId,'test');return data;};
++   await React.act(async()=>root.render(React.createElement(w.PokerClubculation.Office,{
++    key:++n,user,clubId:'test',clubName:'Test',call,initialSummary,onBack(){} })));
++  }
++  const legacyData=(role,uid)=>({role,legacy:true,cycle,cycles:[],legacyReport:projectLegacy(full,{role,uid})});
++  const doc=w.document, table=()=>doc.querySelector('.cc-summary table');
++  const footer=()=>[...table().tFoot.rows[0].cells].map(c=>c.textContent);
++  const body=()=>[...table().tBodies[0].rows].map(r=>[...r.cells].map(c=>c.textContent));
++  const select=async id=>{const el=doc.querySelector('.cc-summary-filter select');await React.act(()=>{el.value=id;el.dispatchEvent(new w.Event('change',{bubbles:true}));});};
++  await mount(legacyData('owner','owner'),{uid:'owner',role:'manager'},false);
++  await React.act(()=>[...doc.querySelectorAll('button')].find(b=>b.textContent==='סיכום').click());
++  assert.deepEqual([...table().tHead.rows[0].cells].map(c=>c.textContent),['שחקן','סכום הזכיות','סכום ההפסדים','תוצאה נטו בצ׳יפים','רייק מחושב']);
++  assert.deepEqual(footer(),['סה״כ','67','81.85','−14.85','4.8']);
++  await select('A');assert.deepEqual(body(),[['Sam','51.25','51.25','0','3']]);
++  await select('club');assert.deepEqual(body(),[['Desk','15.75','0','15.75','0']]);
++  await mount(legacyData('agent','B'),{uid:'B',role:'agent'},true);
++  assert.equal(doc.querySelector('.cc-summary-filter'),null);assert.deepEqual(body(),[['Pat','0','30.6','−30.6','1.8']]);
++  const activity=(primaryAgentId,result)=>({playerId:'Sam',tableId:'same',primaryAgentId,result,rake:10});
++  const calculated=computeCycle({sessions:[activity('A',3650),activity('A',-2800),activity('B',-850)]});
++  await mount({role:'owner',active:true,cycle,details:Object.values(calculated.pairs),agents:Object.values(calculated.agents),cycles:[]},{uid:'owner',role:'manager'},true);
++  assert.deepEqual(body(),[['Sam','36.5','36.5','0','0.3']]);
++  await select('B');assert.deepEqual(body(),[['Sam','0','8.5','−8.5','0.1']]);
++  full.players.forEach(p=>{delete p.winnings;delete p.losses;});
++  await mount(legacyData('owner','owner'),{uid:'owner',role:'owner'},true);
++  assert.deepEqual(footer(),['סה״כ','—','—','−14.85','4.8']);
++  await mount(legacyData('player','Sam'),{uid:'Sam',role:'player'},true);assert.equal(table(),null);
++ }finally{await React.act(()=>root.unmount());w.close();}
++});
++test('club management opens the same staff-only report directly in summary mode',()=>{
++ const html=englishEntry(fs.readFileSync(require.resolve('../index.html'),'utf8'),423);
++ assert.ok(html.includes("onClick:()=>onClubculation(true)},'סיכום'"));
++ assert.ok(html.includes("initialSummary:clubSummary"));
++ assert.ok(html.includes("setClubSummary(summary); changeView('clubculation')"));
++});

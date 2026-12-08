@@ -1,0 +1,114 @@
+name: Publish tournament settlement breakdown and Dealer’s Choice lobby
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/tournament-entry-share.yml'
+      - 'releases/tournament-entry-share/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check net results, agreed share, role and period scopes
+        run: |
+          git apply releases/settlement-summary/client.patch releases/settlement-summary/report.patch
+          git apply releases/report-agent-attribution/ui.patch
+          git apply releases/english-summary/ui.patch
+          git apply releases/net-summary/ui.patch
+          git apply releases/player-rake-summary/ui.patch
+          git apply releases/report-filters/ui.patch
+          git apply releases/tournament-entry-share/ui.patch
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          node scripts/build-clubculation.cjs
+          node --test tests/club-summary.test.cjs tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs tests/ui/settlement-export.test.cjs
+      - name: Check previous Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16186835106" | jq -e '.expired == false and .workflow_run.id == 48100448141 and .digest == "sha256:6d8bce0aa5672aca4167b2127c575d4fcf259965df3c5e818d77bef9930f39f9"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48100448141
+          artifact-ids: 16186835106
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Package the web report
+        run: |
+          python releases/tournament-entry-share/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          tar -xf "$RUNNER_TEMP/artifact.tar" ./assets/js/app-update.js ./index.html ./sw.js ./update.html ./assets/release.json
+          node --test tests/app-update.test.cjs releases/tournament-entry-share/version.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  services:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        entry: [pkSettlementReport, pkSettlementTerms]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/firebase" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Update and verify the selected settlement service
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+          ENTRY: ${{ matrix.entry }}
+        run: |
+          python releases/tournament-entry-share/release.py "$ENTRY"
+          python releases/tournament-entry-share/release.py "$ENTRY" --verify
+  publish:
+    needs: [prepare, services]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm the current Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = e7664e4be2ff73c05f150bd14d14760813dac9fc
+      - name: Publish the web report
+        id: pages
+        uses: actions/deploy-pages@v4

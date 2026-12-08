@@ -1,0 +1,45 @@
+name: Separate tournament entries from agent rake in settlement reports
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cash-rake-report.yml'
+      - 'releases/cash-rake-report/**'
+permissions:
+  contents: read
+concurrency:
+  group: pokerten-production-firebase-release
+  cancel-in-progress: false
+jobs:
+  report:
+    if: github.repository == 'aaciyoni-bot/pokerten' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify eligible rake and immutable report inputs
+        run: node --test releases/cash-rake-report/test.cjs
+      - run: npm install --prefix "$RUNNER_TEMP/firebase" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Verify both report scopes and update only pkSettlementReport
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: python releases/cash-rake-report/release.py
+      - name: Recheck the active report revision
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: python releases/cash-rake-report/release.py --verify
+      - name: Enable the requested club reporting policy
+        env:
+          TARGET_CLUB_NAME: Netabel
+          TARGET_CLUB_CODE: '952226'
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: python releases/cash-rake-report/activate.py

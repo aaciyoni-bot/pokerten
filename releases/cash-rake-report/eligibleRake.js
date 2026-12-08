@@ -17,6 +17,27 @@ function commissions(rows, exclude) {
 
 module.exports = {games, commissions};
 
+// A genuine tournament entry can have zero net and zero eligible rake.
+// Count distinct events so such players remain visible without inventing hands.
+function withEvents(full, rows, period, inPeriod, now) {
+  const events = new Map();
+  for (const row of rows) {
+    if (!row.uid || !row.tableId || row.rakeSource === 'bot' ||
+        !tournament(row) || !inPeriod(row.at, period, now)) continue;
+    if (!events.has(row.uid)) events.set(row.uid,new Set());
+    events.get(row.uid).add(row.tableId);
+  }
+  return {...full,players:full.players.map(p=>events.has(p.uid)
+    ? {...p,games:Math.max(p.games||0,events.get(p.uid).size)} : p)};
+}
+
+// The agent's own player row is projected separately from assigned players.
+function retainEvents(full, auth, view) {
+  if (!auth.cashOnly || auth.role === 'player') return view;
+  const counts = new Map(full.players.filter(p=>p.games>0).map(p=>[p.uid,p.games]));
+  return {...view,players:view.players.map(p=>counts.has(p.uid)?{...p,games:counts.get(p.uid)}:p)};
+}
+
 function archive(snapshot, gameRows, agentRows, period, inPeriod) {
   // Remove only tournament amounts already included when the snapshot was made.
   function tournamentAmounts(rows, idField, valueField) {
@@ -49,6 +70,6 @@ function archive(snapshot, gameRows, agentRows, period, inPeriod) {
     if (club.toClub != null) club.toClub += club.commission - commission;
     club.commission = commission;
   }
-  return {...snapshot, players, agents, club};
+  return withEvents({...snapshot,players,agents,club},gameRows,period,inPeriod,snapshot.asOf);
 }
-module.exports.archive = archive;
+Object.assign(module.exports,{archive,withEvents,retainEvents});

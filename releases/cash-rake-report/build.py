@@ -1,4 +1,5 @@
 """Apply a small, checked edit to the active settlement report source."""
+import hashlib
 from pathlib import Path
 import io
 import subprocess
@@ -54,6 +55,13 @@ def integration(report, store):
     store = once(store,'sessions:[...sessions.docs.map(s=>s.data()),...live.sessions]', 'sessions:'+lib+'.games([...sessions.docs.map(s=>s.data()),...live.sessions],cashOnly)')
     return prefix+'exports.pkSettlementReport=onCall'+handler+'exports.pkSettlementArchive='+rest, store
 
+def activity_fields(report):
+    lib = "require('./eligibleRake')"
+    report = once(report,'return Legacy.withRecordedHands(full,',
+        'return Legacy.withRecordedHands(auth.cashOnly ? '+lib+'.withEvents(full,games.docs.map(d=>d.data()),period,Period.inPeriod,now) : full,')
+    return once(report,'legacyReport:Legacy.projectLegacy(full,auth)',
+        'legacyReport:'+lib+'.retainEvents(full,auth,Legacy.projectLegacy(full,auth))')
+
 def patched_archive(original, verify=False):
     with zipfile.ZipFile(io.BytesIO(original)) as archive:
         roots=[x for x in ('','./','functions/') if x+'pokerSettlement.js' in archive.namelist()]
@@ -63,12 +71,18 @@ def patched_archive(original, verify=False):
         sources=[archive.read(root+n).decode() for n in names]
         module=(HERE/MODULE).read_bytes()
         if root+MODULE in archive.namelist():
-            if (archive.read(root+MODULE)!=module or "auth.cashOnly = cashOnly;" not in sources[0]
-                    or "require('./eligibleRake').games" not in sources[1]):
-                raise ValueError('Unexpected previously installed policy code')
-            return None
+            previous = archive.read(root+MODULE)
+            if "auth.cashOnly = cashOnly;" not in sources[0] or "require('./eligibleRake').games" not in sources[1]:
+                raise ValueError('Policy integration changed')
+            if previous == module and ".retainEvents(full,auth," in sources[0]:
+                return None
+            if hashlib.sha256(previous).hexdigest() != '7efc0c3f37d3a29929528de937fc478ff7f4357938b9f5868c831a80dd6d2f81':
+                raise ValueError('Unrecognized policy revision')
+            modified = dict(zip(names,sources))
+        else:
+            modified = dict(zip(names,integration(*sources)))
         if verify: raise ValueError('Updated report is not active')
-        modified=dict(zip(names,integration(*sources)))
+        modified[names[0]] = activity_fields(modified[names[0]])
         with tempfile.TemporaryDirectory() as tmp:
             for name,source in modified.items():
                 path=Path(tmp)/name
@@ -78,6 +92,7 @@ def patched_archive(original, verify=False):
         with zipfile.ZipFile(out,'w') as new:
             for member in archive.infolist():
                 name=member.filename.removeprefix(root)
+                if name == MODULE: continue
                 new.writestr(member,modified[name].encode() if name in modified else archive.read(member))
             new.writestr(root+MODULE,module,compress_type=zipfile.ZIP_DEFLATED)
         return out.getvalue()

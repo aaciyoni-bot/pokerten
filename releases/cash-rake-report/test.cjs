@@ -17,3 +17,11 @@ test('archived projections preserve snapshot results, membership, balances and o
   assert.deepEqual(view.club,{rake:2000,commission:1000,toClub:59000});
   assert.equal(view.agents[0].toClub,59000);assert.equal(s.club.rake,12000);
 });
+test('a zero-net tournament-only participant stays visible for the owner and agent',()=>{
+ const {withEvents,retainEvents}=require('./eligibleRake');
+ const period={startAt:1,endAt:10},event={uid:'a',tableId:'tournament:x',at:3};
+ const v=withEvents({players:[{uid:'a',result:0,rake:0},{uid:'b'}]},[event,event,{...event,uid:'b',at:11}],period,inPeriod,10);
+ assert.equal(v.players[0].games,1);assert.equal(v.players[1].games,undefined);
+ assert.deepEqual(retainEvents(v,{role:'agent',cashOnly:true},{players:[{uid:'a'}]}).players,[{uid:'a',games:1}]);
+ assert.deepEqual(retainEvents(v,{role:'player',cashOnly:true},{players:[{uid:'b'}]}).players,[{uid:'b'}]);
+});

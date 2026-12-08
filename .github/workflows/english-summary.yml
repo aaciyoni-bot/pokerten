@@ -1,0 +1,81 @@
+name: Publish English club summary
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/english-summary.yml'
+      - 'releases/english-summary/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the English entry and check both report views
+        run: |
+          git apply releases/settlement-summary/client.patch releases/settlement-summary/report.patch
+          git apply releases/report-agent-attribution/ui.patch
+          git apply releases/english-summary/ui.patch
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          node scripts/build-clubculation.cjs
+          node --test tests/club-summary.test.cjs tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs tests/ui/settlement-export.test.cjs
+      - name: Check previous Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16170047069" | jq -e '.expired == false and .workflow_run.id == 48066029860 and .digest == "sha256:6c798a44b29233be3b4055084582cf4a496bb4e361b394dc683c6e691ac268d1"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48066029860
+          artifact-ids: 16170047069
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Package the web report and Android update
+        run: python releases/english-summary/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm the current Pages deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = ddb7bb3c1c705fd31cd5bfa141c5b005bbbd8879
+      - name: Publish web and Android
+        id: pages
+        uses: actions/deploy-pages@v4

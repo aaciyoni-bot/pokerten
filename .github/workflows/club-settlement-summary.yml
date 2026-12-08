@@ -1,0 +1,98 @@
+name: Publish POKERTEN club settlement summary
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/club-settlement-summary.yml'
+      - 'releases/settlement-summary/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository == 'aaciyoni-bot/pokerten' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify the current Pages archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16055359114" | jq -e '.expired == false and .workflow_run.id == 47810969760 and .digest == "sha256:3e923405bc09794296f4b6080271d80f3e9a0f47163baa41aa7ec150ca4a93e8"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47810969760
+          artifact-ids: 16055359114
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build and test the staff report
+        run: |
+          git apply releases/settlement-summary/report.patch releases/settlement-summary/client.patch
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          npm ci --prefix functions --ignore-scripts --no-audit --no-fund
+          node scripts/build-clubculation.cjs
+          node --test tests/club-summary.test.cjs tests/clubculation.test.cjs tests/settlement-report.test.cjs tests/settlement-engine.test.cjs tests/legacy-settlement.test.cjs tests/management-accounting.test.cjs
+          python releases/settlement-summary/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  report:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: pokerten-production-firebase-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/settlement-summary
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --prefix "$RUNNER_TEMP/firebase" --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
+      - name: Update only the existing settlement report
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: python releases/settlement-summary/report-release.py
+  web:
+    needs: report
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+      deployments: read
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Confirm the previous successful Pages release is still active
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          found=
+          for id in $(gh api "$api?environment=github-pages&per_page=10" --jq '.[].id'); do
+            state=$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')
+            if [ "$state" = success ]; then found=$(gh api "$api/$id" --jq .sha); break; fi
+          done
+          test "$found" = 7a04c66b79bd3d1352320a64e1513c1bfdf641e5
+      - uses: actions/deploy-pages@v4
+        id: publish

@@ -1,8 +1,8 @@
 diff --git a/assets/css/clubculation.css b/assets/css/clubculation.css
-index f384865..c9d1f32 100644
+index f384865..380a2d3 100644
 --- a/assets/css/clubculation.css
 +++ b/assets/css/clubculation.css
-@@ -10,3 +10,22 @@
+@@ -10,3 +10,24 @@
  .cc-table td,.cc-table th{padding:9px 12px;border-bottom:1px solid #334553;text-align:start}.cc-table th,.cc-table tfoot{color:#fff;background:#203345}
  .cc-number{font-variant-numeric:tabular-nums;white-space:nowrap}.cc-pager{margin-top:12px}.cc-print-frame{position:fixed;width:1px;height:1px;left:0;bottom:0;border:0;pointer-events:none;opacity:0}
  @media(max-width:550px){.cc-tools label{width:100%}.cc-tools select,.cc-tools input{width:100%}.cc-table td,.cc-table th{padding:7px 8px}}
@@ -25,6 +25,8 @@ index f384865..c9d1f32 100644
 +.cc-summary tfoot tr{background:#daf0e9}
 +.cc-paper p{font-size:15px;margin:14px 0 0}
 +@media(max-width:600px){.cc-summary .cc-paper table{min-width:0;font-size:clamp(11px,3.3vw,16px)}.cc-summary th,.cc-summary td{padding:12px 3px}.cc-summary td bdi{white-space:normal;overflow-wrap:anywhere}.cc-summary tr>:first-child{width:25%;padding-inline-start:4px}}
++.cc-summary tbody th,.cc-summary tfoot th{position:static;background:transparent;color:#193b3b}
++.cc-paper header span{margin-inline-start:auto}
 diff --git a/scripts/locales/clubculation.cjs b/scripts/locales/clubculation.cjs
 index 0598700..7492ea6 100644
 --- a/scripts/locales/clubculation.cjs
@@ -53,10 +55,10 @@ index 0598700..7492ea6 100644
    replaceOnce(entered,"setActiveClubState(club);\n      const target=openClubReports.current?'clubculation':'lobby';\n      openClubReports.current=false;\n      changeView(target);");
    // An explicit browser launch opens the club selector, even with a saved table.
 diff --git a/src/clubculation.jsx b/src/clubculation.jsx
-index e5c83de..70ce338 100644
+index e5c83de..d34cd09 100644
 --- a/src/clubculation.jsx
 +++ b/src/clubculation.jsx
-@@ -138,7 +138,68 @@ function ReportView({data,clubId,clubName,userId}) {
+@@ -138,7 +138,74 @@ function ReportView({data,clubId,clubName,userId}) {
    </section>;
  }
  
@@ -96,7 +98,13 @@ index e5c83de..70ce338 100644
 +    rows.every(p=>Number.isSafeInteger(p[key]))?rows.reduce((total,p)=>total+p[key],0):null]));
 +  return {rows,agents,totals};
 +}
-+const summaryDate=new Intl.DateTimeFormat('he-IL',{timeZone:CLUB_TIME_ZONE,year:'numeric',month:'numeric',day:'numeric'});
++function summaryDates(start,end) {
++  const a=clubParts(start),b=clubParts(end);
++  const last=b.day+'.'+b.month+'.'+b.year;
++  if(a.year===b.year&&a.month===b.month)return a.day===b.day?last:a.day+'–'+last;
++  const first=a.day+'.'+a.month+(a.year===b.year?'':'.'+a.year);
++  return first+' – '+last;
++}
 +const summaryMoney=cents=>cents===null?'—':number.format(cents/100).replace('-','−');
 +function PlayerSummary({data,userId,agent,setAgent}) {
 +  const {rows,agents,totals}=useMemo(()=>summaryModel(data,userId,data.role==='agent'?userId:agent),[data,userId,agent]);
@@ -110,7 +118,7 @@ index e5c83de..70ce338 100644
 +        {agent&&!agents.has(agent)&&<option value={agent}>הסוכן שנבחר</option>}
 +      </select></label>}
 +    <div className="cc-paper"><header><h2 id="cc-summary-heading">התחשבנות שחקנים</h2>
-+      <span dir="ltr">{summaryDate.formatRange(start,end)}</span></header>
++      <span dir="ltr">{summaryDates(start,end)}</span></header>
 +      <div className="cc-summary-scroll" tabIndex="0" role="region" aria-label="טבלת התחשבנות">
 +        <table><thead><tr><th scope="col">שחקן</th>{summaryColumns.map(([key,label])=><th key={key} scope="col">{label}</th>)}</tr></thead>
 +        <tbody>{rows.map(row=><tr key={row.id}><th scope="row"><bdi>{row.name}</bdi></th>{cells(row)}</tr>)}</tbody>
@@ -126,7 +134,7 @@ index e5c83de..70ce338 100644
    const [cycle,setCycle]=useState(''),[range,setRange]=useState(null),[attempt,setAttempt]=useState(0),[state,setState]=useState(null);
    const scope=JSON.stringify([clubId,user.uid,user.role,cycle,range,attempt]);
    const fresh=state?.scope===scope?state:null;
-@@ -174,11 +235,11 @@ function Office({user,clubId,clubName,call,onBack}) {
+@@ -174,11 +241,11 @@ function Office({user,clubId,clubName,call,onBack}) {
    },[scope,call]);
    const d=fresh?.data,reset=()=>{setCycle('');setRange(null);};
    return <main className="cc-office settlement-app" dir="ltr">

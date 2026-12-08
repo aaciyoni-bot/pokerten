@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Install Firebase CLI
-        run: npm install -g firebase-tools
+        run: npm install -g --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
 
       - name: Read recent callable errors without publishing raw logs
         env:
@@ -114,4 +114,60 @@ jobs:
             }
             console.log('CLUB_ACCESS_DIAGNOSTIC '+JSON.stringify({function:functionName,state:'observed',...summarize(result.stdout)}));
           }
+          JS
+
+      - name: Read project billing, service readiness, recent errors and quota signals
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          export NODE_PATH="$(npm root -g)"
+          node <<'JS'
+          const {getAccessToken} = require('firebase-tools/lib/auth');
+          const project = 'pokerten';
+          const region = 'us-central1';
+          const location = 'projects/' + project + '/locations/' + region;
+          const names = ['pkSecurityStatus', 'pkClubDirectory', 'pkClubMember'];
+          const signals = {
+            BILLING: /billing (?:account|is|has|must|disabled)|BILLING_DISABLED|billingNotEnabled/i,
+            SUSPENSION: /suspend|terms of service|abuse|consumer.invalid/i,
+            QUOTA: /quota|resource.exhausted|rate.limit|no available instance|maximum number of instances/i,
+            MEMORY: /out of memory|memory limit/i,
+            CAPACITY: /capacity|insufficient resources|no instances available/i,
+            STARTUP: /failed to start|startup probe|container failed|HealthCheckContainerError/i,
+            IMAGE: /image.*not found|image.*permission|image.*deleted|artifactregistry/i,
+            IDENTITY: /service account.*disabled|service account.*not found|service agent|iam.serviceAccounts/i,
+            PERMISSION: /permission.denied|unauthorized|forbidden|run.routes.invoke/i,
+            DISABLED: /API.*disabled|SERVICE_DISABLED|scaling.*disabled|scaling.*zero|MANUAL.*0/i,
+            TIMEOUT: /timed out|deadline.exceeded/i,
+            INTERNAL: /internal server error|internal error/i
+          };
+          const classify = value => Object.keys(signals).filter(k=>signals[k].test(JSON.stringify(value || '')));
+          const safeState = v => ['ACTIVE','FAILED','DEPLOYING','DELETING','UNKNOWN','CONDITION_SUCCEEDED','CONDITION_FAILED','CONDITION_PENDING','CONDITION_RECONCILING','MANUAL','AUTOMATIC'].includes(v) ? v : null;
+          async function main(){
+           const auth = await getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform']);
+           async function read(host,path,body){
+             const r = await fetch('https://'+host+'/'+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(25000),headers:{Authorization:'Bearer '+auth.access_token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+             const data = await r.json().catch(()=>({}));
+             return {status:r.status,data};
+           }
+           function emit(check, facts){ console.log('SERVICE_HEALTH '+JSON.stringify({check,...facts})); }
+           const since = new Date(Date.now()-75*60000).toISOString();
+           const bill=await read('cloudbilling.googleapis.com','v1/projects/'+project+'/billingInfo');
+           emit('billing',{status:bill.status,enabled:bill.status===200?bill.data.billingEnabled===true:null,signals:classify(bill.data.error)});
+           await Promise.all(names.map(async name=>{
+             const fn=await read('cloudfunctions.googleapis.com','v2/'+location+'/functions/'+name);
+             const srv=await read('run.googleapis.com','v2/'+location+'/services/'+name.toLowerCase());
+             const data=srv.data, sc=data.scaling||{}, tc=data.terminalCondition||{};
+             emit(name,{functionRead:fn.status,functionState:safeState(fn.data.state),serviceRead:srv.status,ready:safeState(tc.state),scaling:safeState(sc.scalingMode),manualInstances:sc.scalingMode==='MANUAL'?Number(sc.manualInstanceCount||0):null,reconciling:data.reconciling===true,readyTraffic:(data.trafficStatuses||[]).reduce((n,v)=>n+Number(v.percent||0),0),signals:classify([tc,data.conditions,fn.data.stateMessages,fn.data.error,data.error])});
+           }));
+           const predicate=names.map(n=>'resource.labels.service_name="'+n.toLowerCase()+'"').join(' OR ');
+           const logs=await read('logging.googleapis.com','v2/entries:list',{resourceNames:['projects/'+project],filter:'timestamp>="'+since+'" AND resource.type="cloud_run_revision" AND ('+predicate+') AND (severity>=WARNING OR httpRequest.status>=400)',orderBy:'timestamp desc',pageSize:250});
+           const summary={};for(const v of logs.data.entries||[]){const n=v.resource?.labels?.service_name;if(!names.some(x=>x.toLowerCase()===n))continue;const status=Number(v.httpRequest?.status)||0;const labels=classify([v.textPayload,v.jsonPayload?.message,v.protoPayload?.status?.message]);const key=[n,status,...labels].join('/');summary[key]=(summary[key]||0)+1;}
+           emit('runtime-errors',{status:logs.status,summary,more:!!logs.data.nextPageToken});
+           const filter='metric.type="serviceruntime.googleapis.com/quota/exceeded" AND resource.type="consumer_quota" AND resource.labels.service="run.googleapis.com"';
+           const p=new URLSearchParams({filter,'interval.startTime':since,'interval.endTime':new Date().toISOString(),pageSize:'100'});
+           const q=await read('monitoring.googleapis.com','v3/projects/'+project+'/timeSeries?'+p);
+           emit('run-quota',{status:q.status,exceededInSample:q.status===200?(q.data.timeSeries||[]).some(s=>(s.points||[]).some(p=>p.value?.boolValue===true||Number(p.value?.int64Value)>0)):null,more:!!q.data.nextPageToken});
+          }
+          main().catch(()=>{console.error('SERVICE_HEALTH diagnostic-incomplete');process.exitCode=1;});
           JS

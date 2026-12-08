@@ -1,0 +1,98 @@
+diff --git a/scripts/build-clubculation.cjs b/scripts/build-clubculation.cjs
+index 6cb86bc..8b587f4 100644
+--- a/scripts/build-clubculation.cjs
++++ b/scripts/build-clubculation.cjs
+@@ -15,7 +15,7 @@ workbook=once(workbook,'negative result = lost. Bot results are excluded.', 'neg
+ workbook=once(workbook,'function createFile(data,options){\n const report=buildReport(data,{...options,omitZeroResults:true});','function createFile(report){');
+ workbook=once(workbook,'function download(data,options){\n const {blob,filename}=createFile(data,options)', 'function downloadReport(report){\n const {blob,filename}=createFile(report)');
+ workbook=once(workbook,' const total=`<row r='," const total=!report.totals?'':`<row r=");
+-workbook=once(workbook,'global.PokerSettlementExcel={createFile,download};',`global.ClubculationWorkbook={buildReport,downloadReport};
++workbook=once(workbook,'global.PokerSettlementExcel={createFile,download};',`global.ClubculationWorkbook={buildReport,downloadReport,reportAgency};
+ global.PokerSettlementExcel={
+   createFile(data,options){return createFile(buildReport(data,{...options,omitZeroResults:true}));},
+   download(data,options){return downloadReport(buildReport(data,{...options,omitZeroResults:true}));}
+diff --git a/src/clubculation.jsx b/src/clubculation.jsx
+index d34cd09..a978fc4 100644
+--- a/src/clubculation.jsx
++++ b/src/clubculation.jsx
+@@ -45,15 +45,22 @@ const value=v=>v==null?'—':typeof v==='number'?number.format(v):String(v);
+ function officeSheets(data,options) {
+   const report=global.ClubculationWorkbook.buildReport(data,options);
+   const accounts=data.legacy?data.legacyReport.agents||[]:data.agents||[data.agent].filter(Boolean);
+-  const dues=new Map(accounts.map(a=>[a.uid||a.agentId,a.toClub]));
++  const dues=new Map(accounts.map(a=>[a.uid||a.agentId,a]));
+   const sheets=report.sheets.filter(s=>s.name!=='By agent').map(sheet=>{
+     const agentSummary=sheet.name==='Agents';
+     const columns=sheet.columns.map((c,index)=>({...c,index})).filter(c=>!['id','tab'].includes(c.key));
+     const idIndex=sheet.columns.findIndex(c=>c.key==='id');
++    const resultIndex=sheet.columns.findIndex(c=>c.key==='result');
+     function cells(row,total=false) {
+       const result=columns.map(c=>row[c.index]);
+       if(agentSummary) {
+-        const due=!total?dues.get(row[idIndex]):null;
++        const account=!total&&dues.get(row[idIndex]);
++        const originalResult=data.legacy?account?.result:account?.playersResult;
++        const groupedResult=row[resultIndex];
++        let due=account?.toClub;
++        if(Number.isSafeInteger(due)&&Number.isSafeInteger(originalResult)&&Number.isFinite(groupedResult)){
++          due+=originalResult-Math.round(groupedResult*100);
++        }
+         result.push(Number.isSafeInteger(due)?due/100:null);
+       }
+       return result;
+@@ -148,13 +155,14 @@ function summaryModel(data,userId,selectedAgent) {
+   const direct='club';
+   const accounts=data.legacy?legacy.agents||[]:data.agents||[data.agent].filter(Boolean);
+   for(const a of accounts)agents.set(a.uid||a.agentId,a.name||a.agentName||a.uid||a.agentId);
++  const agency=global.ClubculationWorkbook.reportAgency(data);
+   const players=new Map();
+   const entries=data.legacy?legacy.players:data.details;
+   if(!Array.isArray(entries))throw Error('Missing settlement rows');
+   for(const entry of entries) {
+     const id=data.legacy?entry.uid:entry.playerId;
+     if(data.legacy&&id===legacy.ownerUid)continue;
+-    const agentId=data.legacy?(entry.agentUid&&entry.agentUid!==id?entry.agentUid:direct):entry.agentId||direct;
++    const agentId=agency(id,data.legacy?entry.agentUid:entry.agentId);
+     if(data.role==='agent'&&agentId!==userId)continue;
+     if(!agents.has(agentId))agents.set(agentId,agentId);
+     if(selectedAgent&&agentId!==selectedAgent)continue;
+diff --git a/src/settlement-export.js b/src/settlement-export.js
+index f53f999..487f78e 100644
+--- a/src/settlement-export.js
++++ b/src/settlement-export.js
+@@ -32,24 +32,32 @@ function tabName(label,used){
+  used.add(name.toLowerCase());return name;
+ }
+ 
++// Only report accounts identify agents. The funds list also contains ordinary players.
++function reportAgency(data){
++ const accounts=data.legacy?data.legacyReport.agents||[]:data.agents||[data.agent].filter(Boolean);
++ const ids=new Set(accounts.map(a=>a.uid||a.agentId).filter(Boolean));
++ return (playerId,assigned)=>ids.has(playerId)?playerId:assigned||'club';
++}
++
+ function reportModel(data,userId){
+  const staff=data.role!=='player',agents=data.legacy?data.legacyReport.agents||[]:data.agents||[data.agent].filter(Boolean);
++ const agency=reportAgency(data);
+  const names=new Map(agents.map(a=>[a.uid||a.agentId,a.name||a.agentName]));
+  for(const f of data.funds||[])if(!names.has(f.uid))names.set(f.uid,f.name||f.uid);
+  const agentName=id=>id==='club'?'Direct / no agent':names.get(id)||id;
+  let segments=[];
+  if(data.legacy){
+-  segments=data.legacyReport.players.filter(p=>staff||p.uid===userId).map(p=>({id:p.uid,name:p.name,agentId:p.agentUid&&p.agentUid!==p.uid?p.agentUid:'club',result:p.result,rake:p.rake,chips:p.chips,hands:handCount(p.recordedHands),handStatus:p.handCountStatus||'Not recorded'}));
++  segments=data.legacyReport.players.filter(p=>staff||p.uid===userId).map(p=>({id:p.uid,name:p.name,agentId:agency(p.uid,p.agentUid),result:p.result,rake:p.rake,chips:p.chips,hands:handCount(p.recordedHands),handStatus:p.handCountStatus||'Not recorded'}));
+  }else if(!staff){
+   const p=data.player;if(!p||p.playerId!==userId)throw Error('Your player report is unavailable.');
+   segments=[{id:p.playerId,name:p.playerName,...p.totals,hands:handCount(p.totals.hands),handStatus:(p.rows||[]).some(r=>r.kind==='tournament')?'Cash only; tournament counts not recorded':'Recorded cash hands',chips:data.chips??data.balance,agentId:'club'}];
+  }else{
+-  segments=(data.details||[]).map(p=>({id:p.playerId,name:p.playerName,agentId:p.agentId||'club',...p.totals,hands:handCount(p.totals.hands),handStatus:(p.rows||[]).some(r=>r.kind==='tournament')?'Cash only; tournament counts not recorded':'Recorded cash hands'}));
++  segments=(data.details||[]).map(p=>({id:p.playerId,name:p.playerName,agentId:agency(p.playerId,p.agentId),...p.totals,hands:handCount(p.totals.hands),handStatus:(p.rows||[]).some(r=>r.kind==='tournament')?'Cash only; tournament counts not recorded':'Recorded cash hands'}));
+   for(const p of data.funds||[]){
+    // Wallets are displayed once per player, never repeated in group subtotals.
+    const own=segments.filter(s=>s.id===p.uid);
+    if(own.length)for(const row of own)row.chips=p.chips??p.balance;
+-   else if(!(data.role==='agent'&&p.uid===userId))segments.push({id:p.uid,name:p.name||p.uid,agentId:p.agentId|| (data.role==='agent'?userId:'club'),result:0,rake:0,hands:0,games:0,handStatus:'Recorded cash hands',chips:p.chips??p.balance});
++   else if(!(data.role==='agent'&&p.uid===userId))segments.push({id:p.uid,name:p.name||p.uid,agentId:agency(p.uid,p.agentId|| (data.role==='agent'?userId:'club')),result:0,rake:0,hands:0,games:0,handStatus:'Recorded cash hands',chips:p.chips??p.balance});
+   }
+  }
+  const byId=new Map(),groups=new Map();

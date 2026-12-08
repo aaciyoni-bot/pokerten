@@ -1,0 +1,78 @@
+name: Publish staff report agent grouping
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/report-agent-attribution.yml'
+      - 'releases/report-agent-attribution/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and verify the report
+        run: |
+          git apply releases/settlement-summary/client.patch releases/settlement-summary/report.patch
+          git apply releases/report-agent-attribution/ui.patch
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          node scripts/build-clubculation.cjs
+          node --test tests/report-agent-attribution.test.cjs tests/club-summary.test.cjs tests/clubculation.test.cjs tests/ui/settlement-export.test.cjs
+      - name: Check base release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16156497586" | jq -e '.expired == false and .workflow_run.id == 48037502786 and .digest == "sha256:84aaa0951856a58879773ad59231b3be0230c243bc620cd6d119a3bddf0d979d"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48037502786
+          artifact-ids: 16156497586
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - run: python releases/report-agent-attribution/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+      deployments: read
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm active site before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 53c6b41ea7557ba75fcbec6c1cbf04600bb7c696
+      - name: Publish verified Pages artifact
+        id: pages
+        uses: actions/deploy-pages@v4

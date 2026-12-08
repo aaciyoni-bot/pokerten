@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const source=process.argv[2];
+const Legacy=require(path.join(source,'legacySettlement.js')),engine=require(path.join(source,'settlementEngine.js'));
+const member=(uid,role,agentUid='')=>({uid,username:uid,role,agentUid,status:'approved',balance:0});
+const members=[member('owner','club_owner'),member('agent','agent'),member('p','player','agent'),member('q','player')];
+const period={id:'legacy_current',startAt:1000,endAt:null,status:'open',legacy:true};
+const game=(uid,profit,rake)=>({uid,profit,rake,at:1200,game:'poker',rakeSource:'human'});
+const full=Legacy.buildLegacy(members,[game('p',18.25,1),game('p',-11.75,0),game('q',10,0)],[],[],{ownerUid:'owner',period,now:1400});
+const report=role=>Legacy.projectLegacy(full,{uid:role==='owner'?'owner':role==='player'?'p':'agent',role,me:members.find(m=>m.uid===role)});
+const p=report('owner').players.find(p=>p.uid==='p');
+assert.deepEqual([p.winnings,p.losses,p.result,p.rake],[1825,1175,650,100],'legacy amounts');
+assert.ok(report('agent').players.every(p=>p.uid!=='q'),'agent scope');
+assert.ok(report('player').players.every(p=>!('rake' in p)&&p.uid==='p'),'player scope');
+const session=result=>({playerId:'p',primaryAgentId:'agent',tableId:'t',result,rake:0,hands:1});
+const computed=engine.computeCycle({sessions:[session(1800),session(-1250)]});
+const totals=Object.values(computed.pairs).find(p=>p.playerId==='p').totals;
+assert.deepEqual([totals.winnings,totals.losses,totals.result],[1800,1250,550],'journal amounts');

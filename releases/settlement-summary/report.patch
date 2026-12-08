@@ -1,104 +1,91 @@
 diff --git a/functions/legacySettlement.js b/functions/legacySettlement.js
-index 42dfdcf..2473ca0 100644
+index 42dfdcf..0db3ebb 100644
 --- a/functions/legacySettlement.js
 +++ b/functions/legacySettlement.js
-@@ -5,9 +5,9 @@ const E=require('./settlementEngine');
- const Accounting=require('./pokerAccounting'),Period=require('./settlementPeriod');
- const cents=n=>E.cents(Number(n)||0);
- function buildLegacy(members,games,tables,agentLogs,{ownerUid,now=Date.now(),period=null}={}){
-- const accounting=Accounting.buildAccounting(members,games,tables,{ownerUid,god:true,now,cycle:period});
-+ const accounting=Accounting.buildAccounting(members,games,tables,{ownerUid,god:true,now,cycle:period,splitResults:true});
-  const known=!accounting.needsPeriodStart;
-- const players=members.filter(m=>accounting.players[m.uid]).map(m=>{const p=accounting.players[m.uid];return{uid:m.uid,name:m.username||m.uid,agentUid:m.agentUid||null,balance:cents(p.balance),onTables:cents(p.onTables),chips:cents(p.chips),result:known?cents(p.result):null,totalResult:cents(p.totalResult??p.result),rake:known?cents(p.rake):null,openSessions:p.openSessions};});
-+ const players=members.filter(m=>accounting.players[m.uid]).map(m=>{const p=accounting.players[m.uid];return{uid:m.uid,name:m.username||m.uid,agentUid:m.agentUid||null,balance:cents(p.balance),onTables:cents(p.onTables),chips:cents(p.chips),result:known?cents(p.result):null,winnings:known?cents(p.winnings):null,losses:known?cents(p.losses):null,totalResult:cents(p.totalResult??p.result),rake:known?cents(p.rake):null,openSessions:p.openSessions};});
-  const cuts=Object.create(null);
-  for(const e of agentLogs){if(!known||!Period.inPeriod(e.at,period,now)||e.accountingVersion!==2||e.rakeSource!=='human'||!e.agentUid)continue;cuts[e.agentUid]=(cuts[e.agentUid]||0)+cents(e.amount);}
-  const sum=rows=>rows.reduce((s,p)=>{for(const k of ['balance','onTables','chips','result','totalResult','rake','openSessions'])s[k]+=p[k]||0;s.players++;return s;},{balance:0,onTables:0,chips:0,result:0,totalResult:0,rake:0,openSessions:0,players:0});
-@@ -28,7 +28,7 @@ function projectLegacy(full,auth){
-   const currentOnly=({totalResult,totalRake,...row})=>row;
-   return{players:full.players.filter(p=>p.agentUid===uid&&p.uid!==uid).map(currentOnly),totals:currentOnly(a),agents:[currentOnly(a)],asOf:full.asOf};
-  }
-- return{players:full.players,totals:full.club,agents:full.agents,asOf:full.asOf};
-+ return{ownerUid:full.ownerUid,players:full.players,totals:full.club,agents:full.agents,asOf:full.asOf};
+@@ -42,3 +42,4 @@ function withRecordedHands(full,segments,period,now=Date.now()){
+  return {...full,players:full.players.map(p=>({...p,recordedHands:counts.has(p.uid)?counts.get(p.uid):null,handCountStatus:counts.has(p.uid)?'Recorded cash segments only':'Not recorded'}))};
  }
- // The old cash-out log has no hand counter. Use only recorded journal segments
- // in the same dates, and keep missing history distinct from a recorded zero.
-diff --git a/functions/pokerAccounting.js b/functions/pokerAccounting.js
-index 941e698..02430a1 100644
---- a/functions/pokerAccounting.js
-+++ b/functions/pokerAccounting.js
-@@ -11,13 +11,21 @@ function cycleStart(now=Date.now()) {
- // topping up and cashing out cannot change those results. Explicit cycle results
- // below combine immutable records with the current sitting's cycle residual.
- // An unfinished hand is held at its opening value until its pot is awarded.
--function buildAccounting(members,logs,tables,{now=Date.now(),ownerUid,god=false,cycle=null}={}) {
-+function buildAccounting(members,logs,tables,{now=Date.now(),ownerUid,god=false,cycle=null,splitResults=false}={}) {
-  const period=cycle||Period.legacyPeriod(null,now),start=period.startAt,known=Period.timestamp(start),journal=!!cycle&&!cycle.legacy,players={};
-  const included=members.filter(m=>!m.isBot&&!String(m.uid).startsWith('bot_')&&['approved','banned'].includes(m.status)&&!(m.role==='super_admin'&&m.uid!==ownerUid));
-- for(const m of included)players[m.uid]={name:String(m.username||m.uid),balance:cash(m.balance),onTables:0,chips:cash(m.balance),result:0,totalResult:0,openResult:0,openSessions:0,...(god?{rake:0,totalRake:0}:{})};
-+ for(const m of included)players[m.uid]={name:String(m.username||m.uid),balance:cash(m.balance),onTables:0,chips:cash(m.balance),result:0,totalResult:0,openResult:0,openSessions:0,...(splitResults?{winnings:0,losses:0}:{}),...(god?{rake:0,totalRake:0}:{})};
-+ // Keep positive and negative postings separate before netting by player.
-+ function addResult(player, delta) {
-+  player.result=cash(player.result+delta);
-+  if (splitResults) {
-+   player.winnings=cash(player.winnings+Math.max(0,delta));
-+   player.losses=cash(player.losses+Math.max(0,-delta));
-+  }
-+ }
-  // Lifetime P/L is independent of settlement cycle activation/closing and chip
-  // transfers. Reuse the original history, never infer it from wallet balance.
-- for(const e of logs){const p=players[e.uid];if(!p||e.at>now||e.rakeSource==='bot')continue;p.totalResult=cash(p.totalResult+cash(e.profit));if(god)p.totalRake=cash(p.totalRake+cash(e.rake));if(!known||!Period.inPeriod(e.at,period,now))continue;p.result=cash(p.result+cash(e.profit));if(god)p.rake=cash(p.rake+cash(e.rake));}
-+ for(const e of logs){const p=players[e.uid];if(!p||e.at>now||e.rakeSource==='bot')continue;p.totalResult=cash(p.totalResult+cash(e.profit));if(god)p.totalRake=cash(p.totalRake+cash(e.rake));if(!known||!Period.inPeriod(e.at,period,now))continue;addResult(p,cash(e.profit));if(god)p.rake=cash(p.rake+cash(e.rake));}
-  for(const t of tables){
-   if(t.settings?.spinMode||t.tournamentId)continue; // tournament stacks are not redeemable chips
-   const g=t.gameState||{},live=['preflop','flop','discard','turn','river'].includes(g.phase);
-@@ -38,7 +46,7 @@ function buildAccounting(members,logs,tables,{now=Date.now(),ownerUid,god=false,
-     held=cash(g.handStartStacks[seat.uid]+ante+cash(seat.pendingTopUp));
-    }
-    const gain=cash(held-cash(seat.buyTotal??held));
--   p.onTables=cash(p.onTables+held);p.chips=cash(p.balance+p.onTables);p.openResult=cash(p.openResult+gain);if(!period.historicalRange)p.result=cash(p.result+gain);p.totalResult=cash(p.totalResult+gain);p.openSessions++;
-+   p.onTables=cash(p.onTables+held);p.chips=cash(p.balance+p.onTables);p.openResult=cash(p.openResult+gain);if(!period.historicalRange)addResult(p,gain);p.totalResult=cash(p.totalResult+gain);p.openSessions++;
-   }
-  }
-  // Once a club has an explicit cycle, its journal is the authority for cycle
-@@ -46,15 +54,15 @@ function buildAccounting(members,logs,tables,{now=Date.now(),ownerUid,god=false,
-  // they can contain activity from before activation or a manually closed cycle.
-  // The journal already subtracts each sitting's activation baseline on cash-out.
-  if(journal){
--  for(const p of Object.values(players)){p.result=0;if(god)p.rake=0;}
-+  for(const p of Object.values(players)){p.result=0;if(splitResults){p.winnings=0;p.losses=0;}if(god)p.rake=0;}
-   for(const entry of cycle.sessions||[]){
-    if(entry.cycleId!==cycle.id||entry.at>now)continue;
-    const p=players[entry.playerId];if(!p)continue;
--   p.result=cash(p.result+(Number(entry.result)||0)/100);
-+   addResult(p,(Number(entry.result)||0)/100);
-    if(god)p.rake=cash(p.rake+(Number(entry.rake)||0)/100);
-   }
-  }
-- if(!known)for(const p of Object.values(players)){p.result=null;if(god)p.rake=null;}
-+ if(!known)for(const p of Object.values(players)){p.result=null;if(splitResults){p.winnings=null;p.losses=null;}if(god)p.rake=null;}
-  const sum=ids=>ids.reduce((out,id)=>{const p=players[id];if(!p)return out;for(const k of ['balance','onTables','chips','result','totalResult','openResult','openSessions',...(god?['rake','totalRake']:[])])out[k]=cash((out[k]||0)+p[k]);out.players++;return out;},{players:0,balance:0,onTables:0,chips:0,result:0,totalResult:0,openResult:0,openSessions:0,...(god?{rake:0,totalRake:0}:{})});
-  const scopedSum=ids=>{const out=sum(ids);if(!known){out.result=null;if(god)out.rake=null;}return out;};
-  const agents={};for(const m of included)if(['agent','manager'].includes(m.role))agents[m.uid]=scopedSum(included.filter(p=>p.agentUid===m.uid&&p.uid!==m.uid).map(p=>p.uid));
+ module.exports={buildLegacy,projectLegacy,withRecordedHands};
++require('./settlementSummaryAmounts').extendLegacy(module.exports);
 diff --git a/functions/settlementEngine.js b/functions/settlementEngine.js
-index 383d9e3..f3cc185 100644
+index 383d9e3..7e78919 100644
 --- a/functions/settlementEngine.js
 +++ b/functions/settlementEngine.js
-@@ -41,7 +41,7 @@ function computeCycle({ sessions = [], payments = [], openings = {}, names = {},
-     if (!pairs[key]) {
-       pairs[key] = {
-         agentId, playerId, playerName: name(playerId), rows: dictionary(),
--        totals: { result: 0, rake: 0, hands: 0, games: 0, rakeback: 0 },
-+        totals: { result: 0, winnings: 0, losses: 0, rake: 0, hands: 0, games: 0, rakeback: 0 },
-         opening: 0, paid: 0,
-       };
-     }
-@@ -69,6 +69,8 @@ function computeCycle({ sessions = [], payments = [], openings = {}, names = {},
-     const rb = pct(s.rake, s.rakebackPct);
+@@ -200,3 +200,4 @@ function computeCycle({ sessions = [], payments = [], openings = {}, names = {},
+ }
  
-     const p = pair(agentId, s.playerId);
-+    p.totals.winnings += Math.max(0, s.result);
-+    p.totals.losses += Math.max(0, -s.result);
-     const rowKey = s.tableId || s.tableName;
-     if (!p.rows[rowKey]) {
-       p.rows[rowKey] = {
+ module.exports = { computeCycle, CLUB, pct, pairKey, cents };
++require('./settlementSummaryAmounts').extendCycles(module.exports);
+diff --git a/functions/settlementSummaryAmounts.js b/functions/settlementSummaryAmounts.js
+new file mode 100644
+index 0000000..17d76b2
+--- /dev/null
++++ b/functions/settlementSummaryAmounts.js
+@@ -0,0 +1,67 @@
++'use strict';
++const Period=require('./settlementPeriod');
++
++// Report amounts are in hundredths of a chip. Keep each game's sign until
++// grouping is complete. A split is usable only if it matches the ledger's net.
++function add(map,key,result) {
++ if(!Number.isSafeInteger(result))throw Error('Invalid settlement entry');
++ let row=map.get(key);
++ if(!row){row={winnings:0,losses:0};map.set(key,row);}
++ if(result>0)row.winnings+=result;
++ if(result<0)row.losses-=result;
++}
++function attach(row,split) {
++ const winnings=split?.winnings??0,losses=split?.losses??0;
++ const matches=Number.isSafeInteger(row.result)&&winnings-losses===row.result;
++ row.winnings=matches?winnings:null;
++ row.losses=matches?losses:null;
++}
++function extendCycles(engine) {
++ const compute=engine.computeCycle;
++ engine.computeCycle=function(input) {
++  const output=compute(input),gross=new Map();
++  for(const s of input.sessions||[])add(gross,engine.pairKey(s.primaryAgentId||engine.CLUB,s.playerId),s.result);
++  for(const p of Object.values(output.pairs))attach(p.totals,gross.get(engine.pairKey(p.agentId,p.playerId)));
++  return output;
++ };
++}
++function extendLegacy(legacy) {
++ const build=legacy.buildLegacy,project=legacy.projectLegacy;
++ legacy.buildLegacy=function(members,games,tables,agentLogs,options={}) {
++  const full=build(members,games,tables,agentLogs,options);
++  if(full.needsPeriodStart)return full;
++  const {period,now=Date.now(),ownerUid}=options;
++  const cents=value=>Math.round((Number(value)||0)*100);
++  const gross=new Map(),included=new Set(full.players.map(p=>p.uid));
++  for(const e of games){
++   if(included.has(e.uid)&&e.rakeSource!=='bot'&&Period.inPeriod(e.at,period,now))add(gross,e.uid,cents(e.profit));
++  }
++  // Use the existing valuation of settled wealth for each open table separately.
++  if(!period?.historicalRange) {
++   const Accounting=require('./pokerAccounting');
++   const byId=new Map(members.map(m=>[m.uid,m]));
++   for(const t of tables) {
++    const seated=Object.values(t.players||{}).filter(p=>!p.isBot&&included.has(p.uid)).map(p=>byId.get(p.uid)).filter(Boolean);
++    if(!seated.length)continue;
++    const valued=Accounting.buildAccounting(seated,[],[t],{ownerUid,now,cycle:period});
++    for(const [id,p] of Object.entries(valued.players))if(p.openResult)add(gross,id,cents(p.openResult));
++   }
++  }
++  for(const row of full.players)attach(row,gross.get(row.uid));
++  return full;
++ };
++ legacy.projectLegacy=function(full,auth) {
++  const report=project(full,auth);
++  if(auth.role==='owner'||auth.role==='agent') {
++   const source=new Map(full.players.map(p=>[p.uid,p]));
++   report.players=report.players.map(p=>{
++    const raw=source.get(p.uid);
++    return raw&&Number.isSafeInteger(raw.winnings)&&Number.isSafeInteger(raw.losses)
++      ?{...p,winnings:raw.winnings,losses:raw.losses}:p;
++   });
++   if(auth.role==='owner'&&full.ownerUid)report.ownerUid=full.ownerUid;
++  }
++  return report;
++ };
++}
++module.exports={extendCycles,extendLegacy};

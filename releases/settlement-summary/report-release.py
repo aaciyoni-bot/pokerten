@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = 'https://cloudfunctions.googleapis.com/v2/'
 PARENT = 'projects/pokerten/locations/us-central1'
 NAME = PARENT + '/functions/pkSettlementReport'
-MODULES = ('pokerAccounting.js', 'legacySettlement.js', 'settlementEngine.js')
+EXTENSIONS = {'legacySettlement.js':'extendLegacy','settlementEngine.js':'extendCycles'}
 
 def request(url, method, *, data=None, headers=None, limit=64000000):
     try:
@@ -38,26 +38,45 @@ def patched_archive(original):
         work = Path(temp)
         code = work / 'functions'
         code.mkdir()
-        members = {}
-        for name in MODULES:
-            matches = [entry for entry in old.infolist() if entry.filename in (name, './'+name, 'functions/'+name)]
-            if len(matches) != 1 or matches[0].file_size > 4000000:
-                raise ValueError('Missing report source module: ' + name)
-            members[matches[0].filename] = code / name
-            (code/name).write_bytes(old.read(matches[0]))
-        # Keep the deployment's own permission checks, cycle rules, dependencies and runtime.
-        result = subprocess.run(['git','apply',str(HERE/'report.patch')], cwd=work, capture_output=True)
-        if result.returncode:
-            if subprocess.run(['git','apply','--reverse','--check',str(HERE/'report.patch')],cwd=work,capture_output=True).returncode == 0:
-                return None
-            raise ValueError('The active report modules differ from the tested source. No release was made.')
-        for file in members.values():
-            subprocess.run(['node','--check',file],check=True,stdout=subprocess.DEVNULL)
-        output = io.BytesIO()
+        names=old.namelist()
+        prefixes=[prefix for prefix in ('','./','functions/') if all(prefix+name in names for name in EXTENSIONS)]
+        if len(prefixes)!=1:
+            raise ValueError('Expected the two deployed settlement report modules')
+        prefix=prefixes[0]
+        # Exercise the original revision's own report dependencies with synthetic data.
+        for item in old.infolist():
+            name=item.filename.removeprefix(prefix)
+            if item.filename==prefix+name and '/' not in name and name.endswith('.js') and item.file_size<8*1024*1024:
+                (code/name).write_bytes(old.read(item))
+        ext='settlementSummaryAmounts.js'
+        previous=(code/ext).read_bytes() if (code/ext).exists() else None
+        if previous is not None:(code/ext).unlink()
+        subprocess.run(['git','apply','--include=functions/'+ext,str(HERE/'report.patch')],cwd=work,check=True)
+        module=(code/ext).read_bytes()
+        if previous is not None and previous!=module:
+            raise ValueError('Existing summary module differs from this release')
+        changes={}
+        for name,method in EXTENSIONS.items():
+            marker=f"require('./settlementSummaryAmounts').{method}(module.exports);"
+            file=code/name
+            content=file.read_text()
+            if marker not in content:
+                content=content.rstrip()+'\n'+marker+'\n'
+                file.write_text(content)
+                changes[prefix+name]=content.encode()
+        probe=subprocess.run(['node',str(HERE/'probe.cjs'),str(code)],cwd=work,capture_output=True)
+        if probe.returncode:
+            message=probe.stderr.decode(errors='replace')
+            reasons=['legacy amounts','journal amounts','agent scope','player scope','Cannot find module','is not a function']
+            reason=next((r for r in reasons if r in message),'report compatibility')
+            raise ValueError('Deployed-source synthetic check failed: '+reason)
+        if not changes and previous==module:return None
+        output=io.BytesIO()
         with zipfile.ZipFile(output,'w') as updated:
             for entry in old.infolist():
-                body = members[entry.filename].read_bytes() if entry.filename in members else old.read(entry)
-                updated.writestr(entry, body)
+                if entry.filename==prefix+ext:continue
+                updated.writestr(entry,changes[entry.filename] if entry.filename in changes else old.read(entry))
+            updated.writestr(prefix+ext,module,compress_type=zipfile.ZIP_DEFLATED)
         return output.getvalue()
 
 def release():

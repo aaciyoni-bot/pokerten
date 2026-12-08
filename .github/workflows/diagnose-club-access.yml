@@ -154,14 +154,50 @@ jobs:
            const since = new Date(Date.now()-75*60000).toISOString();
            const bill=await read('cloudbilling.googleapis.com','v1/projects/'+project+'/billingInfo');
            emit('billing',{status:bill.status,enabled:bill.status===200?bill.data.billingEnabled===true:null,signals:classify(bill.data.error)});
+          const billRef=bill.data.billingAccountName;
+           if(typeof billRef==='string' && /^billingAccounts\/[A-Z0-9-]+$/.test(billRef)){
+             const account=await read('cloudbilling.googleapis.com','v1/'+billRef);
+             emit('linked-billing-account',{status:account.status,open:account.status===200?account.data.open===true:null});
+           }
            await Promise.all(names.map(async name=>{
              const fn=await read('cloudfunctions.googleapis.com','v2/'+location+'/functions/'+name);
              const srv=await read('run.googleapis.com','v2/'+location+'/services/'+name.toLowerCase());
              const data=srv.data, sc=data.scaling||{}, tc=data.terminalCondition||{};
+          
+             if(name==='pkSecurityStatus') {
+               const endpoints={firebase:'https://us-central1-pokerten.cloudfunctions.net/pkSecurityStatus'};
+               const canonical=srv.data.uri;
+               if(typeof canonical==='string' && /^https:\/\/pksecuritystatus-[a-z0-9-]+\.(?:[a-z0-9-]+\.)?run\.app\/?$/.test(canonical)) endpoints.run=canonical;
+               for(const [route,url] of Object.entries(endpoints)){
+                 try {
+                   const reply=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(18000),headers:{'Content-Type':'application/json','Origin':'https://pokerten.com'},body:'{"data":{}}'});
+                   const body=await reply.json().catch(()=>({}));
+                   emit('launch-'+route,{status:reply.status,available:body.result?.available===true,cors:reply.headers.get('access-control-allow-origin')==='https://pokerten.com'});
+                 }catch{ emit('launch-'+route,{networkError:true}); }
+               }
+             }
              emit(name,{functionRead:fn.status,functionState:safeState(fn.data.state),serviceRead:srv.status,ready:safeState(tc.state),scaling:safeState(sc.scalingMode),manualInstances:sc.scalingMode==='MANUAL'?Number(sc.manualInstanceCount||0):null,reconciling:data.reconciling===true,readyTraffic:(data.trafficStatuses||[]).reduce((n,v)=>n+Number(v.percent||0),0),signals:classify([tc,data.conditions,fn.data.stateMessages,fn.data.error,data.error])});
            }));
            const predicate=names.map(n=>'resource.labels.service_name="'+n.toLowerCase()+'"').join(' OR ');
            const logs=await read('logging.googleapis.com','v2/entries:list',{resourceNames:['projects/'+project],filter:'timestamp>="'+since+'" AND resource.type="cloud_run_revision" AND ('+predicate+') AND (severity>=WARNING OR httpRequest.status>=400)',orderBy:'timestamp desc',pageSize:250});
+          
+           const billingCodes={
+             BILLING_ACCOUNT_CLOSED:/billing account.{0,100}closed|closed.{0,80}billing account/i,
+             BILLING_ACCOUNT_SUSPENDED:/billing account.{0,100}suspend|suspend.{0,80}billing account/i,
+             BILLING_DISABLED_FOR_PROJECT:/billing.{0,120}(?:disabled|not enabled|inactive)|enable billing|billing must be enabled|BILLING_DISABLED/i,
+             BILLING_ISSUE:/billing (?:issue|problem)|billing account.{0,40}not in good standing/i,
+             PAYMENT_ISSUE:/payment (?:issue|method|declined|overdue)|past.due|outstanding balance/i,
+             BILLING_QUOTA:/billing.{0,60}quota|quota.{0,60}billing/i,
+             FIRESTORE_RESOURCE_EXHAUSTED:/quota exceeded|resource.exhausted/i,
+             MISSING_INSTANCE:/no available instance|no instance available|could not be started/i};
+           for(const e of logs.data.entries||[]){
+             const payload=JSON.stringify([e.textPayload,e.jsonPayload?.message,e.protoPayload?.status?.message]);
+             if(!/billing|quota|resource.exhausted/i.test(payload))continue;
+             const service=e.resource?.labels?.service_name;
+             if(!names.some(n=>n.toLowerCase()===service))continue;
+             const t=Date.parse(e.timestamp),codes=Object.keys(billingCodes).filter(k=>billingCodes[k].test(payload));
+             emit('runtime-reason',{service,at:Number.isFinite(t)?new Date(t).toISOString():null,status:Number(e.httpRequest?.status)||null,codes});
+           }
            const summary={};for(const v of logs.data.entries||[]){const n=v.resource?.labels?.service_name;if(!names.some(x=>x.toLowerCase()===n))continue;const status=Number(v.httpRequest?.status)||0;const labels=classify([v.textPayload,v.jsonPayload?.message,v.protoPayload?.status?.message]);const key=[n,status,...labels].join('/');summary[key]=(summary[key]||0)+1;}
            emit('runtime-errors',{status:logs.status,summary,more:!!logs.data.nextPageToken});
            const filter='metric.type="serviceruntime.googleapis.com/quota/exceeded" AND resource.type="consumer_quota" AND resource.labels.service="run.googleapis.com"';

@@ -1,0 +1,293 @@
+diff --git a/assets/css/clubculation.css b/assets/css/clubculation.css
+index 1ae7a4d..9d88147 100644
+--- a/assets/css/clubculation.css
++++ b/assets/css/clubculation.css
+@@ -141,3 +141,20 @@
+     z-index: 1;
+   }
+ }
++
++.cc-paper .cc-row-more{margin-inline-start:.4rem;padding:0 .45rem;min-width:2.5rem;min-height:2.5rem;border:1px solid #8ca7a3;border-radius:.5rem;background:white;color:#174441;font:bold 1.2rem/1 sans-serif;vertical-align:middle;cursor:pointer}
++.cc-paper .cc-edited,.cc-paper td small{display:block}
++.cc-excluded{margin-top:1rem;color:#143b39}
++.cc-excluded summary,.cc-excluded button{cursor:pointer}
++.cc-excluded button{display:block;margin:.4rem 0;padding:.5rem;color:#143b39;background:#edf5f2}
++.cc-row-dialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(28rem,94vw);max-height:88dvh;overflow:auto;border:1px solid #698782;border-radius:12px;padding:1.25rem;background:#10222d;color:#f6faf9;text-align:start}
++.cc-row-dialog::backdrop{background:#07141bd9}
++.cc-row-dialog h3{margin:0 0 1rem}
++.cc-row-dialog fieldset{border:0;padding:0;margin:0;min-width:0}
++.cc-row-dialog label{display:grid;gap:.3rem;margin:.65rem 0}
++.cc-row-dialog input,.cc-row-dialog select{box-sizing:border-box;width:100%;padding:.55rem;background:#fff;color:#15332f;border:1px solid #87a49f;border-radius:.4rem}
++.cc-row-dialog label.cc-exclude{display:flex;align-items:center;gap:.5rem}
++.cc-row-dialog input[type=checkbox]{width:1.2rem;height:1.2rem}
++.cc-edit-actions{display:flex;flex-wrap:wrap;gap:.5rem}
++.cc-edit-actions button{padding:.55rem .8rem}
++@media print{.cc-row-more,.cc-excluded,.cc-row-dialog{display:none!important}}
+diff --git a/src/clubculation.jsx b/src/clubculation.jsx
+index 68e1365..0b1cd34 100644
+--- a/src/clubculation.jsx
++++ b/src/clubculation.jsx
+@@ -181,12 +181,34 @@ function allocateRake(pool,amounts,players) {
+   });
+   return 0;
+ }
+-function summaryModel(data,userId,selectedAgent,terms) {
++function rateAmount(base,bps) {
++  if (!Number.isSafeInteger(base) || base<0) return null;
++  return Number((BigInt(base)*BigInt(bps)+5000n)/10000n);
++}
++const editKey=(agentId,playerId)=>JSON.stringify([agentId,playerId]);
++function applyRowEdit(row,record) {
++  const edit=record?.edit;
++  const originalResult=row.result;
++  const due=Object.hasOwn(row,'closing')?row.closing:originalResult;
++  const discount=edit?.discount ? (Number.isSafeInteger(due)?Math.min(edit.discount,Math.max(0,-due)):null) : 0;
++  return {...row,source:row,originalResult,discount,record,due,
++    result:addCents(originalResult,discount),
++    ...(Object.hasOwn(row,'closing')?{closing:addCents(row.closing,discount)}:{}),
++    cashRake:edit?.cashBps!=null?rateAmount(row.rake,edit.cashBps):row.cashRake,
++    tournamentRake:edit?.tournamentBps!=null?rateAmount(row.buyIns,edit.tournamentBps):row.tournamentRake};
++}
++function summaryModel(data,userId,selectedAgent,terms,edits=new Map()) {
+   const legacy=data.legacyReport;
+   const accounts=data.legacy?legacy.agents||[]:data.agents||[data.agent].filter(Boolean);
+   const agents=new Map(accounts.map(a=>[a.uid||a.agentId,a.name||a.agentName||a.uid||a.agentId]));
+   const agency=global.ClubculationWorkbook.reportAgency(data);
+-  const players=new Map(),groups=new Map();
++  const groups=new Map();
++  function getPlayer(agentId,id,name) {
++    if(!groups.has(agentId))groups.set(agentId,new Map());
++    const group=groups.get(agentId);
++    if(!group.has(id))group.set(id,{...settlementRow(id,name),agentId,buyIns:0});
++    return group.get(id);
++  }
+   const inScope=id=>(data.role!=='agent'||id===userId)&&(!selectedAgent||id===selectedAgent);
+   for(const entry of (data.legacy?legacy.players:data.details)) {
+     const id=data.legacy?entry.uid:entry.playerId;
+@@ -196,8 +218,7 @@ function summaryModel(data,userId,selectedAgent,terms) {
+     if(!agents.has(agentId))agents.set(agentId,agentId);
+     if(!inScope(agentId))continue;
+     const values=data.legacy?entry:entry.totals;
+-    if(!players.has(id))players.set(id,settlementRow(id,entry.name||entry.playerName));
+-    const player=players.get(id);
++    const player=getPlayer(agentId,id,entry.name||entry.playerName);
+     player.result=addCents(player.result,values?.result);
+     player.rake=addCents(player.rake,values?.rake);
+     if(!data.legacy&&'closing' in entry){
+@@ -205,16 +226,13 @@ function summaryModel(data,userId,selectedAgent,terms) {
+       player.closing=addCents(player.closing,entry.closing);
+     }
+     player.active ||= [values?.result,values?.rake,values?.winnings,values?.losses,values?.hands,values?.games,entry.closing].some(v=>Number.isSafeInteger(v)&&v!==0);
+-    if(!groups.has(agentId))groups.set(agentId,new Map());
+-    const amounts=groups.get(agentId);
+-    amounts.set(id,addCents(amounts.has(id)?amounts.get(id):0,values?.rake));
+   }
+   for(const line of data.tournamentSettlement?.rows||[]){
+     if(data.role==='agent'&&line.agentId!==userId)continue;
+     if(!agents.has(line.agentId))agents.set(line.agentId,line.agentName||line.agentId);
+     if(!inScope(line.agentId))continue;
+-    if(!players.has(line.uid))players.set(line.uid,settlementRow(line.uid,line.name));
+-    const player=players.get(line.uid);
++    const player=getPlayer(line.agentId,line.uid,line.name);
++    player.buyIns=addCents(player.buyIns,line.buyIns);
+     player.active=true;
+     player.tournamentNet=addCents(player.tournamentNet,line.tournamentNet);
+     player.tournamentRake=addCents(player.tournamentRake,line.share);
+@@ -227,25 +245,39 @@ function summaryModel(data,userId,selectedAgent,terms) {
+   const adjustments=[];
+   for(const id of ids){
+     if(id==='club'||!inScope(id))continue;
+-    const amounts=groups.get(id)||new Map();
++    const group=groups.get(id)||new Map();
++    const amounts=new Map([...group].map(([uid,p])=>[uid,p.rake]));
+     const base=[...amounts.values()].reduce(addCents,0);
+     const rate=agreementRate(terms?.get(id));
+     const pool=frozen?(recorded.has(id)?recorded.get(id)??null:(base===0?0:null)):
+       base===0?0:base===null||rate===null?null:Math.round(base*rate/100);
+-    cashTotal=addCents(cashTotal,pool);
+-    const unallocated=allocateRake(pool,amounts,players);
++    const unallocated=allocateRake(pool,amounts,group);
+     if(unallocated!==0){
+       const row=settlementRow('recorded:'+id,'Recorded rake · '+(agents.get(id)||id));
+       row.cashRake=unallocated;row.adjustment=true;
+       adjustments.push(row);
+     }
+   }
+-  const rows=[...players.values()].filter(p=>p.active||p.result===null||p.rake===null).sort((a,b)=>a.name.localeCompare(b.name,'en')||a.id.localeCompare(b.id)).concat(adjustments);
++  const players=new Map(),excluded=[];
++  for(const group of groups.values())for(const part of group.values()){
++    if(!part.active&&part.result!==null&&part.rake!==null)continue;
++    const adjusted=applyRowEdit(part,edits.get(editKey(part.agentId,part.id)));
++    if(adjusted.record?.edit?.excluded){excluded.push(adjusted);continue;}
++    if(!players.has(part.id))players.set(part.id,{...settlementRow(part.id,part.name),parts:[],originalResult:0,discount:0});
++    const row=players.get(part.id);
++    row.parts.push(adjusted);
++    for(const key of ['originalResult','result','cashRake','tournamentNet','tournamentRake','discount']){
++      row[key]=addCents(row[key],adjusted[key]);
++    }
++    if('closing' in adjusted)row.closing=addCents('closing' in row?row.closing:0,adjusted.closing);
++  }
++  const rows=[...players.values()].sort((a,b)=>a.name.localeCompare(b.name,'en')||a.id.localeCompare(b.id)).concat(adjustments);
++  cashTotal=rows.reduce((sum,p)=>addCents(sum,p.cashRake),0);
+   const net=rows.reduce((sum,p)=>addCents(sum,p.result),0);
+   const tournamentRake=rows.reduce((sum,p)=>addCents(sum,p.tournamentRake),0);
+   const rake=addCents(cashTotal,tournamentRake);
+   const cashRate=!frozen&&selectedAgent?agreementRate(terms?.get(selectedAgent)):null;
+-  return {rows,agents,net,rake,cashTotal,cashRate,tournamentRake,frozen,total:addCents(net,rake)};
++  return {rows,excluded,agents,net,rake,cashTotal,cashRate,tournamentRake,frozen,total:addCents(net,rake)};
+ }
+ function agreementRate(agreement) {
+   if(agreement?.agentType==='result')return 0;
+@@ -280,6 +312,53 @@ function TournamentAgreement({clubId,call}){
+       <button disabled={pending} type="submit">Save tournament agreement</button>
+     </form>{message&&<p role="status">{message}</p>}</details>;
+ }
++function RowEditForm({part,split,save,onClose}) {
++  const original=part.record?.edit;
++  const formatRate=bps=>bps==null?'':String(bps/100);
++  const parseRate=text=>text===''?null:Math.round(Number(text)*100);
++  const [cash,setCash]=useState(formatRate(original?.cashBps)),[tournament,setTournament]=useState(formatRate(original?.tournamentBps));
++  const [credit,setCredit]=useState(original?.discount?String(original.discount/100):'');
++  const [excluded,setExcluded]=useState(original?.excluded===true),[busy,setBusy]=useState(false),[error,setError]=useState('');
++  const pending=React.useRef(false);
++  const edit={cashBps:parseRate(cash),tournamentBps:parseRate(tournament),discount:Math.round(Number(credit)*100),excluded};
++  const preview=applyRowEdit(part.source,{edit});
++  const rateField=(label,value,set)=> <label>{label}<input type="number" min="0" max="100" step="0.01" value={value} placeholder="Use agreement" onChange={e=>set(e.target.value)}/></label>;
++  async function commit(value) {
++    if(pending.current)return;
++    pending.current=true;setBusy(true);setError('');
++    try{await save(part,value);onClose();}
++    catch(e){setError(e.message||'Could not save this row.');}
++    finally{pending.current=false;setBusy(false);}
++  }
++  return <form onSubmit={e=>{e.preventDefault();commit(edit);}}>
++    <fieldset disabled={busy}>
++      {rateField('Cash rake (%)',cash,setCash)}
++      {split&&rateField('Tournament rake (% of eligible buy-ins)',tournament,setTournament)}
++      <label>Discount on player debt (chips)<input type="number" min="0" step="0.01" max={Number.isSafeInteger(part.due)?Math.max(original?.discount||0,-part.due,0)/100:0}
++        value={credit} placeholder="0" onChange={e=>setCredit(e.target.value)}/></label>
++      <label className="cc-exclude"><input type="checkbox" checked={excluded} onChange={e=>setExcluded(e.target.checked)}/>Exclude from this settlement</label>
++      <p role="status">{excluded?'Excluded from totals':('Result '+summaryMoney(preview.result)+' · Rake '+summaryMoney(addCents(preview.cashRake,preview.tournamentRake)))}</p>
++      <div className="cc-edit-actions"><button type="submit" className="st-primary">{busy?'Saving…':'Save changes'}</button>
++        <button type="button" onClick={onClose}>Cancel</button>
++        {original&&<button type="button" onClick={()=>commit(null)}>Restore original row</button>}</div>
++    </fieldset>{error&&<p role="alert">{error}</p>}
++  </form>;
++}
++function RowEditor({parts,agents,split,save,onClose}) {
++  const ref=React.useRef(null),[index,setIndex]=useState(0);
++  const part=parts[index];
++  useEffect(()=>{
++    const dlg=ref.current;
++    if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','');
++    return ()=>{if(dlg.open&&dlg.close)dlg.close();};
++  },[]);
++  return <dialog ref={ref} className="cc-row-dialog" aria-labelledby="cc-row-title" onCancel={e=>{e.preventDefault();if(!ref.current.querySelector('fieldset:disabled'))onClose();}}>
++    <h3 id="cc-row-title">Edit settlement · <bdi>{part.name}</bdi></h3>
++    {parts.length>1&&<label>Agent<select value={index} onChange={e=>setIndex(Number(e.target.value))}>
++      {parts.map((p,i)=><option key={p.agentId} value={i}>{agents.get(p.agentId)||p.agentId}</option>)}</select></label>}
++    <RowEditForm key={part.agentId} part={part} split={split} save={save} onClose={onClose}/>
++  </dialog>;
++}
+ function PlayerSummary({data,userId,agent,setAgent,call,clubId}) {
+   const selected=data.role==='agent'?userId:agent;
+   const needsTerms=data.cycle.status!=='closed'&&data.cycle.id!=='all'||!!data.dateRange;
+@@ -299,17 +378,46 @@ function PlayerSummary({data,userId,agent,setAgent,call,clubId}) {
+     return ()=>{active=false;};
+   },[data,call,clubId,needsTerms,retry]);
+   const current=agreements?.data===data?agreements:null;
+-  const {rows,agents,net,rake,cashTotal,cashRate,tournamentRake,frozen,total}=useMemo(()=>summaryModel(data,userId,selected,current?.terms),[data,userId,selected,current]);
++  const info=data.summaryEdits;
++  const [saved,setSaved]=useState(new Map()),[editing,setEditing]=useState(null);
++  const edits=useMemo(()=>{
++    const resolved=new Map(saved);
++    for(const item of info?.rows||[]){
++      const key=editKey(item.agentId,item.playerId);
++      if((resolved.get(key)?.revision||0)<=item.revision)resolved.set(key,item);
++    }
++    return resolved;
++  },[info,saved]);
++  const {rows,excluded,agents,net,rake,cashTotal,cashRate,tournamentRake,frozen,total}=useMemo(
++    ()=>summaryModel(data,userId,selected,current?.terms,edits),[data,userId,selected,current,edits]);
++  async function saveRow(part,edit){
++    const key=editKey(part.agentId,part.id);
++    try{
++      const reply=await call('pkSettlementTerms',{action:'saveSummaryRow',clubId,period:info.period,
++        playerId:part.id,agentId:part.agentId,revision:part.record?.revision||0,requestId:crypto.randomUUID(),edit});
++      if(!reply?.ok||!Number.isSafeInteger(reply.revision))throw Error('Could not verify the saved edit.');
++      setSaved(previous=>new Map(previous).set(key,{revision:reply.revision,edit:reply.edit}));
++      global.dispatchEvent(new Event('pk-club-changed'));
++    }catch(e){
++      if(String(e?.code).endsWith('aborted'))global.dispatchEvent(new Event('pk-club-changed'));
++      throw e;
++    }
++  }
+   const start=data.dateRange?.fromAt??data.cycle.startAt;
+   const end=data.dateRange?data.dateRange.toAt-1:data.cycle.endAt??data.legacyReport?.asOf??Date.now();
+   const split=data.tournamentSettlement;
+-  const hasActivity=rows.length>0||cashTotal!==0;
++  const hasActivity=rows.length>0||excluded.length>0||cashTotal!==0;
+   const direction=amount=>amount===null?'Pending':amount<0?'Owes':amount>0?'Is owed':'Even';
+-  const money=cents=><td><bdi dir="ltr">{summaryMoney(cents)}</bdi></td>;
++  const money=(cents,note)=><td><bdi dir="ltr">{summaryMoney(cents)}</bdi>{note&&<small>{note}</small>}</td>;
++  function rateNote(row,field){
++    const overridden=row.parts?.filter(p=>p.record?.edit?.[field]!=null)||[];
++    return overridden.map(p=>(row.parts.length>1?(agents.get(p.agentId)||p.agentId)+' ':'')+(p.record.edit[field]/100)+'%').join(', ');
++  }
++  const hasCustomRate=field=>rows.some(row=>row.parts?.some(p=>p.record?.edit?.[field]!=null));
+   return <section id="cc-player-summary" className="cc-summary" aria-labelledby="cc-summary-heading">
+     {data.canConfigureTournamentEntryShare&&<TournamentAgreement clubId={clubId} call={call}/>}
+     {data.role==='owner'&&<label className="cc-summary-filter">Filter by agent
+-      <select value={agent} onChange={e=>setAgent(e.target.value)}><option value="">Entire club</option>
++      <select value={agent} onChange={e=>{setEditing(null);setAgent(e.target.value);}}><option value="">Entire club</option>
+         {[...agents].sort((a,b)=>a[1].localeCompare(b[1],'en')).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+         {agent&&!agents.has(agent)&&<option value={agent}>Selected agent</option>}
+       </select></label>}
+@@ -317,18 +425,21 @@ function PlayerSummary({data,userId,agent,setAgent,call,clubId}) {
+       <span dir="ltr">{summaryDates(start,end)}</span></header>
+       <div className="cc-summary-scroll" tabIndex="0" role="region" aria-labelledby="cc-summary-heading">
+         <table><thead><tr><th scope="col">Player</th>
+-          {split&&<><th scope="col">Cash</th><th scope="col">Cash rake{cashRate!==null&&<small> ({cashRate}%)</small>}</th>
+-            <th scope="col">Tournament</th><th scope="col">Tournament rake<small> ({split.percent}%)</small></th></>}
+-          <th scope="col">Total result</th><th scope="col">Total rake{!split&&cashRate!==null&&<small> ({cashRate}%)</small>}</th>
++          {split&&<><th scope="col">Cash</th><th scope="col">Cash rake{cashRate!==null&&<small> ({hasCustomRate('cashBps')?'default ':''}{cashRate}%)</small>}</th>
++            <th scope="col">Tournament</th><th scope="col">Tournament rake<small> ({hasCustomRate('tournamentBps')?'default ':''}{split.percent}%)</small></th></>}
++          <th scope="col">Total result</th><th scope="col">Total rake{!split&&cashRate!==null&&<small> ({hasCustomRate('cashBps')?'default ':''}{cashRate}%)</small>}</th>
+         </tr></thead>
+         <tbody>{rows.map(row=>{
+           const due=Object.hasOwn(row,'closing')?row.closing:row.result;
+-          return <tr key={row.id}><th scope="row"><bdi>{row.name}</bdi></th>
+-            {split&&<>{money(row.tournamentNet===null?null:addCents(row.result,-row.tournamentNet))}{money(row.cashRake)}
+-              {money(row.tournamentNet)}{money(row.tournamentRake)}</>}
++          return <tr key={row.id}><th scope="row"><bdi>{row.name}</bdi>
++            {info?.canEdit&&row.parts&&<button type="button" className="cc-row-more" aria-label={'Edit settlement for '+row.name} aria-haspopup="dialog" onClick={()=>setEditing(row.parts)}>⋯</button>}
++            {row.parts?.some(p=>p.record?.edit)&&<small className="cc-edited">Edited</small>}</th>
++            {split&&<>{money(row.tournamentNet===null?null:addCents(row.originalResult??(row.adjustment?0:null),-row.tournamentNet))}{money(row.cashRake,rateNote(row,'cashBps'))}
++              {money(row.tournamentNet)}{money(row.tournamentRake,rateNote(row,'tournamentBps'))}</>}
+             <td className="cc-result"><bdi dir="ltr">{summaryMoney(row.result)}</bdi>
++              {row.discount>0&&<small>Discount +{summaryMoney(row.discount)}</small>}
+               {!row.adjustment&&<small>{direction(due)}{due!==null&&due!==row.result&&<> <bdi dir="ltr">{summaryMoney(Math.abs(due))}</bdi></>}</small>}</td>
+-            {money(addCents(row.cashRake,row.tournamentRake))}
++            {money(addCents(row.cashRake,row.tournamentRake),!split&&rateNote(row,'cashBps'))}
+           </tr>;
+         })}</tbody>
+         {hasActivity&&<tfoot><tr><th scope="row" colSpan={split?5:1}>Total</th>
+@@ -336,6 +447,9 @@ function PlayerSummary({data,userId,agent,setAgent,call,clubId}) {
+       {hasActivity&&<div className="cc-settlement-total" aria-label="Settlement total">
+         <div><strong>Total result + total rake</strong><span dir="ltr">{summaryMoney(net)} + {summaryMoney(rake)}</span></div>
+         <bdi dir="ltr">{summaryMoney(total)}</bdi></div>}
++      {info?.canEdit&&excluded.length>0&&<details className="cc-excluded"><summary>Excluded players ({excluded.length})</summary>
++        {excluded.map(p=><button type="button" key={editKey(p.agentId,p.id)} onClick={()=>setEditing([p])}><bdi>{p.name}</bdi> · {agents.get(p.agentId)||p.agentId} · Review</button>)}</details>}
++      {editing&&<RowEditor parts={editing} agents={agents} split={split} save={saveRow} onClose={()=>setEditing(null)}/>}
+       {frozen&&cashTotal!==0&&<p>Recorded rake is allocated in proportion to each player’s recorded rake.</p>}
+       {!hasActivity&&<p role="status">No activity for this period and selection.</p>}
+       {cashTotal===null&&needsTerms&&!current&&<p role="status">Loading agent agreements…</p>}
+@@ -417,7 +531,7 @@ function ScopedOffice({user,clubId,clubName,call,onBack,initialSummary=false,sto
+       {fresh?.refreshFailed&&<p role="status">Showing the last loaded report. Refresh is pending.</p>}
+       <div className="cc-period">{!range&&d.cycles?.length>0&&<CyclePicker data={d} cycleId={cycle} setCycleId={setCycle}/>}
+         <ReportDates data={d} range={range} filters={filters} changeFilters={changeFilters} onRange={range=>changeFilters({range,cycle:'',page:0})} onCurrent={reset} busy={false}/></div>
+-      {d.needsPeriodStart||!d.legacy&&!d.active?<p role="status">A confirmed reporting period is required. Select a previous cycle or date range.</p>:summary?<PlayerSummary call={call} clubId={clubId} data={d} userId={user.uid} agent={agent} setAgent={setAgent}/>:<ReportView data={d} clubId={clubId} clubName={clubName||clubId} userId={user.uid} filters={filters} changeFilters={changeFilters}/>}
++      {d.needsPeriodStart||!d.legacy&&!d.active?<p role="status">A confirmed reporting period is required. Select a previous cycle or date range.</p>:summary?<PlayerSummary key={JSON.stringify([clubId,user.uid,d.cycle.id,d.cycle.startAt,d.dateRange?.toAt])} call={call} clubId={clubId} data={d} userId={user.uid} agent={agent} setAgent={setAgent}/>:<ReportView data={d} clubId={clubId} clubName={clubName||clubId} userId={user.uid} filters={filters} changeFilters={changeFilters}/>}
+     </>}
+     {(!d||fresh?.error)&&(cycle||range)&&<button onClick={reset}>Back to current cycle</button>}
+   </main>;

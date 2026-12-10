@@ -162,21 +162,26 @@ def build(source, destination):
             'sw.js': once(worker, "type:'POKERTEN_RELEASE',version:459", "type:'POKERTEN_RELEASE',version:460"),
             'assets/release.json': once(read('assets/release.json'), '"version": 459', '"version": 460')
         }
-        with tarfile.open(destination, 'w') as new:
-            for item in old:
-                content = updates.pop(item.name.removeprefix('./'), None)
-                if content is None:
-                    new.addfile(item, old.extractfile(item) if item.isfile() else None)
-                    continue
-                data = content.encode()
-                entry = copy.copy(item)
-                entry.size = len(data)
-                entry.pax_headers = dict(item.pax_headers)
-                if 'size' in entry.pax_headers:
-                    entry.pax_headers['size'] = str(entry.size)
-                new.addfile(entry, io.BytesIO(data))
-            if updates:
-                raise ValueError('Incomplete web release')
+        repack(old, destination, updates)
+
+
+def repack(old, destination, updates):
+    """Keep all unrelated assets and native packages unchanged."""
+    with tarfile.open(destination, 'w') as new:
+        for item in old:
+            content = updates.pop(item.name.removeprefix('./'), None)
+            if content is None:
+                new.addfile(item, old.extractfile(item) if item.isfile() else None)
+                continue
+            data = content.encode()
+            entry = copy.copy(item)
+            entry.size = len(data)
+            entry.pax_headers = dict(item.pax_headers)
+            if 'size' in entry.pax_headers:
+                entry.pax_headers['size'] = str(entry.size)
+            new.addfile(entry, io.BytesIO(data))
+        if updates:
+            raise ValueError('Incomplete web release')
 
 
 if __name__ == '__main__':

@@ -13,10 +13,10 @@ function slice(start, end) {
   assert(a >= 0 && b > a, start);
   return html.slice(a,b);
 }
-assert.equal(JSON.parse(read('assets/release.json')).version,460);
-assert(read('sw.js').includes('pokerten-shell-v460'));
-assert(read('sw.js').includes("type:'POKERTEN_RELEASE',version:460"));
-for (const page of [html,read('update.html')]) assert(page.includes('app-version" content="460"'));
+assert.equal(JSON.parse(read('assets/release.json')).version,461);
+assert(read('sw.js').includes('pokerten-shell-v461'));
+assert(read('sw.js').includes("type:'POKERTEN_RELEASE',version:461"));
+for (const page of [html,read('update.html')]) assert(page.includes('app-version" content="461"'));
 const styles = [...html.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>|<link rel="stylesheet" href="(assets\/css\/[\w.-]+)\?[^"]+">/gi)]
   .map(([tag,f])=>f ? (fs.existsSync(path.join(site,f))?'<style>'+read(f)+'</style>':'') : tag).join('\n');
 const reactFile = name => path.join(path.dirname(require.resolve(name+'/package.json')), 'umd', name+'.production.min.js');
@@ -31,6 +31,7 @@ const formatMoney=String, formatShort=String, buyInMin=s=>+s.minBuyIn, buyInMax=
 const AppReleaseControls=()=>null, PokerWaitlistIndicator=()=>null, BlueTableActions=()=>null;
 window.PokerAuthUI={PlayerId:()=>null};
 const logo='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140"><rect width="240" height="140" fill="#192c50"/><text text-anchor="middle" x="120" y="83" font-size="42" font-weight="bold" fill="white">LOGO</text></svg>');
+const squareLogo='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="black"/><text x="120" y="134" text-anchor="middle" font-size="40" font-weight="bold" fill="white">SAMPLE</text></svg>');
 const avatarUrl=()=>logo, badge={id:'pool',role:'master'}, club={id:'a',ownerUid:'test',name:'Sample Club',logo,unionBadge:badge};
 const tables = [false,true].map(dc=>({docId:dc?'open-dc':'open-nlh',type:'poker',clubId:'a',
   settings:{baseGameType:'NLH',isDealerChoice:dc,tableName:'NLH',blinds:1,minBuyIn:50,maxBuyIn:200,maxPlayers:6},
@@ -80,7 +81,7 @@ async function check(browser,width,height) {
   await page.route('**/*',r=>{
     const url=new URL(r.request().url());
     if(url.origin==='https://test.invalid' && url.pathname==='/')return r.fulfill({contentType:'text/html',body:`<!doctype html><html><head><style>*{box-sizing:border-box}body{margin:0;background:#071426}.flex{display:flex}.flex-col{flex-direction:column}.items-center{align-items:center}.sr-only{position:absolute;clip-path:inset(50%)}.w-full{width:100%}</style>${styles}</head><body class="poker-theme"><div id="root"><div class="pt-theme" id="app"></div></div></body></html>`});
-    if(url.pathname.endsWith('/club-glass-v333.webp'))return r.fulfill({path:path.join(site,'assets/brand/club-glass-v333.webp')});
+    if(url.href==='https://test.invalid/assets/brand/club-glass-v333.webp?v=461')return r.fulfill({path:path.join(site,'assets/brand/club-glass-v333.webp')});
     return r.abort();
   });
   await page.goto('https://test.invalid/');
@@ -98,6 +99,30 @@ async function check(browser,width,height) {
   assert.match(await card.innerText(),/ID \d{6}/);
   assert(await card.locator('.pu-badge').isVisible());
   if(process.env.CHECK_SHOTS)await card.screenshot({path:path.join(process.env.CHECK_SHOTS,width+'.png')});
+  if(width<900){
+    const frame=card.locator(':scope > img.blue-orb-skin');
+    assert.equal(await logo.evaluate(el=>getComputedStyle(el).clipPath),'none');
+    await frame.evaluate(img=>img.decode());
+    await card.locator('img[data-glass-ready]').waitFor();
+    assert(await frame.evaluate(el=>el.naturalWidth>0 && getComputedStyle(el).opacity==='1' && getComputedStyle(el).pointerEvents==='none'));
+    const rim=await frame.boundingBox(), bounds=await card.boundingBox();
+    for(const key of ['x','y','width','height'])assert(Math.abs(rim[key]-bounds[key])<1);
+    assert(Math.abs(rim.width-rim.height)<1);
+    await page.evaluate(()=>showPicker(squareLogo));
+    await card.locator('img[data-square-logo]').waitFor();
+    assert.match(await logo.evaluate(el=>getComputedStyle(el).clipPath),/^circle/);
+    assert.doesNotMatch(await card.innerText(),/Sample Club/);
+    assert((await logo.boundingBox()).height>=100);
+    assert.equal(await card.evaluate(el=>getComputedStyle(el,'::before').content),'none');
+    if(process.env.CHECK_SHOTS)await card.screenshot({path:path.join(process.env.CHECK_SHOTS,width+'-square.png')});
+    await frame.evaluate(el=>{el.src='data:image/png;base64,AAAA';});
+    await card.locator('img[data-glass-ready]').waitFor({state:'detached'});
+    assert(await card.evaluate(el=>{
+      const css=getComputedStyle(el,'::before');
+      return css.content!=='none' && css.borderRadius==='50%' && parseFloat(css.borderWidth)>0 && css.pointerEvents==='none';
+    }));
+    if(process.env.CHECK_SHOTS)await card.screenshot({path:path.join(process.env.CHECK_SHOTS,width+'-fallback.png')});
+  }
   const discovery=page.locator('.pu-directory-grid button');
   await discovery.locator('img[data-club-logo]').waitFor();
   assert.doesNotMatch(await discovery.innerText(),/Search Club/);
@@ -145,7 +170,7 @@ async function check(browser,width,height) {
   assert.deepEqual(await page.evaluate(()=>calls.map(s=>[s.baseGameType,s.isDealerChoice])),
     [['NLH',true],['Omaha 5',false],['NLH',true]]);
   assert.deepEqual(errors,[]);
-  console.log(width,'logo:',box.width,'px, fallback, search, DC, union filters, creation OK');
+  console.log(width,'logo:',box.width,'px, frame, fallback, search, DC, union filters, creation OK');
   await page.close();
 }
 (async()=>{

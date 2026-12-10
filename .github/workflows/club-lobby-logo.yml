@@ -1,4 +1,4 @@
-name: Publish web club logos and Dealer's Choice
+name: Publish web club picker frame
 on:
   push:
     branches: [main]
@@ -22,22 +22,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify published v459 Pages artifact
+      - name: Verify published v460 Pages artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16264218012" |
-            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 48264498848 and .digest == "sha256:5c172df8d5305b96df558b2ffa6e9f2c22eacf9b5a0a7ac93142a9f982b4306f"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16378410721" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 48497751442 and .digest == "sha256:5180dad0c0faa530c2a1bd610b01dca2dd4cc321fdbf92f48dbf4999aace0bad"' >/dev/null
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 48264498848
-          artifact-ids: 16264218012
+          run-id: 48497751442
+          artifact-ids: 16378410721
           merge-multiple: true
           path: ${{ runner.temp }}/base
       - name: Build the web release and test its actual views in Chrome
         run: |
-          python3 releases/club-lobby-logo/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          python3 releases/club-lobby-logo/frame.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
           mkdir "$RUNNER_TEMP/preview"
           tar -xf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/preview"
           npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
@@ -73,7 +73,7 @@ jobs:
               break
             fi
           done
-          test "$active" = 422e0f77a05edeae7f4c15fd55a97ab071646b1a
+          test "$active" = ff95979191ef2dff62404b4937a36e75bb84ca4f
       - name: Publish web only
         id: pages
         uses: actions/deploy-pages@v4

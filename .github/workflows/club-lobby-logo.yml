@@ -1,0 +1,79 @@
+name: Publish web club logos and Dealer's Choice
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/club-lobby-logo.yml'
+      - 'releases/club-lobby-logo/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify published v459 Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16264218012" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 48264498848 and .digest == "sha256:5c172df8d5305b96df558b2ffa6e9f2c22eacf9b5a0a7ac93142a9f982b4306f"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48264498848
+          artifact-ids: 16264218012
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build the web release and test its actual views in Chrome
+        run: |
+          python3 releases/club-lobby-logo/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/artifact.tar"
+          mkdir "$RUNNER_TEMP/preview"
+          tar -xf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/preview"
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$GITHUB_WORKSPACE/tests/ui/node_modules" CHROME_BIN="$(command -v google-chrome)" node releases/club-lobby-logo/check.cjs "$RUNNER_TEMP/preview"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm no newer version has been published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 422e0f77a05edeae7f4c15fd55a97ab071646b1a
+      - name: Publish web only
+        id: pages
+        uses: actions/deploy-pages@v4

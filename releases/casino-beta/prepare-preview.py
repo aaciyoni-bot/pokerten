@@ -84,7 +84,8 @@ for file in sorted(allowed):
 api=c/'api.js';api.write_text(once(api.read_text(),'PLACEHOLDER_FIREBASE_WEB_API_KEY',cfg.group(1)))
 for name in ['dealers.webp','assets/poker-deck-ivory.webp','assets/pokerten-half-table.webp']:
     if (c/name).read_bytes()[8:12]!=b'WEBP':raise ValueError('Invalid image '+name)
-for sound in ['soft_pot_win','card_flip_1','chip_single_1','check_knock','fold_toss_1']:
+if "['soft_pot_win', 1.12" not in s:raise ValueError('Unexpected win cue')
+for sound in ['card_flip_1','chip_single_1','check_knock','fold_toss_1']:
     if not (root/'assets/sounds'/(sound+'.wav')).is_file():raise ValueError('Missing sound: '+sound)
 base.write_text(s)
 update=root/'update.html';update.write_text(bump(update.read_text()))

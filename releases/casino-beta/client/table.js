@@ -16,7 +16,38 @@ const errors={'permission-denied':'Casino access is unavailable.','unauthenticat
 function errorMessage(e){return errors[String(e?.code||'').replace(/^functions\//,'')]||'Action unavailable. Please try again.'}
 
 function notify(t){$('#shared-toast').textContent=t;$('#shared-toast').classList.add('visible');clearTimeout(lastToast);lastToast=setTimeout(()=>$('#shared-toast')?.classList.remove('visible'),2500)}
-function playSound(name){if(!sound)return;try{const a=new Audio('../assets/sounds/'+name+'.wav');a.volume=.32;a.play().catch(()=>{})}catch{}}
+let audioContext,winBuffer;
+function enableCues(){
+ if(!sound)return;
+ try{
+  audioContext??=new (window.AudioContext||window.webkitAudioContext)();
+  if(audioContext.state==='suspended')audioContext.resume().catch(()=>{});
+ }catch{}
+}
+function playSound(name){
+ if(!sound||document.hidden)return;
+ try{
+  if(name!=='soft_pot_win'){
+   const a=new Audio('../assets/sounds/'+name+'.wav');a.volume=.32;a.play().catch(()=>{});return
+  }
+  // The main app's win cue is synthesized, not a downloadable WAV.
+  enableCues();const ctx=audioContext;if(!ctx)return;
+  if(!winBuffer){
+   const rate=ctx.sampleRate;
+   winBuffer=ctx.createBuffer(1,Math.ceil(rate*1.12),rate);
+   const data=winBuffer.getChannelData(0);
+   for(const [start,hz,length,level] of [[0,261.63,.52,.36],[.15,329.63,.55,.32],[.30,392,.76,.30]]){
+    const offset=Math.round(start*rate);
+    for(let i=0;i<Math.floor(length*rate);i++){
+     const t=i/rate,phase=2*Math.PI*hz*t;
+     const envelope=Math.min(1,t/.009)*Math.exp(-5*t/length)*Math.min(1,(length-t)/.035);
+     data[offset+i]+=.6*level*envelope*(Math.sin(phase)+.22*Math.sin(2*phase)*Math.exp(-12*t)+.06*Math.sin(3*phase)*Math.exp(-20*t))
+    }
+   }
+  }
+  const source=ctx.createBufferSource();source.buffer=winBuffer;source.connect(ctx.destination);source.start()
+ }catch{}
+}
 let pollTimer,inFlight=null,actionPending=false,retries=0,lastInput=Date.now();
 const betweenHands=()=>room.phase==='betting'||room.phase==='settled';
 function nextPoll(){
@@ -187,7 +218,7 @@ function updateClock(){const timer=$('#turn-clock'),n=$('#clock-value');if(!time
 
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b)return;
- lastInput=Date.now();
+ lastInput=Date.now();enableCues();
  if(b.id==='shared-back'){returnToLobby();return}
  if(b.dataset.refresh){transact({type:'tick'},true);return}
  if(b.id==='shared-sound'){sound=!sound;localStorage.setItem('pt-casino-sound',sound?'on':'off');render();if(sound)playSound('chip_single_1');return}

@@ -1,0 +1,109 @@
+import {sharedGames,wagerKeys,openingTotal,EXTRA_GAMES,bjScore,insuranceLimits,emptyRoom} from './ui-values.js';
+import {currentUser,call,clubId} from './api.js';
+const names={ultimate:"Ultimate Texas Hold’em",novo:'Novo Poker',russian:'Russian Poker',...Object.fromEntries(Object.entries(EXTRA_GAMES).map(([k,g])=>[k,g.name]))};
+const requested=new URL(location.href).searchParams.get('game'),game=sharedGames.includes(requested)?requested:'ultimate';
+const $=s=>document.querySelector(s),fmt=n=>Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2}),esc=s=>String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[k]);
+let room=emptyRoom(game),view='',denom=25,selected=[],lastToast,sound=localStorage.getItem('pt-casino-sound')!=='off',wallet=0,clockOffset=0,locked=false,enabled=false,lastRenderKey='';
+const labels={ante:'ANTE',trips:'TRIPS',express:game==='russian'?'BONUS':'EXPRESS',dealerBonus:'DEALER',pairPlus:'PAIR PLUS',aaBonus:'AA BONUS',wager:'WAGER',playerBet:'PLAYER',bankerBet:'BANKER',tieBet:'TIE'};
+const serverTime=()=>Date.now()+clockOffset;
+function me(){return room.players.find(p=>p.id===view)}
+function notify(t){$('#shared-toast').textContent=t;$('#shared-toast').classList.add('visible');clearTimeout(lastToast);lastToast=setTimeout(()=>$('#shared-toast')?.classList.remove('visible'),2500)}
+function playSound(name){if(!sound)return;try{const a=new Audio('../assets/sounds/'+name+'.wav');a.volume=.32;a.play().catch(()=>{})}catch{}}
+async function transact(ev,quiet=false){
+ if(locked||!enabled)return;locked=true;
+ try{
+  let op=ev.type==='tick'?'poll':ev.type==='join'?'join':ev.type==='leave'?'leave':ev.type==='topup'?'topup':'action',data={clubId,game,op};
+  if(op!=='poll')data.requestId=crypto.randomUUID();
+  if(op==='join')data.seat=ev.seat;else if(op==='topup')data.amount=ev.amount;else if(op==='action')data.event=ev;
+  const response=await call('pkCasinoBetaGame',data),before=room;
+  room=response.room;view=response.ownId||'';wallet=response.wallet;clockOffset=room.serverNow-Date.now();
+  if(ev.type==='exchange'||ev.type==='buy-sixth'||ev.type==='new-hand'||ev.type==='show')selected=[];
+  const k=JSON.stringify([room.version,room.phase,room.dealer,room.board,view,wallet]);
+  if(!quiet||k!==lastRenderKey){lastRenderKey=k;render()}else updateClock();
+  if(!quiet)playSound(ev.type==='fold'?'fold_toss_1':ev.type==='chip'?'chip_single_1':ev.type==='show'?'card_flip_1':'check_knock');
+  if(before.phase!=='settled'&&room.phase==='settled'&&me()?.result?.net>0)playSound('win_pot')
+ }catch(e){if(!quiet)notify(e.message||'Action unavailable.');if(/permission-denied|unauthenticated/.test(e.code||'')){enabled=false;$('#shared-app').innerHTML='<div class="shared-prompt">Casino access is unavailable. <a href="../">Back to POKERTEN</a></div>'}}
+ finally{locked=false}
+}
+const cName=c=>({11:'J',12:'Q',13:'K',14:'A'}[c.r]||c.r)+' '+c.s;
+function card(c,back=false){if(!c||back)return '<span class="card back" aria-label="Face-down card"></span>';const row=({'♠':0,'♥':1,'♦':2,'♣':3})[c.s];return '<span class="card printed" aria-label="'+esc(cName(c))+'" style="--face-x:'+((c.r-2)/12*100)+'%;--face-y:'+(row/5*100)+'%"></span>'}
+function chip(n){return '<span class="casino-chip shared-chip" style="--chip-color:'+({25:'#0e7a45',50:'#2879bd',100:'#161e26',250:'#b87431'}[n]||'#76a9a8')+'"><span class="casino-chip-inner">'+fmt(n)+'</span></span>'}
+function dealerVisible(i){return !!room.dealer[i]}
+function playerVisible(i){return room.phase!=='dealing'||serverTime()>=room.readyAt-(Math.max(1400,(game==='ultimate'?2:game==='novo'||game==='russian'?5:EXTRA_GAMES[game].hero)*570)) + (i+1)*430}
+function myCards(p){
+ if(!p?.hand)return '<div class="empty-cards">Your cards will appear here</div>';
+ const h=p.hand,swap=['novo','russian'].includes(game)&&room.turn===p.id&&room.phase==='decision'&&!h.modified&&!h.instant;
+ if(game==='blackjack'&&h.hands?.length>1)return '<div class="shared-split">'+h.hands.map((a,i)=>'<div class="shared-split-hand '+(h.handIndex===i?'active':'')+'"><small>Hand '+(i+1)+' · '+bjScore(a.cards)+'</small><div class="shared-cards">'+a.cards.map(c=>card(c)).join('')+'</div></div>').join('')+'</div>';
+ return '<div class="shared-cards '+(h.folded?'shared-folded':'')+'">'+h.player.map((c,i)=>swap?'<button class="shared-select-card '+(selected.includes(i)?'selected':'')+'" data-select="'+i+'" aria-pressed="'+selected.includes(i)+'" aria-label="Select '+esc(cName(c))+'">'+card(c)+'</button>':card(c,!playerVisible(i))).join('')+'</div>'
+}
+function occupiedSeat(i){
+ const p=room.players.find(p=>p.seat===i),active=p&&room.turn===p.id;
+ return '<div class="shared-seat ss'+i+(active?' active':'')+(p&&p.id===view?' you':'')+'">'+(p?'<div class="seat-info"><span>'+esc(p.id===view?'YOU':p.name)+'</span><b>'+fmt(p.stack)+'</b><small>'+(p.hand?(p.hand.folded?'FOLD':p.shown?'SHOWN':p.hand.locked?'Ready':p.virtual?'Virtual player':'In hand'):p.sitOut?'Sitting out':p.ready?'Ready':'Waiting')+'</small></div>':'<button data-join="'+i+'" class="empty-seat">Seat '+i+'</button>')+'</div>'
+}
+function clockMarkup(){
+ if(!room.turn||room.deadline===null)return '';
+ const p=room.players.find(p=>p.id===room.turn);
+ return '<div id="turn-clock" class="turn-clock" role="timer" aria-label="Turn time remaining"><span class="hourglass" aria-hidden="true"><i></i><b></b><em></em></span><div><strong id="clock-name">'+esc(p?.id===view?'Your turn':p?.name+'’s turn')+'</strong><span id="clock-value">30s</span></div></div>'
+}
+function drawWagers(p){
+ return '<div class="shared-wagers">'+wagerKeys(game).map(k=>'<button class="shared-wager" data-wager="'+k+'" '+(p.ready||p.sitOut?'disabled':'')+'><span>'+labels[k]+'</span>'+chip(p.draft[k]||0)+'</button>').join('')+'</div>'+(game==='ultimate'?'<div class="shared-wager-note">Blind matches Ante</div>':'')+'<div class="shared-total"><span>Opening wager</span><strong>'+fmt(openingTotal(game,p.draft))+'</strong></div><div class="shared-denoms">'+[25,50,100,250].map(n=>'<button class="'+(denom===n?'selected':'')+'" data-denom="'+n+'" aria-label="'+n+' chips">'+chip(n)+'</button>').join('')+'</div><div class="shared-actions"><button data-event="clear" '+(p.ready?'disabled':'')+'>Clear</button><button data-event="sit-out">'+(p.sitOut?'Play next hand':'Sit out')+'</button><button class="primary" data-event="ready" '+(p.ready||p.sitOut||openingTotal(game,p.draft)===0?'disabled':'')+'>'+(p.ready?'Ready':'Ready to deal')+'</button></div>'
+}
+function actBtn(text,type,cls='',attr=''){return '<button class="'+cls+'" data-event="'+type+'" '+attr+'>'+text+'</button>'}
+function controls(p){
+ if(!p)return '<div class="shared-prompt">Choose an empty seat to join this test table.</div>';
+ if(room.phase==='betting')return drawWagers(p);
+ if(!p.hand)return '<div class="shared-prompt">You joined during a hand. Your seat starts on the next hand.</div>';
+ const h=p.hand;
+ if(room.phase==='settled'){const x=p.result;return '<div class="shared-result"><strong>'+esc(x.outcome|| (x.net>0?'Win':x.net<0?'Loss':'Push'))+'</strong><span>Wagered '+fmt(x.stake)+' · Paid '+fmt(x.payout)+'</span><b class="'+(x.net>=0?'win':'loss-text')+'">'+(x.net>0?'+':'')+fmt(x.net)+'</b></div>'+actBtn('Next hand','new-hand','primary wide')}
+ if(room.turn!==p.id||room.readyAt)return '<div class="shared-prompt">'+(room.readyAt?'Dealer is '+(room.phase==='dealing'?'dealing':room.phase==='draw'?'exchanging cards':'revealing the hand')+'…':(room.players.find(q=>q.id===room.turn)?.name||'Dealer')+' is deciding…')+'</div>';
+ if(room.phase==='dealer-choice')return '<div class="shared-prompt">Dealer does not qualify.</div><div class="shared-actions">'+actBtn('Accept payout','accept','primary')+actBtn('Buy dealer card · '+fmt(h.ante),'buy-dealer','',''+(p.stack<h.ante?'disabled':''))+'</div>';
+ if(game==='ultimate'){
+  const ms=room.phase==='pre'?[3,4]:room.phase==='flop'?[2]:[1];
+  return '<div class="shared-actions">'+(room.phase==='river'?actBtn('Fold','fold','loss'):actBtn('Check','check'))+ms.map(m=>actBtn('Play '+m+'× · '+fmt(m*h.ante),'play','primary','data-mult="'+m+'" '+(p.stack<m*h.ante?'disabled':''))).join('')+'</div>'
+ }
+ if(['novo','russian'].includes(game)){
+  const lim=insuranceLimits(h),ins=h.insuranceDraft||0,min=game==='russian'?1:2;
+  const insHtml=lim.eligible?'<div class="shared-ins"><strong>Insurance · '+fmt(ins)+'</strong><div class="shared-actions">'+actBtn('−','insurance','','data-amount="'+Math.max(0,ins-h.ante)+'"')+actBtn('+ '+fmt(h.ante),'insurance','','data-amount="'+Math.min(lim.max,ins+h.ante)+'"')+actBtn('Max','insurance','','data-amount="'+lim.max+'"')+'</div></div>':'';
+  return insHtml+'<div class="shared-actions">'+actBtn('Fold','fold','loss')+actBtn('Play · '+fmt(2*h.ante+ins),'play','primary',p.stack<2*h.ante+ins?'disabled':'')+'</div>'+(!h.modified&&!h.instant?'<div class="shared-actions">'+actBtn('Buy 6th · '+fmt(h.ante),'buy-sixth','',p.stack<h.ante?'disabled':'')+actBtn('Exchange '+selected.length+' · '+fmt(h.ante),'exchange','',selected.length<min||p.stack<h.ante?'disabled':'')+'</div><small class="shared-tip">Tap '+min+'–5 cards to exchange.</small>':'')
+ }
+ if(game==='blackjack'){
+  const hand=h.hands[h.handIndex],canSplit=h.hands.length===1&&hand.cards.length===2&&Math.min(10,hand.cards[0].r===14?1:hand.cards[0].r)===Math.min(10,hand.cards[1].r===14?1:hand.cards[1].r)&&p.stack>=h.wager;
+  return '<div class="shared-prompt">Hand '+(h.handIndex+1)+' · Total '+bjScore(hand.cards)+'</div><div class="shared-actions">'+actBtn('Hit','hit','primary')+actBtn('Stand','stand')+actBtn('Double','double','',hand.cards.length!==2||p.stack<h.wager?'disabled':'')+actBtn('Split','split','',canSplit?'':'disabled')+'</div>'
+ }
+ const n=EXTRA_GAMES[game].mult*h.ante;
+ return '<div class="shared-actions">'+actBtn('Fold','fold','loss')+actBtn((game==='holdem'?'Call':'Play')+' · '+fmt(n),'play','primary',p.stack<n?'disabled':'')+'</div>'
+}
+function publicCards(){
+ const p=room.players.filter(p=>p.shown&&p.shown.round===room.roundNo);
+ return p.length?'<div class="shared-public">'+p.map(x=>'<div><span>'+esc(x.id===view?'You showed':x.name+' showed')+'</span><div class="shared-cards">'+x.shown.cards.map(c=>card(c)).join('')+'</div></div>').join('')+'</div>':'';
+}
+function render(){
+ const p=me();
+ const canShow=!!p?.hand&&room.players.length>1&&!['dealing','draw'].includes(room.phase)&&game!=='baccarat';
+ const dealer=room.dealer.length?room.dealer.map((c,i)=>card(c,!dealerVisible(i))).join(''):'';
+ const board=room.board.length?room.board.slice(0,room.visibleBoard).map(c=>card(c)).join(''):'';
+ $('#shared-app').innerHTML='<header class="shared-top"><a class="quiet shared-back" href="index.html?club='+encodeURIComponent(clubId)+'">‹ Casino</a><div><h1>'+esc(names[game])+'</h1><span>'+room.players.length+'/6 seats</span></div><span class="shared-spacer"></span><button id="shared-sound" class="quiet">'+(sound?'Sound on':'Sound off')+'</button></header><div class="shared-layout"><section class="shared-scene"><div class="shared-scene-head"><span>Hand #'+(room.roundNo||'—')+'</span>'+clockMarkup()+'</div><div class="shared-stage"><div class="shared-dealer"></div><div class="shared-felt"><div class="shared-dealer-cards">'+dealer+'</div>'+(board?'<div class="shared-board">'+board+'</div>':'')+'<div class="shared-felt-logo">POKERTEN <b>CASINO</b></div>'+Array.from({length:6},(_,i)=>occupiedSeat(i+1)).join('')+'</div></div>'+publicCards()+'<div class="shared-own"><div class="shared-own-meta"><span>'+esc(p?.name||'Your seat')+'</span><strong>'+fmt(p?.stack||0)+'</strong></div>'+myCards(p)+(canShow?'<button class="show-cards" data-event="show">'+(p.shown?'SHOW AGAIN':'SHOW')+'</button>':'')+'</div></section><aside class="shared-panel"><div class="shared-panel-head"><h2>'+esc(p?.name||'Your seat')+'</h2></div>'+controls(p)+'<div class="shared-test-tools">'+(p?'<button data-event="topup" '+(!['betting','settled'].includes(room.phase)||wallet<500?'disabled':'')+'>+ 500 chips</button><button data-event="leave" '+(p.hand&&!['settled','betting'].includes(room.phase)?'disabled':'')+'>Leave seat</button>':'')+'</div><div class="shared-total"><span>Casino balance</span><strong>'+fmt(wallet)+'</strong></div></aside></div>';
+ updateClock()
+}
+function updateClock(){const timer=$('#turn-clock'),n=$('#clock-value');if(!timer||!n)return;const sec=Math.max(0,Math.ceil((room.deadline-serverTime())/1000));n.textContent=sec+'s';timer.style.setProperty('--sand',Math.max(0,Math.min(1,(room.deadline-serverTime())/30000)));timer.classList.toggle('urgent',sec<=5);timer.setAttribute('aria-label',sec+' seconds remaining')}
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.id==='shared-sound'){sound=!sound;localStorage.setItem('pt-casino-sound',sound?'on':'off');render();if(sound)playSound('chip_single_1');return}
+ if(b.dataset.join){if(!view)transact({type:'join',seat:Number(b.dataset.join)});return}
+ if(b.dataset.denom){denom=Number(b.dataset.denom);render();return}
+ if(b.dataset.select!==undefined){const i=Number(b.dataset.select);selected=selected.includes(i)?selected.filter(j=>j!==i):[...selected,i];render();return}
+ const p=me();if(!p)return;
+ if(b.dataset.wager){transact({type:'chip',key:b.dataset.wager,value:denom});return}
+ if(b.dataset.event){const ev={type:b.dataset.event};if(b.dataset.mult)ev.mult=Number(b.dataset.mult);if(b.dataset.amount!==undefined)ev.amount=Number(b.dataset.amount);if(ev.type==='exchange')ev.indices=selected.slice().sort((a,b)=>a-b);if(ev.type==='topup')ev.amount=500;transact(ev)}
+});
+async function init(){
+ $('#shared-app').innerHTML='<div class="shared-prompt">Connecting to POKERTEN…</div>';
+ try{
+  if(!await currentUser()||!clubId){location.replace('index.html');return}
+  const g=await call('pkCasinoBetaGate',{clubId,op:'status'});
+  if(!g.accepted){location.replace('index.html?club='+encodeURIComponent(clubId));return}
+  enabled=true;await transact({type:'tick'},true);setInterval(()=>{if(enabled)transact({type:'tick'},true)},1300);setInterval(updateClock,150);
+ }catch(e){$('#shared-app').innerHTML='<div class="shared-prompt">Casino access is not available. <a href="../">Return to POKERTEN</a></div>'}
+}
+init();

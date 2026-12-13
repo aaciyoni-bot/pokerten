@@ -1,0 +1,46 @@
+name: Verify Casino beta web overlay (no deployment)
+on:
+  push:
+    branches: [casino-beta-20261213]
+    paths: ['releases/casino-beta/**', '.github/workflows/casino-beta-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the exact published v461 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48608567415/artifacts" |
+            jq -e '.artifacts[] | select(.id == 16434402155 and .name == "github-pages" and .expired == false and .digest == "sha256:8e440590ddfb5e5fff7a584b6d287c2f86fbd1f867f91b661f2562bf3a37e55d")' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48608567415
+          artifact-ids: 16434402155
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Prepare and validate only the additive preview
+        run: |
+          python3 releases/casino-beta/prepare-preview.py --artifact "$RUNNER_TEMP/base/artifact.tar" --out "$RUNNER_TEMP/preview"
+          for f in "$RUNNER_TEMP"/preview/casino/*.js; do node --check "$f"; done
+          test -f "$RUNNER_TEMP/preview/casino/table.html"
+          grep -q pkCasinoBetaGate "$RUNNER_TEMP/preview/index.html"
+          test ! -f "$RUNNER_TEMP/preview/casino/multiplayer-engine.js"
+          mkdir "$RUNNER_TEMP/overlay"
+          cp "$RUNNER_TEMP/preview/index.html" "$RUNNER_TEMP/overlay"
+          cp -R "$RUNNER_TEMP/preview/casino" "$RUNNER_TEMP/overlay/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: casino-reviewed-overlay
+          path: ${{ runner.temp }}/overlay
+          retention-days: 4
+          if-no-files-found: error

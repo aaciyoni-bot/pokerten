@@ -1,0 +1,119 @@
+name: Publish Android OTA 0.462.1 only - retain web 462
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-462.yml'
+      - 'releases/android-462/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    outputs:
+      digest: ${{ steps.bundle.outputs.digest }}
+      size: ${{ steps.bundle.outputs.size }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify published v462 Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16684902991" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 49135927753 and .digest == "sha256:5c0913d8abdd49d7d7b6afee8a4dd6c3079fab51c175df793d991cdc5a2b3b0d"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49135927753
+          artifact-ids: 16684902991
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build and validate the isolated Android update
+        id: bundle
+        run: |
+          set -euo pipefail
+          python3 -B releases/android-462/package.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/check" "$RUNNER_TEMP/artifact.tar"
+          node releases/account-refresh/smoke.cjs "$RUNNER_TEMP/check/preview/index.html"
+          jq -er '"digest=" + .checksum, "size=" + (.size|tostring)' "$RUNNER_TEMP/check/latest.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm no newer version has been published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 53a92b48f15f574d4161283ee12a8f6fc699450e
+          curl -fsS --retry 2 --max-time 20 "https://pokerten.com/mobile-updates/android-13/latest.json?check=$GITHUB_RUN_ID" |
+            jq -e '.version == "0.455.1" and .checksum == "e4b6c51b3d8f2b6ce69cef2f1de3071f09b3f96ff7145a554cddf13a52e7b606"'
+          curl -fsS --retry 2 --max-time 20 "https://pokerten.com/assets/release.json?check=$GITHUB_RUN_ID" | jq -e '.version == 462'
+      - name: Publish only the updated manifest and one immutable Android bundle
+        id: pages
+        uses: actions/deploy-pages@v4
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Verify public Android manifest and ZIP, and unchanged web app
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SIZE: ${{ needs.prepare.outputs.size }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ && "$SIZE" =~ ^[0-9]+$ ]]
+          root=https://pokerten.com/mobile-updates/android-13
+          bundle="$root/0.462.1-${DIGEST:0:16}.zip"
+          for i in $(seq 1 16); do
+            if curl -fsS --max-time 12 "$root/latest.json?check=$GITHUB_RUN_ID-$i" -o /tmp/latest.json &&
+               jq -e --arg sha "$DIGEST" --arg url "$bundle" --argjson n "$SIZE" '.version=="0.462.1" and .runtime=="android-13" and .minNativeBuild==13 and .maxNativeBuild==15 and .checksum==$sha and .size==$n and .url==$url' /tmp/latest.json &&
+               curl -fsS --max-time 12 "https://pokerten.com/assets/release.json?check=$GITHUB_RUN_ID-$i" | jq -e '.version==462'; then
+              curl -fsS --retry 3 --max-time 45 "$bundle" -o /tmp/update.zip
+              test "$(stat -c%s /tmp/update.zip)" = "$SIZE"
+              echo "$DIGEST  /tmp/update.zip" | sha256sum -c -
+              unzip -tq /tmp/update.zip
+              unzip -p /tmp/update.zip index.html > /tmp/app
+              grep -q 'native-update.js?v=462' /tmp/app
+              grep -q 'function watchAccountChanges(load)' /tmp/app
+              if grep -q 'setInterval(load,30000)' /tmp/app; then exit 1; fi
+              unzip -p /tmp/update.zip assets/release.json | jq -e '.version==462'
+              echo "Verified public OTA 0.462.1 (builds 13-15), $SIZE bytes, SHA-256 $DIGEST; web 462"
+              exit 0
+            fi
+            sleep 6
+          done
+          exit 1

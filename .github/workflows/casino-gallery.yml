@@ -1,0 +1,181 @@
+name: Casino gallery, table feedback and Android OTA 0.463.1
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/casino-gallery.yml'
+      - 'releases/casino-gallery/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      checks: ${{ steps.pack.outputs.checks }}
+      digest: ${{ steps.pack.outputs.digest }}
+      size: ${{ steps.pack.outputs.size }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/casino-gallery
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact production artifact and independent public v463 validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16695988630" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 49163032016 and
+                   .workflow_run.head_sha == "e87200ac4eb31385e2cc2dc5d3bd4c26093e6b20" and
+                   .digest == "sha256:fb93bedc0bbf98e12b425b1212aed8df39b29df7a218211827e032073833c6e7"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49164397976" |
+            jq -e '.conclusion == "success" and .head_sha == "17c889ddbac93f314233ac06c31975eac5812504"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49163032016
+          artifact-ids: 16695988630
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Verify reviewed lobby, audio, wagers and native bundle
+        id: pack
+        run: |
+          set -euo pipefail
+          src=releases/casino-gallery
+          node --input-type=module --check < "$src/client/lobby.js"
+          node --input-type=module --check < "$src/client/table.js"
+          python3 -B "$src/package.py" "$RUNNER_TEMP/base/artifact.tar" "$src/client" "$RUNNER_TEMP/gallery.tar" > checks.json
+          echo "6c24f991cd4c92158e12e1219027777b6fab3629a33ecbe2d1e830029a561d51  checks.json" | sha256sum -c -
+          tar -xOf "$RUNNER_TEMP/gallery.tar" ./casino/ui-values.js > "$src/client/ui-values.js"
+          node --test "$src"/tests/*.mjs
+          python3 -B "$src/ota.py" "$RUNNER_TEMP/gallery.tar" "$RUNNER_TEMP/artifact.tar" > ota.json
+          file=$(jq -er '.url|split("/")[-1]' ota.json)
+          [[ "$file" =~ ^0[.]463[.]1-[0-9a-f]{16}[.]zip$ ]]
+          k=mobile-updates/android-13
+          mkdir bundle
+          tar -xf "$RUNNER_TEMP/artifact.tar" --strip-components=3 -C bundle "./$k/latest.json" "./$k/$file"
+          python3 -B "$src/review.py" bundle
+          jq -er '"digest=" + .checksum, "size=" + (.size|tostring)' bundle/latest.json >> "$GITHUB_OUTPUT"
+          digest=$(sha256sum bundle/latest.json | cut -d' ' -f1)
+          checks=$(jq -c --arg key "$k/latest.json" --arg d "$digest" '.[$key]=$d' checks.json)
+          jq -e 'length == 24 and all(.[]; test("^[0-9a-f]{64}$"))' <<< "$checks" >/dev/null
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ needs.prepare.outputs.checks }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e 'length == 24' <<< "$CHECKS" >/dev/null
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = e87200ac4eb31385e2cc2dc5d3bd4c26093e6b20
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          check index.html 7c72860f7c9f74d6b8b05eaf7a5245937b4ea04a6273c89276efdfd5c9c18323
+          check assets/release.json ee87e3c724ba0586179a76f771997bc479a88d1da55724fc862d309bbe18a8ff
+          check mobile-updates/android-13/latest.json 9517006f944602c7d4273eaa6622d64e7396320eac7ba9bcf4ccaf2088511daf
+          check casino/index.html fb961dba5892af5f3ac4d91d81d029206514dd5b8fc79cc76a39f74e2cfe4409
+          check casino/lobby.js 61165e85de033a84d33827a9c34a3ff488fc450dc794a84070ed309fd4c76c8e
+          check casino/casino-lobby.css db2c77d156fbba4b7443be5fb9e1cdb08f2aa2bec5e80bf321a812dc460ac4be
+          check casino/table.js a75d5c9c2591b1d92cdfac8f41bd2dcc04f4472931a7267983eca071fa8ed45b
+          check casino/table.html bf4d663d9f6ebee965dde602c4f0c7d9b7defac2d858f1f804a05fe9ef383b67
+      - name: Publish scoped Casino and Android changes
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - name: Verify actual public HTML, versioned scripts, artwork and unchanged core assets
+        env:
+          CHECKS: ${{ needs.prepare.outputs.checks }}
+        run: |
+          set -euo pipefail
+          jq -e 'length == 24 and all(.[]; test("^[0-9a-f]{64}$"))' <<< "$CHECKS" >/dev/null
+          jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$CHECKS" > pending
+          for attempt in $(seq 1 45); do
+            : > next
+            while read -r path sha; do
+              if curl -fsS --compressed --max-time 18 --retry 1 "https://pokerten.com/$path" -o asset &&
+                 echo "$sha  asset" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified: /$path"
+              else
+                echo "Waiting for /$path"
+                echo "$path $sha" >> next
+              fi
+            done < pending
+            if ! test -s next; then exit 0; fi
+            mv next pending
+            sleep 15
+          done
+          cut -d ' ' -f1 pending
+          exit 1
+
+      - name: Check the update URL used by Android, download and verify all files
+        env:
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SIZE: ${{ needs.prepare.outputs.size }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ && "$SIZE" =~ ^[0-9]+$ ]]
+          root=https://pokerten.com/mobile-updates/android-13
+          bundle="$root/0.463.1-${DIGEST:0:16}.zip"
+          curl -fsS --compressed --retry 3 --max-time 20 "$root/latest.json?check=$GITHUB_RUN_ID" -o manifest.json
+          jq -e --arg sha "$DIGEST" --arg url "$bundle" --argjson n "$SIZE" '.version=="0.463.1" and .runtime=="android-13" and .minNativeBuild==13 and .maxNativeBuild==15 and .checksum==$sha and .size==$n and .url==$url' manifest.json
+          curl -fsS --compressed --retry 3 --max-time 70 "$bundle" -o update.zip
+          test "$(stat -c%s update.zip)" = "$SIZE"
+          echo "$DIGEST  update.zip" | sha256sum -c -
+          unzip -tq update.zip
+          unzip -p update.zip assets/release.json | jq -e '.version==463'
+          unzip -p update.zip index.html > app.html
+          grep -q '/casino/index.html?club=' app.html
+          grep -q 'native-update.js?v=463' app.html
+          test "$(unzip -Z1 update.zip | grep -cE '^casino/art/[^/]+[.]webp$')" = 8
+          echo "Verified public Android OTA 0.463.1, builds 13-15, $SIZE bytes, SHA-256 $DIGEST; 8 game covers"

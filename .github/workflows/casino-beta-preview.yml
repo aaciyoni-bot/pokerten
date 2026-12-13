@@ -15,17 +15,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify the exact published v461 artifact
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify the exact published v462 artifact
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48608567415/artifacts" |
-            jq -e '.artifacts[] | select(.id == 16434402155 and .name == "github-pages" and .expired == false and .digest == "sha256:8e440590ddfb5e5fff7a584b6d287c2f86fbd1f867f91b661f2562bf3a37e55d")' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49135927753/artifacts" |
+            jq -e '.artifacts[] | select(.id == 16684902991 and .name == "github-pages" and .expired == false and .digest == "sha256:5c0913d8abdd49d7d7b6afee8a4dd6c3079fab51c175df793d991cdc5a2b3b0d")' >/dev/null
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 48608567415
-          artifact-ids: 16434402155
+          run-id: 49135927753
+          artifact-ids: 16684902991
           merge-multiple: true
           path: ${{ runner.temp }}/base
       - name: Prepare and validate only the additive preview
@@ -35,7 +38,11 @@ jobs:
           test -f "$RUNNER_TEMP/preview/casino/table.html"
           grep -q pkCasinoBetaGate "$RUNNER_TEMP/preview/index.html"
           test ! -f "$RUNNER_TEMP/preview/casino/multiplayer-engine.js"
-          mkdir "$RUNNER_TEMP/overlay"
+          node --test releases/casino-beta/tests/client-poll.mjs
+          node releases/casino-beta/tests/lobby-scope.cjs "$RUNNER_TEMP/preview/index.html"
+          mkdir -p "$RUNNER_TEMP/overlay/assets"
+          cp "$RUNNER_TEMP"/preview/{sw.js,update.html} "$RUNNER_TEMP/overlay/"
+          cp "$RUNNER_TEMP/preview/assets/release.json" "$RUNNER_TEMP/overlay/assets/"
           cp "$RUNNER_TEMP/preview/index.html" "$RUNNER_TEMP/overlay"
           cp -R "$RUNNER_TEMP/preview/casino" "$RUNNER_TEMP/overlay/"
       - uses: actions/upload-artifact@v4

@@ -1,38 +1,94 @@
-import argparse,pathlib,re,shutil,tarfile,os
+"""Rehearse a v463 web overlay on the verified v462 Pages artifact only."""
+import argparse,hashlib,json,re,shutil,tarfile,subprocess
 from pathlib import Path
+
+def once(s,x,y):
+    if s.count(x)!=1: raise ValueError("Expected one occurrence: "+x)
+    return s.replace(x,y)
+def bump(s):
+    s=once(s,'app-version" content="462"', 'app-version" content="463"')
+    return once(s,'assets/js/app-update.js?v=462"', 'assets/js/app-update.js?v=463"')
+
 parser=argparse.ArgumentParser()
 parser.add_argument('--artifact',required=True)
 parser.add_argument('--out',required=True)
 args=parser.parse_args()
 root=Path(args.out).resolve();root.mkdir(parents=True,exist_ok=True)
+if any(root.iterdir()):raise RuntimeError('Preview requires an empty directory')
 with tarfile.open(args.artifact) as tar:
-    tar.extractall(root, filter="data")
+    tar.extractall(root,filter="data")
 base=root/'index.html'
-s=base.read_text(encoding='utf-8')
-release=(root/'assets/release.json').read_text(encoding='utf-8')
-if '"version": 461' not in release and '"version":461' not in release:
-    raise RuntimeError("Refusing to patch: base is not verified web version 461")
-# Exact function anchor from the known source, verify uniqueness in actual built artifact.
-anchor="function ClubShellNav({user, club, currentView, onClubs, onLobby, onManage, onCashier, onWallet, onSettlement, onRanks, onProfile, onInstall, showInstall}) {"
-if s.count(anchor)!=1: raise RuntimeError('Club navigation anchor changed; inspect published artifact before proceeding')
-body=anchor+"""
-  const [casinoPilotAllowed,setCasinoPilotAllowed]=React.useState(false);
+if hashlib.sha256(base.read_bytes()).hexdigest()!='851e41e78b85250ed8ca05787571e30fd97f2b8f78449f520d522f8dd81dc0ef':raise RuntimeError('Unexpected source page')
+s=base.read_text()
+release=root/'assets/release.json'
+if json.loads(release.read_text())['version']!=462:raise RuntimeError('Release mismatch')
+anchor="function ReferenceLobbyHeader({club, tables, user, balance, onCashier, onSettlement, onClubs, onRanks, onManage, onProfile, onInstall, showInstall}) {"
+start=s.index(anchor)
+end=s.index('function CardTableSetup(',start)
+header=s[start:end]
+# Filter by display number to avoid pointless requests. Server enforces the exact ID.
+header=once(header,anchor,anchor+"""
+  const casinoScope=club?.id&&user?.uid&&clubCode(club.id)==='952226'?club.id+':'+user.uid:'';
+  const [casinoAccess,setCasinoAccess]=React.useState(null);
+  const [casinoBusy,setCasinoBusy]=React.useState(false);
+  const casinoCurrent=React.useRef('');
   React.useEffect(()=>{
-    let live=true;setCasinoPilotAllowed(false);
-    if(!club?.id||!user?.uid||!window.fb?.fx)return;
-    window.fb.fx('pkCasinoBetaGate',{clubId:club.id,op:'status'}).then(v=>{if(live)setCasinoPilotAllowed(v?.enabled===true)}).catch(()=>{});
-    return ()=>{live=false};
-  },[club?.id,user?.uid]);
-"""
-s=s.replace(anchor,body,1)
-marker="{key:'clubs', icon:'fa-building-columns', label:'Clubs', action:onClubs, show:true},"
-if s.count(marker)!=1: raise RuntimeError('Club navigation items changed; inspect actual artifact')
-s=s.replace(marker,marker+"\n    {key:'casino',icon:'fa-dice',label:'CASINO',action:()=>location.assign('/casino/?club='+encodeURIComponent(club.id)),show:casinoPilotAllowed},",1)
+    let active=true;casinoCurrent.current=casinoScope;setCasinoAccess(null);setCasinoBusy(false);
+    if(!casinoScope||!window.fb?.fx)return;
+    window.fb.fx('pkCasinoBetaGate',{clubId:club.id,op:'status'}).then(v=>{
+      if(active&&v?.clubId===club.id&&v.balanceMode==='isolated'&&v.version===1&&(v.enabled===true||v.canEnable===true))
+        setCasinoAccess({scope:casinoScope,setup:v.enabled!==true});
+    }).catch(()=>{});
+    return ()=>{active=false;casinoCurrent.current=''};
+  },[casinoScope]);
+  const casinoVisible=!!casinoScope&&casinoAccess?.scope===casinoScope;
+  const casinoLabel=casinoAccess?.setup?'Enable Casino':'CASINO';
+  const openCasino=async()=>{
+    if(!casinoVisible||casinoBusy||casinoCurrent.current!==casinoScope)return;
+    if(casinoAccess.setup){
+      if(!window.confirm('Enable Casino for approved members of '+club.name+' ('+clubCode(club.id)+') with a separate Casino balance and one virtual seat?'))return;
+      setCasinoBusy(true);
+      try{
+        const ok=await window.fb.fx('pkCasinoBetaConfigure',{clubId:club.id,enabled:true,firstActivation:true,allowAllApproved:true,allowedUids:[],virtualSeats:1});
+        if(ok?.ok!==true)throw Error('not enabled');
+      }catch(e){
+        if(casinoCurrent.current===casinoScope){setCasinoBusy(false);window.alert('Could not verify Casino activation. Reopen your club and try again.')}
+        return;
+      }
+    }
+    if(casinoCurrent.current===casinoScope)window.location.assign('/casino/?club='+encodeURIComponent(club.id));
+  };
+""")
+marker="action('fa-wallet','Wallet',onCashier),"
+header=once(header,marker,marker+"casinoVisible&&action('fa-dice',casinoLabel,openCasino),")
+marker="      noticeOpen&&h('p',{className:'reference-notice-body'}"
+header=once(header,marker,"""      casinoVisible&&h('button',{type:'button',className:'pt-casino-open',onClick:openCasino,disabled:casinoBusy,
+        style:{display:'flex',alignItems:'center',justifyContent:'center',gap:9,gridColumn:'1 / -1',width:'100%',minHeight:40,marginTop:7,
+        padding:'7px 12px',borderRadius:8,color:'#ffdf9d',background:'linear-gradient(105deg,#0d2734,#103f50,#0d2734)',border:'1px solid #93764a',fontSize:14,fontWeight:800,letterSpacing:1.1}},
+        icon('fa-dice'),casinoBusy?'Enabling…':casinoLabel,icon('fa-chevron-right')),
+"""+marker)
+subprocess.run(['node','--check'],input=header,text=True,check=True)
+s=bump(s[:start]+header+s[end:])
+if 'function watchAccountChanges(load)' not in s or 'setInterval(load,30000)' in s:raise RuntimeError('Missing v462 protections')
 cfg=re.search(r'apiKey\s*:\s*"([^"]+)"',s)
-if not cfg:raise RuntimeError('Firebase web config anchor changed')
+if not cfg:raise RuntimeError('Firebase configuration missing')
 c=root/'casino'
-if c.exists(): raise RuntimeError('Existing Casino path; stopping to avoid overwrite')
-shutil.copytree(Path(__file__).resolve().parent/'client',c)
-api=c/'api.js';api.write_text(api.read_text().replace('PLACEHOLDER_FIREBASE_WEB_API_KEY',cfg.group(1)))
+if c.exists(): raise RuntimeError('Casino path already exists')
+source=Path(__file__).resolve().parent/'client'
+allowed={'api.js','index.html','lobby.js','casino-lobby.css','style.css','shared.css','table.html','table.js','ui-values.js','dealers.webp','assets/poker-deck-ivory.webp','assets/pokerten-half-table.webp'}
+for file in sorted(allowed):
+    item=source/file
+    if item.is_symlink() or not item.is_file() or not item.stat().st_size: raise ValueError('Invalid file '+file)
+    (c/file).parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(item,c/file)
+api=c/'api.js';api.write_text(once(api.read_text(),'PLACEHOLDER_FIREBASE_WEB_API_KEY',cfg.group(1)))
+for name in ['dealers.webp','assets/poker-deck-ivory.webp','assets/pokerten-half-table.webp']:
+    if (c/name).read_bytes()[8:12]!=b'WEBP':raise ValueError('Invalid image '+name)
+for sound in ['soft_pot_win','card_flip_1','chip_single_1','check_knock','fold_toss_1']:
+    if not (root/'assets/sounds'/(sound+'.wav')).is_file():raise ValueError('Missing sound: '+sound)
 base.write_text(s)
-print('Prepared isolated preview, not a production deployment; base retained at v461.')
+update=root/'update.html';update.write_text(bump(update.read_text()))
+sw=root/'sw.js'
+sw.write_text(once(once(sw.read_text(),'pokerten-shell-v462','pokerten-shell-v463'),"type:'POKERTEN_RELEASE',version:462","type:'POKERTEN_RELEASE',version:463"))
+release.write_text(once(release.read_text(),'"version": 462','"version": 463'))
+print('Built candidate v463 from v462. No publishing step.')

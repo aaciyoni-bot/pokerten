@@ -9,6 +9,7 @@ async function initialize(){
  try{
   if(!await currentUser()||!clubId){$('#casino-lobby').innerHTML='<p>Sign in through POKERTEN and enter Casino from your club.</p><a href="../">Return to POKERTEN</a>';return}
   const g=await call('pkCasinoBetaGate',{clubId,op:'status'});
+  if(!g.enabled||g.clubId!==clubId||g.balanceMode!=='isolated')throw Error('Access unavailable');
   if(!g.accepted){
    $('#casino-lobby').textContent='';const modal=$('#casino-consent'),box=$('#casino-agree');
    modal.addEventListener('cancel',e=>e.preventDefault());modal.showModal();

@@ -47,7 +47,7 @@ for key in ('key','p.uid'):
 s=one(s,'disabled: busy || !!error || data.needsPeriodStart,','disabled: busy || !!error || data.needsPeriodStart || !!casino.busy || !!casino.book?.cursor,')
 s=one(s,"global.PokerSettlementExcel.download(data, {","""if(casino.book?.complete && global.ClubculationWorkbook){
             const model=global.ClubculationWorkbook.buildReport(data,{clubId,userId:user.uid,omitZeroResults:true});
-            global.ClubculationWorkbook.downloadReport(casinoBooks.enrich(model,casino));
+            global.ClubculationWorkbook.downloadReport(casinoBooks.fullWorkbook(model,casino));
           }else global.PokerSettlementExcel.download(data, {""")
 html=(root/'index.html').read_text()
 for name,js in [(office,c),(account,s)]:

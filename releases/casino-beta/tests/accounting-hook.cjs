@@ -86,7 +86,29 @@ if(process.argv[2])test('verified build includes both versioned bundles and all 
     const name='assets/js/'+file,js=source(name);
     assert.ok(source('index.html').includes(name+'?v=463"'));
     assert.equal(js.split(code).length,2);
-    for(const fn of ['controls','enrich','row'])assert.ok(js.includes('casinoBooks.'+fn+'('));
+    for(const fn of ['controls',file==='clubculation.js'?'enrich':'fullWorkbook','row'])assert.ok(js.includes('casinoBooks.'+fn+'('));
     new vm.Script(js);
   }
+});
+test('full Excel alone adds game ledger; no duplicated credit across agents or collision with agent tab',()=>{
+  const {hook:h}=setup(()=>{throw Error()});
+  const owner={owner:true,book:h.mergePage(null,page([a,b]),'A')};
+  const columns=[{key:'name'},{key:'id'}];
+  const sheet={name:'Players',columns,rows:[['Alex','first']],notes:['','','Club: A   |   As of: x','']};
+  const report={sheets:[sheet,{...sheet,name:'Casino games'},{...sheet,name:'By agent',
+    rows:[['Group','first'],['Alex','first'],['Alex','second'],['Alex','first'],['Subtotal',null]],
+    rowKinds:['group','','','','subtotal']}]};
+  const book=h.fullWorkbook(report,owner);
+  const agent=book.sheets[2],games=book.sheets.at(-1);
+  assert.equal(games.name,'Casino games 2');
+  assert.equal(games.notes[2],'Club: A');
+  assert.equal(games.rows.length,2);
+  assert.deepEqual([...games.totals],['Total',null,4,10,8.55,-1.45,1.45,null]);
+  assert.deepEqual([...games.rows[0]],['Alex','Novo Poker',2,5,8.15,3.15,-3.15,'first']);
+  assert.equal(agent.rows[0][1],null);assert.equal(agent.rows[1][1],null);
+  assert.equal(agent.rows[2][1],-4.6);assert.equal(agent.rows[3][1],null);
+  assert.equal(agent.rows[4][1],null);
+  assert.equal(h.enrich(report,owner).sheets.length,3);
+  assert.equal(h.fullWorkbook(report,{...owner,owner:false}),report);
+  assert.equal(h.fullWorkbook(report,{owner:true,book:{complete:false}}),report);
 });

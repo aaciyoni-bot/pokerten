@@ -83,7 +83,7 @@ const casinoBooks=(()=>{
     if(!c?.owner||!c.book?.complete)return report;
     const b=c.book;
     const sheets=report.sheets.map(sheet=>{
-      if(['Agents','By agent'].includes(sheet.name))return sheet;
+      if(sheet.name==='Agents')return sheet;
       const id=sheet.columns.findIndex(col=>col.key==='id'),name=sheet.columns.findIndex(col=>col.key==='name');
       if(id<0||name<0)return sheet;
       const all=sheet.name==='Players';
@@ -97,12 +97,51 @@ const casinoBooks=(()=>{
       const at=name+1;
       const add=(r,net,description)=>[...r.slice(0,at),net,description,...r.slice(at)];
       const columns=add(sheet.columns,{key:'casinoNet',label:'CASINO · all time',width:21,money:true},{key:'casinoGames',label:'Casino games · hands (net)',width:46});
-      const rows=original.map(r=>{const p=b.rows.get(r[id]);return add(r,p?p.netCents/100:null,p?titles(p):null)});
+      const repeated=new Set(),listed=new Set();
+      if(sheet.name==='By agent')original.forEach((r,i)=>{
+        if(sheet.rowKinds?.[i]||!r[id])return;
+        if(listed.has(r[id]))repeated.add(r[id]);
+        listed.add(r[id]);
+      });
+      const rows=original.map((r,i)=>{
+        if(sheet.rowKinds?.[i])return add(r,null,null);
+        const p=b.rows.get(r[id]);
+        if(p&&repeated.has(r[id]))return add(r,null,'See Players for the combined Casino result');
+        return add(r,p?p.netCents/100:null,p?titles(p):null);
+      });
       const totals=sheet.totals?add(sheet.totals,all?b.net/100:null,null):null;
       const notes=sheet.notes.slice();notes[3]+=' Casino is separate: lifetime player net at the source club, not part of poker cycle totals, agent commission or payments.';
       return {...sheet,rows,columns,totals,notes};
     });
     return {...report,sheets};
   }
-  return {use,controls,row,extra,enrich,mergePage,fmt};
+  // Only the complete owner workbook gets an additional, filterable game
+  // ledger. Never attach club-wide data to a single filtered sheet.
+  function fullWorkbook(report,c){
+    if(!c?.owner||!c.book?.complete)return report;
+    const enriched=enrich(report,c);
+    const base=report.sheets.find(s=>s.name==='Players');
+    if(!base||!c.book.rows.size)return enriched;
+    const used=new Set(report.sheets.map(s=>s.name.toLowerCase()));
+    let name='Casino games';
+    for(let k=2;used.has(name.toLowerCase());k++)name='Casino games '+k;
+    const columns=[
+      ['name','Player',26],['game','Casino game',30],['hands','Hands',14],
+      ['stake','Wagered',18,true],['payout','Paid out',18,true],
+      ['net','Player net',18,true],['house','House net',18,true],['id','Player ID',35]
+    ].map(([key,label,width,money=false])=>({key,label,width,money}));
+    const notes=['POKERTEN — Casino games','All time since tracking started · Not limited to poker cycle dates',
+      String(base.notes[2]||'').split('   |   As of:')[0],
+      'One row per player and game. Hands count player participations. Paid out includes returned stakes. Casino chips are separate from poker balances, agent commissions and settlement.'];
+    let hands=0,stake=0,paid=0;
+    const rows=[];
+    for(const p of c.book.rows.values())for(const g of p.games){
+      hands+=g.hands;stake+=g.stakeCents;paid+=g.payoutCents;
+      rows.push([p.name,games[g.game],g.hands,g.stakeCents/100,g.payoutCents/100,g.netCents/100,g.houseCents/100,p.uid]);
+    }
+    check([hands,stake,paid].every(Number.isSafeInteger)&&paid-stake===c.book.net);
+    const totals=['Total',null,hands,stake/100,paid/100,c.book.net/100,-c.book.net/100,null];
+    return {...enriched,sheets:[...enriched.sheets,{name,columns,notes,rows,totals}]};
+  }
+  return {use,controls,row,extra,enrich,fullWorkbook,mergePage,fmt};
 })();

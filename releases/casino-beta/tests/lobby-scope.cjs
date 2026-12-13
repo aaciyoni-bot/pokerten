@@ -18,6 +18,7 @@ const window={fb:{fx:(fn,data)=>new Promise((resolve,reject)=>calls.push({fn,dat
 const ctx={window,React,useState,clubCode:id=>id===target?'123456':'654321',pokerCommand:null,canOpenBackoffice:()=>false,avatarUrl:()=>'',AppReleaseControls:'release'};
 const header=vm.runInNewContext(page.slice(start,end)+'\nReferenceLobbyHeader;',ctx);
 function render(){
+ window.fb.auth={currentUser:{uid:user}};
  index=0;tree=header({club:{id:club,name:'Test '+club,unionId:'client-value-ignored'},user:{uid:user},onCashier:()=>{}});
  queue.splice(0).forEach(f=>f());
 }
@@ -64,7 +65,7 @@ function switchTo(source,uid){
  const pending=entry().props.onClick();await menu('Enable Casino').props.onClick();
  assert.equal(count(),before+1);const activation=calls.at(-1);
  assert.equal(activation.fn,'pkCasinoBetaConfigure');assert.equal(activation.data.clubId,other);
- assert.equal(activation.data.firstActivation,true);assert.equal(activation.data.virtualSeats,1);
+ assert.equal(activation.data.firstActivation,true);assert.equal(activation.data.virtualSeats,0);
  assert(!('unionId' in activation.data));
  // An old positive reply cannot navigate after an A -> B -> A switch.
  const delayed=switchTo(target,'owner');
@@ -72,7 +73,20 @@ function switchTo(source,uid){
  delayed.resolve(response(target));activation.resolve({ok:true});await pending;await settle();
  assert(!entry());assert.equal(navigations.length,2);
  returned.resolve(response(other,owner));await settle();
- const current=entry().props.onClick();calls.at(-1).resolve({ok:true});await current;
+ // In supported browsers an owner can opt into one virtual seat. Merely
+ // opening or dismissing the dialog must not make a request.
+ function byType(t,tag){return t?.type===tag?t:t?.kids?.map(x=>byType(x,tag)).find(Boolean)}
+ const modal=byType(tree,'dialog'),form=byType(modal,'form');
+ assert.equal(byType(modal,'input').props.defaultChecked,false);
+ modal.props.ref.current={open:false,showModal(){this.open=true},close(){this.open=false}};
+ const beforeModal=count();
+ window.fb.auth.currentUser.uid='different';entry().props.onClick();assert(!modal.props.ref.current.open);
+ window.fb.auth.currentUser.uid=user;entry().props.onClick();assert(modal.props.ref.current.open);
+ modal.props.ref.current.close();assert.equal(count(),beforeModal);
+ entry().props.onClick();
+ const submit=checked=>form.props.onSubmit({preventDefault(){},currentTarget:{elements:{virtualSeat:{checked}}}});
+ const current=submit(true);assert.equal(count(),beforeModal+1);assert.equal(calls.at(-1).data.virtualSeats,1);
+ assert(!modal.props.ref.current.open);calls.at(-1).resolve({ok:true});await current;
  assert.deepEqual(navigations,['/casino/?club='+target,'/casino/?club='+other,'/casino/?club='+other]);
  const prev=count();user='';render();assert(!entry());assert(!menu());assert.equal(count(),prev);
  console.log('PASS: multiple clubs, account isolation, no client union routing, no polling, scoped activation, late-response safety.');

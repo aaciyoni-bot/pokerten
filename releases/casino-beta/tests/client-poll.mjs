@@ -25,6 +25,9 @@ test('hidden/idle pause, action queued behind poll, leave and late join',async()
  const join=t.transact({type:'join',seat:2});assert.equal(requests.length,2);
  respond('betting',false);await settle();assert.equal(requests[2].data.op,'join');respond('settled');assert.equal(await join,true);assert.match(app.innerHTML,/Next hand/);
  const refresh=t.transact({type:'tick'},true);respond('dealing',true,{player:[],folded:false});await refresh;
+ t.room().turn='x';assert.equal(t.nextPoll(),7500);
+ t.room().deadline=now+30000;assert.equal(t.nextPoll(),3500);
+ t.room().deadline=null;now+=61000;assert.equal(t.nextPoll(),null);
  await t.returnToLobby();assert.equal(navigations.length,0);assert.match(toast.textContent,/Finish this hand/);
  const next=t.transact({type:'tick'},true);respond('betting');await next;
  const failed=t.returnToLobby();requests.at(-1).reject({code:'functions/unavailable'});await failed;assert.equal(navigations.length,0);

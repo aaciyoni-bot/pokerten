@@ -59,7 +59,9 @@ function nextPoll(){
  if(!p)return idle<60000?15000:null;
  if(betweenHands())return p.ready?1800:idle<60000?10000:null;
  if(room.readyAt)return Math.min(room.phase==='showdown'?850:1300,Math.max(250,room.readyAt-serverTime()+60));
- if(room.turn===view&&!room.deadline)return null;
+ // A seat joining mid-hand can start a 30s timer on the server. Refresh the
+ // visible, active solo turn sparingly instead of leaving its clock frozen.
+ if(room.turn===view&&!room.deadline)return idle<60000?7500:null;
  if(room.turn===view)return Math.min(3500,Math.max(250,room.deadline-serverTime()+60));
  return 1300
 }

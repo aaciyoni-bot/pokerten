@@ -48,11 +48,12 @@ function playSound(name){
   const source=ctx.createBufferSource();source.buffer=winBuffer;source.connect(ctx.destination);source.start()
  }catch{}
 }
-let pollTimer,inFlight=null,actionPending=false,retries=0,lastInput=Date.now();
+let pendingMove=false,pollTimer,inFlight=null,actionPending=false,retries=0,lastInput=Date.now();
 const betweenHands=()=>room.phase==='betting'||room.phase==='settled';
 function nextPoll(){
  if(retries)return Math.min(30000,2000*2**Math.min(retries-1,4));
  const p=me(),idle=Date.now()-lastInput;
+ if(pendingMove)return idle<60000?6000:null;
  // The server advances a room only on a request. Keep following active hands
  // and ready players, but do not maintain an unattended spectator feed.
  if(!p)return idle<60000?15000:null;
@@ -102,6 +103,12 @@ async function send(ev,quiet){
   if(op==='join')data.seat=ev.seat;else if(op==='topup')data.amount=ev.amount;else if(op==='action')data.event=ev;
   const response=await call('pkCasinoBetaGame',data);
   room=response.room;view=response.ownId||'';wallet=response.wallet;clockOffset=room.serverNow-Date.now();
+  pendingMove=response.pendingMove===true;
+  if(pendingMove){
+   clearTimeout(revealTimer);lastRenderKey='';retries=0;
+   $('#shared-app').innerHTML='<div class="shared-prompt">Your previous hand is finishing. Its chips will return to your original club.<br><button type="button" data-refresh="1" class="quiet">Check status</button> <button type="button" id="shared-back" class="quiet">Back to Casino</button></div>';
+   return false
+  }
   if(ev.type==='exchange'||ev.type==='buy-sixth'||ev.type==='new-hand'||ev.type==='show')selected=[];
   const k=JSON.stringify([room.version,room.phase,room.dealer,room.board,view,wallet]);
   if(!quiet||k!==lastRenderKey){lastRenderKey=k;render()}else updateClock();

@@ -26,37 +26,41 @@ anchor="function ReferenceLobbyHeader({club, tables, user, balance, onCashier, o
 start=s.index(anchor)
 end=s.index('function CardTableSetup(',start)
 header=s[start:end]
-# Filter by display number to avoid pointless requests. Server enforces the exact ID.
+# Ask only for the active source club. The server owns union routing and accounting.
 header=once(header,anchor,anchor+"""
-  const casinoScope=club?.id&&user?.uid&&clubCode(club.id)==='952226'?club.id+':'+user.uid:'';
+  const casinoScope=club?.id&&user?.uid?JSON.stringify([club.id,user.uid]):'';
   const [casinoAccess,setCasinoAccess]=React.useState(null);
   const [casinoBusy,setCasinoBusy]=React.useState(false);
-  const casinoCurrent=React.useRef('');
+  const casinoCurrent=React.useRef(null);
   React.useEffect(()=>{
-    let active=true;casinoCurrent.current=casinoScope;setCasinoAccess(null);setCasinoBusy(false);
+    setCasinoAccess(null);setCasinoBusy(false);
     if(!casinoScope||!window.fb?.fx)return;
+    const session={pending:false};
+    casinoCurrent.current=session;
     window.fb.fx('pkCasinoBetaGate',{clubId:club.id,op:'status'}).then(v=>{
-      if(active&&v?.clubId===club.id&&v.balanceMode==='isolated'&&v.version===1&&(v.enabled===true||v.canEnable===true))
-        setCasinoAccess({scope:casinoScope,setup:v.enabled!==true});
+      if(casinoCurrent.current!==session||v?.clubId!==club.id||v.balanceMode!=='isolated'||v.version!==1)return;
+      const setup=v.enabled===false&&v.canEnable===true;
+      if(v.enabled===true||setup)setCasinoAccess({scope:casinoScope,session,setup});
     }).catch(()=>{});
-    return ()=>{active=false;casinoCurrent.current=''};
+    return ()=>{casinoCurrent.current=null};
   },[casinoScope]);
   const casinoVisible=!!casinoScope&&casinoAccess?.scope===casinoScope;
   const casinoLabel=casinoAccess?.setup?'Enable Casino':'CASINO';
   const openCasino=async()=>{
-    if(!casinoVisible||casinoBusy||casinoCurrent.current!==casinoScope)return;
+    if(!casinoVisible||casinoBusy||casinoCurrent.current!==casinoAccess.session||casinoAccess.session.pending)return;
+    const session=casinoAccess.session;
     if(casinoAccess.setup){
-      if(!window.confirm('Enable Casino for approved members of '+club.name+' ('+clubCode(club.id)+') with a separate Casino balance and one virtual seat?'))return;
-      setCasinoBusy(true);
+      if(!window.confirm('Enable Casino for approved members of '+club.name+' ('+clubCode(club.id)+')? This club keeps separate balances and results, even at shared union tables.'))return;
+      session.pending=true;setCasinoBusy(true);
       try{
         const ok=await window.fb.fx('pkCasinoBetaConfigure',{clubId:club.id,enabled:true,firstActivation:true,allowAllApproved:true,allowedUids:[],virtualSeats:1});
         if(ok?.ok!==true)throw Error('not enabled');
       }catch(e){
-        if(casinoCurrent.current===casinoScope){setCasinoBusy(false);window.alert('Could not verify Casino activation. Reopen your club and try again.')}
+        if(casinoCurrent.current===session){session.pending=false;setCasinoBusy(false);window.alert('Could not verify Casino activation. Reopen your club and try again.')}
         return;
       }
     }
-    if(casinoCurrent.current===casinoScope)window.location.assign('/casino/?club='+encodeURIComponent(club.id));
+    if(casinoCurrent.current===session)window.location.assign('/casino/?club='+encodeURIComponent(club.id));
   };
 """)
 marker="action('fa-wallet','Wallet',onCashier),"

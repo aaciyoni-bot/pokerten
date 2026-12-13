@@ -1,0 +1,154 @@
+name: Publish web v463 - Casino opt-in per club, preserve Android 0.462.1
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/casino-web-463.yml'
+      - 'releases/casino-web-463/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/account-refresh
+            releases/casino-web-463
+      - uses: actions/checkout@v4
+        with:
+          ref: bffa947ebd4df7d55419657322e39d1ef4f4e0e8
+          persist-credentials: false
+          path: reviewed
+          sparse-checkout: releases/casino-beta
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check previous Pages deployment artifact and successful preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16689369677" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 49146486537 and .digest == "sha256:eef812264971bcb76cb2dbdee4bf64d944b4fb3f0f5b8cd831be5eb9fa11d2d8"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49162111464" | jq -e '.conclusion == "success" and .head_sha == "bffa947ebd4df7d55419657322e39d1ef4f4e0e8"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49146486537
+          artifact-ids: 16689369677
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Apply the exact reviewed public files and run offline tests
+        run: |
+          set -euo pipefail
+          src=reviewed/releases/casino-beta
+          site="$RUNNER_TEMP/preview"
+          base="$RUNNER_TEMP/base/artifact.tar"
+          python3 -B "$src/prepare-preview.py" --artifact "$base" --out "$site"
+          for f in "$site"/casino/*.js; do node --check "$f"; done
+          node --test "$src/tests/client-auth.mjs" "$src/tests/client-poll.mjs" "$src/tests/owner-report.mjs"
+          node "$src/tests/lobby-scope.cjs" "$site/index.html"
+          node "$src/tests/accounting-hook.cjs" "$site"
+          node releases/account-refresh/smoke.cjs "$site/index.html"
+          python3 -B releases/casino-web-463/package.py "$base" "$site" "$RUNNER_TEMP/artifact.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse to overwrite a newer release or a changed Android manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = fe638246c5e602f24f06aa4dbcdb4f22812bc9d5
+          curl -fsS --retry 2 --max-time 20 "https://pokerten.com/mobile-updates/android-13/latest.json?check=$GITHUB_RUN_ID" |
+            jq -e '.version == "0.462.1" and .checksum == "7d150821c1355a2d9cb3de20ae277ec555b052ce850ac6b76759761f5e14174f" and .runtime == "android-13"'
+          curl -fsS --retry 2 --max-time 20 "https://pokerten.com/assets/release.json?check=$GITHUB_RUN_ID" | jq -e '.version == 462'
+      - name: Publish only the verified v463 website
+        id: pages
+        uses: actions/deploy-pages@v4
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions: {}
+    steps:
+      - name: Check public version, Casino lobby and tables, accounting, and unchanged Android update
+        run: |
+          set -euo pipefail
+          origin=https://pokerten.com
+          for i in $(seq 1 18); do
+            if curl -fsS --max-time 12 "$origin/assets/release.json?verify=$GITHUB_RUN_ID-$i" | jq -e '.version==463'; then
+              python3 - <<'PY'
+          import hashlib,time,urllib.request
+          files={
+              "assets/js/clubculation.js": "723d50884b7f82b961f2c01be8f81c818a59a78554d3a4ccbb981f875a64cfc1",
+              "assets/js/poker-settlement-ui.js": "089e544bf18ea0d1f8af99ef39ff75cac1ce317920f03985b82312e5af0cea08",
+              "assets/release.json": "ee87e3c724ba0586179a76f771997bc479a88d1da55724fc862d309bbe18a8ff",
+              "casino/api.js": "c192d6e8b1df8f49c89d9aad86704044f72fec6b8809dd14e1975e0d21e65dee",
+              "casino/assets/poker-deck-ivory.webp": "af535f836589cf22f5ff48f7d0f2eda610213b601bac86f4de936bb71aa6d0f1",
+              "casino/assets/pokerten-half-table.webp": "b722c935b0850d3e9db0b43ce773fdb31f782dc3ff130bfea88b29b68110f1bb",
+              "casino/casino-lobby.css": "db2c77d156fbba4b7443be5fb9e1cdb08f2aa2bec5e80bf321a812dc460ac4be",
+              "casino/dealers.webp": "870bc1f283ae2bb640b1046a22f8437a27ea690a6478731e644ccc2681b6c9a7",
+              "casino/index.html": "fb961dba5892af5f3ac4d91d81d029206514dd5b8fc79cc76a39f74e2cfe4409",
+              "casino/lobby.js": "61165e85de033a84d33827a9c34a3ff488fc450dc794a84070ed309fd4c76c8e",
+              "casino/shared.css": "1e87e93e7687d2bbb1d80c4fd4925be9be5d7b432c086d8c21c0170e5bd1079e",
+              "casino/style.css": "7d1522000d18e1f5cf07f5c4b9d42b7d77c852c4023a446f09f00d6eca947110",
+              "casino/table.html": "bf4d663d9f6ebee965dde602c4f0c7d9b7defac2d858f1f804a05fe9ef383b67",
+              "casino/table.js": "a75d5c9c2591b1d92cdfac8f41bd2dcc04f4472931a7267983eca071fa8ed45b",
+              "casino/ui-values.js": "71de49f0429692137db2a2ce5dbd3547b44e0d117b6175821be3da9613052aac",
+              "index.html": "7c72860f7c9f74d6b8b05eaf7a5245937b4ea04a6273c89276efdfd5c9c18323",
+              "sw.js": "70991f86d4e49e8f10f3e212754074e917fc06dd6285fbfa23231f1f68d87264",
+              "update.html": "d898b8eb8bbcdad79816b04ed312411845d621bf734408cbc8d63f565dce8ecc",
+              "mobile-updates/android-13/latest.json": "9517006f944602c7d4273eaa6622d64e7396320eac7ba9bcf4ccaf2088511daf",
+              "casino/": "fb961dba5892af5f3ac4d91d81d029206514dd5b8fc79cc76a39f74e2cfe4409",
+              "": "7c72860f7c9f74d6b8b05eaf7a5245937b4ea04a6273c89276efdfd5c9c18323"
+          }
+          for name,digest in files.items():
+              for i in range(4):
+                  try:
+                      url='https://pokerten.com/'+name+'?verify='+str(time.time_ns())
+                      with urllib.request.urlopen(url,timeout=12) as f:
+                          if hashlib.sha256(f.read()).hexdigest()==digest:break
+                  except OSError:pass
+                  time.sleep(4)
+              else:raise SystemExit('Mismatch: '+name)
+              print('Verified: /'+name)
+          PY
+              exit 0
+            fi
+            sleep 6
+          done
+          exit 1

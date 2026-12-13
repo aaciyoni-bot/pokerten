@@ -7,6 +7,14 @@ let room=emptyRoom(game),view='',denom=25,selected=[],lastToast,sound=localStora
 const labels={ante:'ANTE',trips:'TRIPS',express:game==='russian'?'BONUS':'EXPRESS',dealerBonus:'DEALER',pairPlus:'PAIR PLUS',aaBonus:'AA BONUS',wager:'WAGER',playerBet:'PLAYER',bankerBet:'BANKER',tieBet:'TIE'};
 const serverTime=()=>Date.now()+clockOffset;
 function me(){return room.players.find(p=>p.id===view)}
+// Keep the Casino UI English without renaming the player's POKERTEN account.
+function displayName(p,fallback='Player') {
+ const name=String(p?.name||'').trim();
+ return name&&!/\p{Script=Hebrew}/u.test(name)?name:(p?.seat?'Player '+p.seat:fallback);
+}
+const errors={'permission-denied':'Casino access is unavailable.','unauthenticated':'Please sign in to POKERTEN.','failed-precondition':'This action is not available right now.','resource-exhausted':'The table is full.','unavailable':'Connection unavailable. Please try again.','deadline-exceeded':'Connection timed out. Please try again.','invalid-argument':'Invalid action.','already-exists':'This request has already been processed.'};
+function errorMessage(e){return errors[String(e?.code||'').replace(/^functions\//,'')]||'Action unavailable. Please try again.'}
+
 function notify(t){$('#shared-toast').textContent=t;$('#shared-toast').classList.add('visible');clearTimeout(lastToast);lastToast=setTimeout(()=>$('#shared-toast')?.classList.remove('visible'),2500)}
 function playSound(name){if(!sound)return;try{const a=new Audio('../assets/sounds/'+name+'.wav');a.volume=.32;a.play().catch(()=>{})}catch{}}
 async function transact(ev,quiet=false){
@@ -22,7 +30,7 @@ async function transact(ev,quiet=false){
   if(!quiet||k!==lastRenderKey){lastRenderKey=k;render()}else updateClock();
   if(!quiet)playSound(ev.type==='fold'?'fold_toss_1':ev.type==='chip'?'chip_single_1':ev.type==='show'?'card_flip_1':'check_knock');
   if(before.phase!=='settled'&&room.phase==='settled'&&me()?.result?.net>0)playSound('win_pot')
- }catch(e){if(!quiet)notify(e.message||'Action unavailable.');if(/permission-denied|unauthenticated/.test(e.code||'')){enabled=false;$('#shared-app').innerHTML='<div class="shared-prompt">Casino access is unavailable. <a href="../">Back to POKERTEN</a></div>'}}
+ }catch(e){if(!quiet)notify(errorMessage(e));if(/permission-denied|unauthenticated/.test(e.code||'')){enabled=false;$('#shared-app').innerHTML='<div class="shared-prompt">Casino access is unavailable. <a href="../">Back to POKERTEN</a></div>'}}
  finally{locked=false}
 }
 const cName=c=>({11:'J',12:'Q',13:'K',14:'A'}[c.r]||c.r)+' '+c.s;
@@ -38,12 +46,12 @@ function myCards(p){
 }
 function occupiedSeat(i){
  const p=room.players.find(p=>p.seat===i),active=p&&room.turn===p.id;
- return '<div class="shared-seat ss'+i+(active?' active':'')+(p&&p.id===view?' you':'')+'">'+(p?'<div class="seat-info"><span>'+esc(p.id===view?'YOU':p.name)+'</span><b>'+fmt(p.stack)+'</b><small>'+(p.hand?(p.hand.folded?'FOLD':p.shown?'SHOWN':p.hand.locked?'Ready':p.virtual?'Virtual player':'In hand'):p.sitOut?'Sitting out':p.ready?'Ready':'Waiting')+'</small></div>':'<button data-join="'+i+'" class="empty-seat">Seat '+i+'</button>')+'</div>'
+ return '<div class="shared-seat ss'+i+(active?' active':'')+(p&&p.id===view?' you':'')+'">'+(p?'<div class="seat-info"><span>'+esc(p.id===view?'YOU':displayName(p))+'</span><b>'+fmt(p.stack)+'</b><small>'+(p.hand?(p.hand.folded?'FOLD':p.shown?'SHOWN':p.hand.locked?'Ready':p.virtual?'Virtual player':'In hand'):p.sitOut?'Sitting out':p.ready?'Ready':'Waiting')+'</small></div>':'<button data-join="'+i+'" class="empty-seat">Seat '+i+'</button>')+'</div>'
 }
 function clockMarkup(){
  if(!room.turn||room.deadline===null)return '';
  const p=room.players.find(p=>p.id===room.turn);
- return '<div id="turn-clock" class="turn-clock" role="timer" aria-label="Turn time remaining"><span class="hourglass" aria-hidden="true"><i></i><b></b><em></em></span><div><strong id="clock-name">'+esc(p?.id===view?'Your turn':p?.name+'’s turn')+'</strong><span id="clock-value">30s</span></div></div>'
+ return '<div id="turn-clock" class="turn-clock" role="timer" aria-label="Turn time remaining"><span class="hourglass" aria-hidden="true"><i></i><b></b><em></em></span><div><strong id="clock-name">'+esc(p?.id===view?'Your turn':displayName(p)+'’s turn')+'</strong><span id="clock-value">30s</span></div></div>'
 }
 function drawWagers(p){
  return '<div class="shared-wagers">'+wagerKeys(game).map(k=>'<button class="shared-wager" data-wager="'+k+'" '+(p.ready||p.sitOut?'disabled':'')+'><span>'+labels[k]+'</span>'+chip(p.draft[k]||0)+'</button>').join('')+'</div>'+(game==='ultimate'?'<div class="shared-wager-note">Blind matches Ante</div>':'')+'<div class="shared-total"><span>Opening wager</span><strong>'+fmt(openingTotal(game,p.draft))+'</strong></div><div class="shared-denoms">'+[25,50,100,250].map(n=>'<button class="'+(denom===n?'selected':'')+'" data-denom="'+n+'" aria-label="'+n+' chips">'+chip(n)+'</button>').join('')+'</div><div class="shared-actions"><button data-event="clear" '+(p.ready?'disabled':'')+'>Clear</button><button data-event="sit-out">'+(p.sitOut?'Play next hand':'Sit out')+'</button><button class="primary" data-event="ready" '+(p.ready||p.sitOut||openingTotal(game,p.draft)===0?'disabled':'')+'>'+(p.ready?'Ready':'Ready to deal')+'</button></div>'
@@ -55,7 +63,7 @@ function controls(p){
  if(!p.hand)return '<div class="shared-prompt">You joined during a hand. Your seat starts on the next hand.</div>';
  const h=p.hand;
  if(room.phase==='settled'){const x=p.result;return '<div class="shared-result"><strong>'+esc(x.outcome|| (x.net>0?'Win':x.net<0?'Loss':'Push'))+'</strong><span>Wagered '+fmt(x.stake)+' · Paid '+fmt(x.payout)+'</span><b class="'+(x.net>=0?'win':'loss-text')+'">'+(x.net>0?'+':'')+fmt(x.net)+'</b></div>'+actBtn('Next hand','new-hand','primary wide')}
- if(room.turn!==p.id||room.readyAt)return '<div class="shared-prompt">'+(room.readyAt?'Dealer is '+(room.phase==='dealing'?'dealing':room.phase==='draw'?'exchanging cards':'revealing the hand')+'…':(room.players.find(q=>q.id===room.turn)?.name||'Dealer')+' is deciding…')+'</div>';
+ if(room.turn!==p.id||room.readyAt)return '<div class="shared-prompt">'+(room.readyAt?'Dealer is '+(room.phase==='dealing'?'dealing':room.phase==='draw'?'exchanging cards':'revealing the hand')+'…':esc(displayName(room.players.find(q=>q.id===room.turn),'Dealer'))+' is deciding…')+'</div>';
  if(room.phase==='dealer-choice')return '<div class="shared-prompt">Dealer does not qualify.</div><div class="shared-actions">'+actBtn('Accept payout','accept','primary')+actBtn('Buy dealer card · '+fmt(h.ante),'buy-dealer','',''+(p.stack<h.ante?'disabled':''))+'</div>';
  if(game==='ultimate'){
   const ms=room.phase==='pre'?[3,4]:room.phase==='flop'?[2]:[1];
@@ -75,14 +83,14 @@ function controls(p){
 }
 function publicCards(){
  const p=room.players.filter(p=>p.shown&&p.shown.round===room.roundNo);
- return p.length?'<div class="shared-public">'+p.map(x=>'<div><span>'+esc(x.id===view?'You showed':x.name+' showed')+'</span><div class="shared-cards">'+x.shown.cards.map(c=>card(c)).join('')+'</div></div>').join('')+'</div>':'';
+ return p.length?'<div class="shared-public">'+p.map(x=>'<div><span>'+esc(x.id===view?'You showed':displayName(x)+' showed')+'</span><div class="shared-cards">'+x.shown.cards.map(c=>card(c)).join('')+'</div></div>').join('')+'</div>':'';
 }
 function render(){
  const p=me();
  const canShow=!!p?.hand&&room.players.length>1&&!['dealing','draw'].includes(room.phase)&&game!=='baccarat';
  const dealer=room.dealer.length?room.dealer.map((c,i)=>card(c,!dealerVisible(i))).join(''):'';
  const board=room.board.length?room.board.slice(0,room.visibleBoard).map(c=>card(c)).join(''):'';
- $('#shared-app').innerHTML='<header class="shared-top"><a class="quiet shared-back" href="index.html?club='+encodeURIComponent(clubId)+'">‹ Casino</a><div><h1>'+esc(names[game])+'</h1><span>'+room.players.length+'/6 seats</span></div><span class="shared-spacer"></span><button id="shared-sound" class="quiet">'+(sound?'Sound on':'Sound off')+'</button></header><div class="shared-layout"><section class="shared-scene"><div class="shared-scene-head"><span>Hand #'+(room.roundNo||'—')+'</span>'+clockMarkup()+'</div><div class="shared-stage"><div class="shared-dealer"></div><div class="shared-felt"><div class="shared-dealer-cards">'+dealer+'</div>'+(board?'<div class="shared-board">'+board+'</div>':'')+'<div class="shared-felt-logo">POKERTEN <b>CASINO</b></div>'+Array.from({length:6},(_,i)=>occupiedSeat(i+1)).join('')+'</div></div>'+publicCards()+'<div class="shared-own"><div class="shared-own-meta"><span>'+esc(p?.name||'Your seat')+'</span><strong>'+fmt(p?.stack||0)+'</strong></div>'+myCards(p)+(canShow?'<button class="show-cards" data-event="show">'+(p.shown?'SHOW AGAIN':'SHOW')+'</button>':'')+'</div></section><aside class="shared-panel"><div class="shared-panel-head"><h2>'+esc(p?.name||'Your seat')+'</h2></div>'+controls(p)+'<div class="shared-test-tools">'+(p?'<button data-event="topup" '+(!['betting','settled'].includes(room.phase)||wallet<500?'disabled':'')+'>+ 500 chips</button><button data-event="leave" '+(p.hand&&!['settled','betting'].includes(room.phase)?'disabled':'')+'>Leave seat</button>':'')+'</div><div class="shared-total"><span>Casino balance</span><strong>'+fmt(wallet)+'</strong></div></aside></div>';
+ $('#shared-app').innerHTML='<header class="shared-top"><a class="quiet shared-back" href="index.html?club='+encodeURIComponent(clubId)+'">‹ Casino</a><div><h1>'+esc(names[game])+'</h1><span>'+room.players.length+'/6 seats</span></div><span class="shared-spacer"></span><button id="shared-sound" class="quiet">'+(sound?'Sound on':'Sound off')+'</button></header><div class="shared-layout"><section class="shared-scene"><div class="shared-scene-head"><span>Hand #'+(room.roundNo||'—')+'</span>'+clockMarkup()+'</div><div class="shared-stage"><div class="shared-dealer"></div><div class="shared-felt"><div class="shared-dealer-cards">'+dealer+'</div>'+(board?'<div class="shared-board">'+board+'</div>':'')+'<div class="shared-felt-logo">POKERTEN <b>CASINO</b></div>'+Array.from({length:6},(_,i)=>occupiedSeat(i+1)).join('')+'</div></div>'+publicCards()+'<div class="shared-own"><div class="shared-own-meta"><span>'+esc(displayName(p,'Your seat'))+'</span><strong>'+fmt(p?.stack||0)+'</strong></div>'+myCards(p)+(canShow?'<button class="show-cards" data-event="show">'+(p.shown?'SHOW AGAIN':'SHOW')+'</button>':'')+'</div></section><aside class="shared-panel"><div class="shared-panel-head"><h2>'+esc(displayName(p,'Your seat'))+'</h2></div>'+controls(p)+'<div class="shared-test-tools">'+(p?'<button data-event="topup" '+(!['betting','settled'].includes(room.phase)||wallet<500?'disabled':'')+'>+ 500 chips</button><button data-event="leave" '+(p.hand&&!['settled','betting'].includes(room.phase)?'disabled':'')+'>Leave seat</button>':'')+'</div><div class="shared-total"><span>Casino balance</span><strong>'+fmt(wallet)+'</strong></div></aside></div>';
  updateClock()
 }
 function updateClock(){const timer=$('#turn-clock'),n=$('#clock-value');if(!timer||!n)return;const sec=Math.max(0,Math.ceil((room.deadline-serverTime())/1000));n.textContent=sec+'s';timer.style.setProperty('--sand',Math.max(0,Math.min(1,(room.deadline-serverTime())/30000)));timer.classList.toggle('urgent',sec<=5);timer.setAttribute('aria-label',sec+' seconds remaining')}

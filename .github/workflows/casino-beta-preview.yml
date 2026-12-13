@@ -38,9 +38,11 @@ jobs:
           test -f "$RUNNER_TEMP/preview/casino/table.html"
           grep -q pkCasinoBetaGate "$RUNNER_TEMP/preview/index.html"
           test ! -f "$RUNNER_TEMP/preview/casino/multiplayer-engine.js"
-          node --test releases/casino-beta/tests/client-poll.mjs
+          node --test releases/casino-beta/tests/client-poll.mjs releases/casino-beta/tests/owner-report.mjs
           node releases/casino-beta/tests/lobby-scope.cjs "$RUNNER_TEMP/preview/index.html"
-          mkdir -p "$RUNNER_TEMP/overlay/assets"
+          node releases/casino-beta/tests/accounting-hook.cjs "$RUNNER_TEMP/preview"
+          mkdir -p "$RUNNER_TEMP/overlay/assets/js"
+          cp "$RUNNER_TEMP"/preview/assets/js/{clubculation.js,poker-settlement-ui.js} "$RUNNER_TEMP/overlay/assets/js/"
           cp "$RUNNER_TEMP"/preview/{sw.js,update.html} "$RUNNER_TEMP/overlay/"
           cp "$RUNNER_TEMP/preview/assets/release.json" "$RUNNER_TEMP/overlay/assets/"
           cp "$RUNNER_TEMP/preview/index.html" "$RUNNER_TEMP/overlay"

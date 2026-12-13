@@ -2,12 +2,74 @@ import {currentUser,call,clubId} from './api.js';
 import {EXTRA_GAMES,sharedGames} from './ui-values.js';
 const $=s=>document.querySelector(s),names={ultimate:"Ultimate Texas Hold’em",novo:'Novo Poker',russian:'Russian Poker',...Object.fromEntries(Object.entries(EXTRA_GAMES).map(([k,g])=>[k,g.name]))};
 const fmt=(n,signed=false)=>n.toLocaleString('en-US',{maximumFractionDigits:2,signDisplay:signed?'exceptZero':'auto'});
+const pageSize=10;
+const escapeName=name=>String(name||'Player').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
+const tone=n=>n>0?'positive':n<0?'negative':'';
+function validTotals(r){
+ return r&&[r.hands,r.stakeCents,r.payoutCents,r.netCents,r.houseCents].every(Number.isSafeInteger)&&
+   r.hands>=0&&r.stakeCents>=0&&r.payoutCents>=0&&r.payoutCents-r.stakeCents===r.netCents&&r.houseCents===-r.netCents;
+}
 function reportMarkup(r){
- if(r?.clubId!==clubId||![r.hands,r.stakeCents,r.payoutCents,r.netCents,r.houseCents].every(Number.isSafeInteger)||
-     r.hands<0||r.stakeCents<0||r.payoutCents<0||r.payoutCents-r.stakeCents!==r.netCents||r.houseCents!==-r.netCents)throw Error('Invalid club report');
- const item=(label,n,signed=false)=>'<div><dt>'+label+'</dt><dd class="'+(!signed||!n?'':n>0?'positive':'negative')+'">'+fmt(n,signed)+'</dd></div>';
+ if(r?.clubId!==clubId||!validTotals(r))throw Error('Invalid club report');
+ const item=(label,n,signed=false)=>'<div><dt>'+label+'</dt><dd class="'+(signed?tone(n):'')+'">'+fmt(n,signed)+'</dd></div>';
  return '<dl>'+item('Hands played',r.hands)+item('Wagered',r.stakeCents/100)+item('Paid out',r.payoutCents/100)+
-   item('Player net',r.netCents/100,true)+item('House net',r.houseCents/100,true)+'</dl>';
+   item('Player net',r.netCents/100,true)+item('House net',r.houseCents/100,true)+'</dl>'+
+   '<button type="button" id="casino-players-toggle" aria-expanded="false" aria-controls="casino-players">Player results</button>'+
+   '<div id="casino-players" hidden></div>';
+}
+function playerMarkup(p){
+ if(!validTotals(p)||typeof p.name!=='string'||!Array.isArray(p.games)||!p.games.length||p.games.length>sharedGames.length||
+   new Set(p.games.map(g=>g.game)).size!==p.games.length||
+   !p.games.every(g=>sharedGames.includes(g.game)&&validTotals(g)&&g.hands>0)||
+   !['hands','stakeCents','payoutCents'].every(k=>p.games.reduce((n,g)=>n+g[k],0)===p[k]))throw Error('Invalid player totals');
+ const name=escapeName(p.name);
+ const net=r=>'<strong class="'+tone(r.netCents)+'">'+fmt(r.netCents/100,true)+'</strong>';
+ const cell=(label,n)=>'<td><span aria-hidden="true">'+label+'</span>'+n+'</td>';
+ const row=(label,g)=>'<tr><th scope="row">'+label+'</th>'+cell('Hands',fmt(g.hands))+cell('Wagered',fmt(g.stakeCents/100))+
+    cell('Paid out',fmt(g.payoutCents/100))+cell('Net',net(g))+'</tr>';
+ return '<details class="casino-player"><summary class="casino-result-line"><bdi>'+name+'</bdi><span>'+fmt(p.hands)+'</span>'+
+   '<span class="casino-wide">'+fmt(p.stakeCents/100)+'</span><span class="casino-wide">'+fmt(p.payoutCents/100)+'</span>'+net(p)+'</summary>'+
+   '<table aria-label="Game results for '+name+'"><thead><tr><th>Game</th><th>Hands</th><th>Wagered</th><th>Paid out</th><th>Net</th></tr></thead>'+
+   '<tbody>'+p.games.map(g=>row(names[g.game],g)).join('')+'</tbody>'+
+   (p.games.length>1?'<tfoot>'+row('All games',p)+'</tfoot>':'')+'</table></details>';
+}
+function playersMarkup(r,page){
+ if(r?.clubId!==clubId||!Array.isArray(r.players)||r.players.length>pageSize||
+   !(r.nextCursor===null||typeof r.nextCursor==='string'&&r.nextCursor.length>0))throw Error('Invalid player page');
+ const rows=r.players.length?'<div class="casino-result-line casino-result-head"><span>Player</span><span>Hands</span>'+
+    '<span class="casino-wide">Wagered</span><span class="casino-wide">Paid out</span><span title="Net result in Casino chips">Casino</span></div>'+
+    r.players.map(playerMarkup).join(''):'<p>No player results yet.</p>';
+ const nav=page||r.nextCursor?'<nav aria-label="Player results pages"><button type="button" data-page="previous" '+(page?'':'disabled')+'>Previous</button>'+
+   '<span>Page '+(page+1)+'</span><button type="button" data-page="next" '+(r.nextCursor?'':'disabled')+'>Next</button></nav>':'';
+ return rows+nav;
+}
+function bindPlayers(){
+ const button=$('#casino-players-toggle'),list=$('#casino-players');
+ let cursors=[null],page=0,loading=false;
+ async function load(index){
+  if(loading||list.hidden||index<0||index>=cursors.length)return;
+  loading=true;list.textContent='Loading player results…';
+  try{
+   const data=await call('pkCasinoBetaGate',{clubId,op:'players',limit:pageSize,...(index?{cursor:cursors[index]}:{})});
+   if(list.hidden||!list.isConnected)return;
+   list.innerHTML=playersMarkup(data,index);
+   page=index;cursors.length=page+1;
+   if(data.nextCursor)cursors.push(data.nextCursor);
+   if(index||list.getBoundingClientRect().top<0)button.scrollIntoView({block:'nearest'});
+  }catch(e){
+   if(!list.hidden)list.textContent='Player results unavailable. Close and reopen to try again.';
+  }finally{loading=false}
+ }
+ button.addEventListener('click',()=>{
+  list.hidden=!list.hidden;button.setAttribute('aria-expanded',String(!list.hidden));
+  if(list.hidden){list.textContent='';return}
+  if(loading){list.textContent='Loading player results…';return}
+  cursors=[null];page=0;load(0);
+ });
+ list.addEventListener('click',e=>{
+  const action=e.target.closest('button[data-page]')?.dataset.page;
+  if(action==='next'||action==='previous')load(page+(action==='next'?1:-1));
+ });
 }
 function bindReport(){
  const button=$('#club-report-toggle'),panel=$('#club-report');
@@ -21,7 +83,7 @@ function bindReport(){
   try{
    pending=call('pkCasinoBetaGate',{clubId,op:'summary'});
    const markup=reportMarkup(await pending);
-   if(!panel.hidden)panel.innerHTML=markup;
+   if(!panel.hidden&&panel.isConnected){panel.innerHTML=markup;bindPlayers()}
   }catch(e){
    if(!panel.hidden)panel.textContent='Report unavailable. Close and reopen to try again.';
   }finally{pending=null}
@@ -57,4 +119,4 @@ async function initialize(){
 }
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 window.addEventListener('pagehide',()=>{$('#casino-lobby').textContent=''});
-initialize()
+initialize();

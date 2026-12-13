@@ -92,6 +92,7 @@ if "['soft_pot_win', 1.12" not in s:raise ValueError('Unexpected win cue')
 for sound in ['card_flip_1','chip_single_1','check_knock','fold_toss_1']:
     if not (root/'assets/sounds'/(sound+'.wav')).is_file():raise ValueError('Missing sound: '+sound)
 base.write_text(s)
+subprocess.run(['python3',str(Path(__file__).with_name('patch-accounting.py')),str(root)],check=True)
 update=root/'update.html';update.write_text(bump(update.read_text()))
 sw=root/'sw.js'
 sw.write_text(once(once(sw.read_text(),'pokerten-shell-v462','pokerten-shell-v463'),"type:'POKERTEN_RELEASE',version:462","type:'POKERTEN_RELEASE',version:463"))

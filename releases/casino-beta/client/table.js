@@ -3,7 +3,7 @@ import {currentUser,call,clubId} from './api.js';
 const names={ultimate:"Ultimate Texas Hold’em",novo:'Novo Poker',russian:'Russian Poker',...Object.fromEntries(Object.entries(EXTRA_GAMES).map(([k,g])=>[k,g.name]))};
 const requested=new URL(location.href).searchParams.get('game'),game=sharedGames.includes(requested)?requested:'ultimate';
 const $=s=>document.querySelector(s),fmt=n=>Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2}),esc=s=>String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[k]);
-let room=emptyRoom(game),view='',denom=25,selected=[],lastToast,sound=localStorage.getItem('pt-casino-sound')!=='off',wallet=0,clockOffset=0,locked=false,enabled=false,lastRenderKey='';
+let room=emptyRoom(game),view='',denom=1,selected=[],lastToast,sound=localStorage.getItem('pt-casino-sound')!=='off',wallet=0,clockOffset=0,locked=false,enabled=false,lastRenderKey='';
 const labels={ante:'ANTE',trips:'TRIPS',express:game==='russian'?'BONUS':'EXPRESS',dealerBonus:'DEALER',pairPlus:'PAIR PLUS',aaBonus:'AA BONUS',wager:'WAGER',playerBet:'PLAYER',bankerBet:'BANKER',tieBet:'TIE'};
 const serverTime=()=>Date.now()+clockOffset;
 function me(){return room.players.find(p=>p.id===view)}
@@ -35,7 +35,7 @@ async function transact(ev,quiet=false){
 }
 const cName=c=>({11:'J',12:'Q',13:'K',14:'A'}[c.r]||c.r)+' '+c.s;
 function card(c,back=false){if(!c||back)return '<span class="card back" aria-label="Face-down card"></span>';const row=({'♠':0,'♥':1,'♦':2,'♣':3})[c.s];return '<span class="card printed" aria-label="'+esc(cName(c))+'" style="--face-x:'+((c.r-2)/12*100)+'%;--face-y:'+(row/5*100)+'%"></span>'}
-function chip(n){return '<span class="casino-chip shared-chip" style="--chip-color:'+({25:'#0e7a45',50:'#2879bd',100:'#161e26',250:'#b87431'}[n]||'#76a9a8')+'"><span class="casino-chip-inner">'+fmt(n)+'</span></span>'}
+function chip(n){return '<span class="casino-chip shared-chip" style="--chip-color:'+({1:'#8494a8',5:'#bf2626',10:'#2879bd',25:'#0e7a45'}[n]||'#76a9a8')+'"><span class="casino-chip-inner">'+fmt(n)+'</span></span>'}
 function dealerVisible(i){return !!room.dealer[i]}
 function playerVisible(i){return room.phase!=='dealing'||serverTime()>=room.readyAt-(Math.max(1400,(game==='ultimate'?2:game==='novo'||game==='russian'?5:EXTRA_GAMES[game].hero)*570)) + (i+1)*430}
 function myCards(p){
@@ -54,7 +54,7 @@ function clockMarkup(){
  return '<div id="turn-clock" class="turn-clock" role="timer" aria-label="Turn time remaining"><span class="hourglass" aria-hidden="true"><i></i><b></b><em></em></span><div><strong id="clock-name">'+esc(p?.id===view?'Your turn':displayName(p)+'’s turn')+'</strong><span id="clock-value">30s</span></div></div>'
 }
 function drawWagers(p){
- return '<div class="shared-wagers">'+wagerKeys(game).map(k=>'<button class="shared-wager" data-wager="'+k+'" '+(p.ready||p.sitOut?'disabled':'')+'><span>'+labels[k]+'</span>'+chip(p.draft[k]||0)+'</button>').join('')+'</div>'+(game==='ultimate'?'<div class="shared-wager-note">Blind matches Ante</div>':'')+'<div class="shared-total"><span>Opening wager</span><strong>'+fmt(openingTotal(game,p.draft))+'</strong></div><div class="shared-denoms">'+[25,50,100,250].map(n=>'<button class="'+(denom===n?'selected':'')+'" data-denom="'+n+'" aria-label="'+n+' chips">'+chip(n)+'</button>').join('')+'</div><div class="shared-actions"><button data-event="clear" '+(p.ready?'disabled':'')+'>Clear</button><button data-event="sit-out">'+(p.sitOut?'Play next hand':'Sit out')+'</button><button class="primary" data-event="ready" '+(p.ready||p.sitOut||openingTotal(game,p.draft)===0?'disabled':'')+'>'+(p.ready?'Ready':'Ready to deal')+'</button></div>'
+ return '<div class="shared-wagers">'+wagerKeys(game).map(k=>'<button class="shared-wager" data-wager="'+k+'" '+(p.ready||p.sitOut?'disabled':'')+'><span>'+labels[k]+'</span>'+chip(p.draft[k]||0)+'</button>').join('')+'</div>'+(game==='ultimate'?'<div class="shared-wager-note">Blind matches Ante</div>':'')+'<div class="shared-total"><span>Opening wager · Base limit 1–25</span><strong>'+fmt(openingTotal(game,p.draft))+'</strong></div><div class="shared-denoms">'+[1,5,10,25].map(n=>'<button class="'+(denom===n?'selected':'')+'" data-denom="'+n+'" aria-label="'+n+' chips">'+chip(n)+'</button>').join('')+'</div><div class="shared-actions"><button data-event="clear" '+(p.ready?'disabled':'')+'>Clear</button><button data-event="sit-out">'+(p.sitOut?'Play next hand':'Sit out')+'</button><button class="primary" data-event="ready" '+(p.ready||p.sitOut||openingTotal(game,p.draft)===0?'disabled':'')+'>'+(p.ready?'Ready':'Ready to deal')+'</button></div>'
 }
 function actBtn(text,type,cls='',attr=''){return '<button class="'+cls+'" data-event="'+type+'" '+attr+'>'+text+'</button>'}
 function controls(p){

@@ -1,209 +1,23 @@
-name: Diagnose club access (read only)
-
-# Changing this file runs observation only. No application files are deployed.
+name: Public service reachability checks
 on:
   push:
-    branches: [main]
-    paths:
-      - '.github/workflows/diagnose-club-access.yml'
-  workflow_dispatch: {}
-
-permissions:
-  contents: read
-
+    branches: [service-health-20261213]
+    paths: ['.github/workflows/diagnose-club-access.yml']
+permissions: {}
 jobs:
   observe:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - name: Install Firebase CLI
-        run: npm install -g --ignore-scripts --no-audit --no-fund firebase-tools@13.35.1
-
-      - name: Read recent callable errors without publishing raw logs
-        env:
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+      - name: Check public landing pages and published version
         run: |
-          node <<'JS'
-          'use strict';
-          const {spawnSync} = require('node:child_process');
-          const functions = ['pkClubDirectory', 'pkClubMember'];
-          const now = Date.now();
-          const clean = value => String(value || '').replace(/\u001b\[[0-9;]*m/g, '');
-          // Every emitted message is a literal from this allowlist. Never output
-          // exception text, account IDs, names, document paths, URLs or tokens.
-          const categories = [
-            ['missing-index', 'Firestore query requires an index', /requires an index|index is not ready|index.*building/i],
-            ['transaction-contention', 'Firestore transaction contention', /too much contention|contention on these documents|ABORTED|transaction.*(?:conflict|concurrent)|concurrent.*transaction/i],
-            ['transaction-read-after-write', 'Transaction performed a read after a write', /all reads to be executed before all writes|read.*after.*writ/i],
-            ['deadline-exceeded', 'Function or Firestore deadline exceeded', /DEADLINE_EXCEEDED|deadline-exceeded|deadline exceeded|timed out|timeout|time limit/i],
-            ['resource-exhausted', 'Function or Firestore resource limit exceeded', /RESOURCE_EXHAUSTED|resource-exhausted|quota exceeded|maximum (?:response|request|document|message) size|exceeds? (?:the )?(?:maximum|max) size/i],
-            ['memory-limit', 'Function memory limit exceeded', /memory limit|out of memory|heap out of memory/i],
-            ['serialization', 'A response or field could not be serialized', /serializ|Cannot encode|Cannot convert undefined or null to object|unsupported field value|undefined.*Firestore|Firestore.*undefined|converting circular structure/i],
-            ['permission-denied', 'Callable or data access denied', /PERMISSION_DENIED|permission-denied|permission denied|insufficient permissions|Club staff only|Club manager only/i],
-            ['unauthenticated', 'Authentication was missing or rejected', /UNAUTHENTICATED|unauthenticated|unauthorized|authentication required|must be authenticated/i],
-            ['not-found', 'A required resource was not found', /NOT_FOUND|not-found|Club missing|Membership missing|Profile missing|function.*does not exist/i],
-            ['invalid-argument', 'Callable input failed validation', /INVALID_ARGUMENT|invalid-argument|invalid argument/i],
-            ['failed-precondition', 'A callable or data precondition failed', /FAILED_PRECONDITION|failed-precondition/i],
-            ['unavailable', 'A required service was unavailable', /UNAVAILABLE|service unavailable|ECONNRESET|ECONNREFUSED|ENOTFOUND/i],
-            ['type-error', 'JavaScript type error', /\bTypeError\b/i],
-            ['reference-error', 'JavaScript reference error', /\bReferenceError\b/i],
-            ['range-error', 'JavaScript range error', /\bRangeError\b/i],
-            ['internal', 'Unhandled or internal server error', /Unhandled error|INTERNAL|internal error|internal server error/i]
-          ];
-          const canonicalCodes = ['OK','CANCELLED','UNKNOWN','INVALID_ARGUMENT','DEADLINE_EXCEEDED','NOT_FOUND','ALREADY_EXISTS','PERMISSION_DENIED','RESOURCE_EXHAUSTED','FAILED_PRECONDITION','ABORTED','OUT_OF_RANGE','UNIMPLEMENTED','INTERNAL','UNAVAILABLE','DATA_LOSS','UNAUTHENTICATED'];
-          const parseLine = line => {
-            const input = clean(line).trim();
-            const match = input.match(/^(\d{4}-\d\d-\d\dT\S+)\s+([A-Z?])\s+[^:]+:\s*(.*)$/i);
-            let message = match ? match[3] : input;
-            const timestamp = match ? Date.parse(match[1]) : NaN;
-            let severity = match ? match[2].toUpperCase() : '';
-            for(let depth=0;depth<4;depth++){
-              try {
-                const value = JSON.parse(message);
-                if(value && typeof value === 'object') {
-                  if(/^(ERROR|CRITICAL|ALERT|EMERGENCY)$/.test(value.severity || '')) severity = 'E';
-                  const code = value.code ?? value.error?.code ?? value.jsonPayload?.code;
-                  if(typeof code === 'string') message += ' ' + code;
-                }
-                const nested = typeof value === 'string' ? value : value?.textPayload ?? value?.jsonPayload?.message ?? value?.message;
-                if(typeof nested !== 'string') break;
-                message = nested + ' ' + message;
-              } catch { break; }
-            }
-            return {timestamp, severity, message:clean(message)};
-          };
-          function summarize(stdout){
-            const result = {logEntries:0,recentEntries24h:0,errorEntries:0,uncategorizedErrors:0,latestLogAt:null,categories:[],codes:[]};
-            const found = new Map(), codes = new Map();
-            for(const line of String(stdout || '').split('\n')){
-              const {timestamp,severity,message} = parseLine(line);
-              if(!Number.isFinite(timestamp)) continue;
-              result.logEntries++;
-              if(timestamp >= now - 86400000) result.recentEntries24h++;
-              result.latestLogAt = Math.max(result.latestLogAt || 0,timestamp);
-              const matches = categories.filter(([, ,pattern])=>pattern.test(message));
-              const error = severity === 'E' || matches.length > 0;
-              if(error) result.errorEntries++;
-              if(severity === 'E' && !matches.length) result.uncategorizedErrors++;
-              for(const [category,safeMessage] of matches){
-                const entry = found.get(category) || {category,message:safeMessage,count:0,latestAt:null};
-                entry.count++;entry.latestAt=Math.max(entry.latestAt || 0,timestamp);found.set(category,entry);
-              }
-              for(const code of canonicalCodes){
-                const variant = code.toLowerCase().replaceAll('_','-');
-                if(new RegExp('(?:^|[^A-Za-z_])'+code+'(?:$|[^A-Za-z_])').test(message) || message.includes('functions/'+variant)) codes.set(code,(codes.get(code)||0)+1);
-              }
-            }
-            result.categories=[...found.values()];
-            result.codes=[...codes].map(([code,count])=>({code,count}));
-            return result;
-          }
-          for(const functionName of functions){
-            // Firebase CLI compares --only literally against function_name OR
-            // service_name. Gen 2 Cloud Run service names are lowercase; include
-            // both identifiers so new revision logs are not silently omitted.
-            const functionFilter=functionName+','+functionName.toLowerCase();
-            const result=spawnSync('firebase',['functions:log','--only',functionFilter,'--lines','100','--project','pokerten','--non-interactive'],{encoding:'utf8',timeout:45000,maxBuffer:4*1024*1024,stdio:['ignore','pipe','pipe']});
-            if(result.status!==0){
-              // Classify CLI failure privately; do not echo captured stderr.
-              const capture=clean(result.stdout)+' '+clean(result.stderr);
-              const reason=result.error?.code==='ETIMEDOUT'?'log-read-timeout':/permission|forbidden|403/i.test(capture)?'log-read-permission-denied':/unauthenticated|login|credential|401/i.test(capture)?'log-read-authentication-failed':'log-read-failed';
-              console.log('CLUB_ACCESS_DIAGNOSTIC '+JSON.stringify({function:functionName,state:'unavailable',reason}));
-              process.exitCode=1;
-              continue;
-            }
-            console.log('CLUB_ACCESS_DIAGNOSTIC '+JSON.stringify({function:functionName,state:'observed',...summarize(result.stdout)}));
-          }
-          JS
-
-      - name: Read project billing, service readiness, recent errors and quota signals
-        env:
-          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          for host in pokerten.com rummikube.com zedmall.co.zm; do
+            code=$(curl -L -sS --max-time 18 -o /dev/null -w '%{http_code}' "https://$host/" 2>/dev/null) || true
+            printf 'PUBLIC_HEALTH %s %s\n' "$host" "${code:-000}"
+          done
+          curl -L -fsS --max-time 15 https://pokerten.com/assets/release.json 2>/dev/null | jq -c '{version:(.version|numbers)}' || true
+      - name: Check the documented public POKERTEN health endpoint
         run: |
-          export NODE_PATH="$(npm root -g)"
-          node <<'JS'
-          const {getAccessToken} = require('firebase-tools/lib/auth');
-          const project = 'pokerten';
-          const region = 'us-central1';
-          const location = 'projects/' + project + '/locations/' + region;
-          const names = ['pkSecurityStatus', 'pkClubDirectory', 'pkClubMember'];
-          const signals = {
-            BILLING: /billing (?:account|is|has|must|disabled)|BILLING_DISABLED|billingNotEnabled/i,
-            SUSPENSION: /suspend|terms of service|abuse|consumer.invalid/i,
-            QUOTA: /quota|resource.exhausted|rate.limit|no available instance|maximum number of instances/i,
-            MEMORY: /out of memory|memory limit/i,
-            CAPACITY: /capacity|insufficient resources|no instances available/i,
-            STARTUP: /failed to start|startup probe|container failed|HealthCheckContainerError/i,
-            IMAGE: /image.*not found|image.*permission|image.*deleted|artifactregistry/i,
-            IDENTITY: /service account.*disabled|service account.*not found|service agent|iam.serviceAccounts/i,
-            PERMISSION: /permission.denied|unauthorized|forbidden|run.routes.invoke/i,
-            DISABLED: /API.*disabled|SERVICE_DISABLED|scaling.*disabled|scaling.*zero|MANUAL.*0/i,
-            TIMEOUT: /timed out|deadline.exceeded/i,
-            INTERNAL: /internal server error|internal error/i
-          };
-          const classify = value => Object.keys(signals).filter(k=>signals[k].test(JSON.stringify(value || '')));
-          const safeState = v => ['ACTIVE','FAILED','DEPLOYING','DELETING','UNKNOWN','CONDITION_SUCCEEDED','CONDITION_FAILED','CONDITION_PENDING','CONDITION_RECONCILING','MANUAL','AUTOMATIC'].includes(v) ? v : null;
-          async function main(){
-           const auth = await getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform']);
-           async function read(host,path,body){
-             const r = await fetch('https://'+host+'/'+path,{method:body?'POST':'GET',redirect:'error',signal:AbortSignal.timeout(25000),headers:{Authorization:'Bearer '+auth.access_token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
-             const data = await r.json().catch(()=>({}));
-             return {status:r.status,data};
-           }
-           function emit(check, facts){ console.log('SERVICE_HEALTH '+JSON.stringify({check,...facts})); }
-           const since = new Date(Date.now()-75*60000).toISOString();
-           const bill=await read('cloudbilling.googleapis.com','v1/projects/'+project+'/billingInfo');
-           emit('billing',{status:bill.status,enabled:bill.status===200?bill.data.billingEnabled===true:null,signals:classify(bill.data.error)});
-          const billRef=bill.data.billingAccountName;
-           if(typeof billRef==='string' && /^billingAccounts\/[A-Z0-9-]+$/.test(billRef)){
-             const account=await read('cloudbilling.googleapis.com','v1/'+billRef);
-             emit('linked-billing-account',{status:account.status,open:account.status===200?account.data.open===true:null});
-           }
-           await Promise.all(names.map(async name=>{
-             const fn=await read('cloudfunctions.googleapis.com','v2/'+location+'/functions/'+name);
-             const srv=await read('run.googleapis.com','v2/'+location+'/services/'+name.toLowerCase());
-             const data=srv.data, sc=data.scaling||{}, tc=data.terminalCondition||{};
-          
-             if(name==='pkSecurityStatus') {
-               const endpoints={firebase:'https://us-central1-pokerten.cloudfunctions.net/pkSecurityStatus'};
-               const canonical=srv.data.uri;
-               if(typeof canonical==='string' && /^https:\/\/pksecuritystatus-[a-z0-9-]+\.(?:[a-z0-9-]+\.)?run\.app\/?$/.test(canonical)) endpoints.run=canonical;
-               for(const [route,url] of Object.entries(endpoints)){
-                 try {
-                   const reply=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(18000),headers:{'Content-Type':'application/json','Origin':'https://pokerten.com'},body:'{"data":{}}'});
-                   const body=await reply.json().catch(()=>({}));
-                   emit('launch-'+route,{status:reply.status,available:body.result?.available===true,cors:reply.headers.get('access-control-allow-origin')==='https://pokerten.com'});
-                 }catch{ emit('launch-'+route,{networkError:true}); }
-               }
-             }
-             emit(name,{functionRead:fn.status,functionState:safeState(fn.data.state),serviceRead:srv.status,ready:safeState(tc.state),scaling:safeState(sc.scalingMode),manualInstances:sc.scalingMode==='MANUAL'?Number(sc.manualInstanceCount||0):null,reconciling:data.reconciling===true,readyTraffic:(data.trafficStatuses||[]).reduce((n,v)=>n+Number(v.percent||0),0),signals:classify([tc,data.conditions,fn.data.stateMessages,fn.data.error,data.error])});
-           }));
-           const predicate=names.map(n=>'resource.labels.service_name="'+n.toLowerCase()+'"').join(' OR ');
-           const logs=await read('logging.googleapis.com','v2/entries:list',{resourceNames:['projects/'+project],filter:'timestamp>="'+since+'" AND resource.type="cloud_run_revision" AND ('+predicate+') AND (severity>=WARNING OR httpRequest.status>=400)',orderBy:'timestamp desc',pageSize:250});
-          
-           const billingCodes={
-             BILLING_ACCOUNT_CLOSED:/billing account.{0,100}closed|closed.{0,80}billing account/i,
-             BILLING_ACCOUNT_SUSPENDED:/billing account.{0,100}suspend|suspend.{0,80}billing account/i,
-             BILLING_DISABLED_FOR_PROJECT:/billing.{0,120}(?:disabled|not enabled|inactive)|enable billing|billing must be enabled|BILLING_DISABLED/i,
-             BILLING_ISSUE:/billing (?:issue|problem)|billing account.{0,40}not in good standing/i,
-             PAYMENT_ISSUE:/payment (?:issue|method|declined|overdue)|past.due|outstanding balance/i,
-             BILLING_QUOTA:/billing.{0,60}quota|quota.{0,60}billing/i,
-             FIRESTORE_RESOURCE_EXHAUSTED:/quota exceeded|resource.exhausted/i,
-             MISSING_INSTANCE:/no available instance|no instance available|could not be started/i};
-           for(const e of logs.data.entries||[]){
-             const payload=JSON.stringify([e.textPayload,e.jsonPayload?.message,e.protoPayload?.status?.message]);
-             if(!/billing|quota|resource.exhausted/i.test(payload))continue;
-             const service=e.resource?.labels?.service_name;
-             if(!names.some(n=>n.toLowerCase()===service))continue;
-             const t=Date.parse(e.timestamp),codes=Object.keys(billingCodes).filter(k=>billingCodes[k].test(payload));
-             emit('runtime-reason',{service,at:Number.isFinite(t)?new Date(t).toISOString():null,status:Number(e.httpRequest?.status)||null,codes});
-           }
-           const summary={};for(const v of logs.data.entries||[]){const n=v.resource?.labels?.service_name;if(!names.some(x=>x.toLowerCase()===n))continue;const status=Number(v.httpRequest?.status)||0;const labels=classify([v.textPayload,v.jsonPayload?.message,v.protoPayload?.status?.message]);const key=[n,status,...labels].join('/');summary[key]=(summary[key]||0)+1;}
-           emit('runtime-errors',{status:logs.status,summary,more:!!logs.data.nextPageToken});
-           const filter='metric.type="serviceruntime.googleapis.com/quota/exceeded" AND resource.type="consumer_quota" AND resource.labels.service="run.googleapis.com"';
-           const p=new URLSearchParams({filter,'interval.startTime':since,'interval.endTime':new Date().toISOString(),pageSize:'100'});
-           const q=await read('monitoring.googleapis.com','v3/projects/'+project+'/timeSeries?'+p);
-           emit('run-quota',{status:q.status,exceededInSample:q.status===200?(q.data.timeSeries||[]).some(s=>(s.points||[]).some(p=>p.value?.boolValue===true||Number(p.value?.int64Value)>0)):null,more:!!q.data.nextPageToken});
-          }
-          main().catch(()=>{console.error('SERVICE_HEALTH diagnostic-incomplete');process.exitCode=1;});
-          JS
+          code=$(curl -sS --max-time 18 -o "$RUNNER_TEMP/health.json" -w '%{http_code}' -H 'Content-Type: application/json' -H 'Origin: https://pokerten.com' -d '{"data":{}}' 'https://us-central1-pokerten.cloudfunctions.net/pkSecurityStatus' 2>/dev/null) || true
+          printf 'PUBLIC_FUNCTION HTTP %s\n' "${code:-000}"
+          if [ "$code" = 200 ]; then jq -c '{available:(.result.available==true)}' "$RUNNER_TEMP/health.json" 2>/dev/null || true; fi

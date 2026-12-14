@@ -1,0 +1,212 @@
+name: Casino dealer styling and Android OTA 0.470.1
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/casino-table-470.yml'
+      - 'releases/casino-table-470/**'
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      checks: ${{ steps.pack.outputs.checks }}
+      digest: ${{ steps.pack.outputs.digest }}
+      size: ${{ steps.pack.outputs.size }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/casino-table-470
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful production run and exact Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16724522426" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 49230673993 and
+                   .workflow_run.head_sha == "7bb264c13ed8acceece318723ac69d7ebadd8f7d" and
+                   .digest == "sha256:b01479fe3efde9d3f256ed11182ddc9e9e11ad78434f5008f8b8df3640c89e70"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/49230673993" |
+            jq -e '.conclusion == "success" and .head_sha == "7bb264c13ed8acceece318723ac69d7ebadd8f7d"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49230673993
+          artifact-ids: 16724522426
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Verify scoped Casino dealer CSS, unchanged web shell and Android OTA
+        id: pack
+        run: |
+          set -euo pipefail
+          src=releases/casino-table-470
+          test "$(git ls-files -- "$src" | wc -l)" -eq 3
+          test "$(git ls-files -- "$src/client" | wc -l)" -eq 2
+          python3 -B "$src/package.py" "$RUNNER_TEMP/base/artifact.tar" "$src/client" "$RUNNER_TEMP/artifact.tar" > report.json
+          test "$(jq -er .review report.json)" = '2e175fa0036814a1614fd595acc4ff6fae3aad0203647e4eb7f9566f7804923e'
+          jq -e '.checks | length == 32 and all(.[]; test("^[0-9a-f]{64}$"))' report.json >/dev/null
+          sha=$(jq -er '.checks["casino/shared.css?v=470"]' report.json)
+          echo "$sha  $src/client/shared.css" | sha256sum -c -
+          for script in casino/table.js casino/lobby.js; do
+            tar -xOf "$RUNNER_TEMP/artifact.tar" "./$script" | node --input-type=module --check
+          done
+          jq -e '.manifest | .version == "0.470.1" and .runtime == "android-13" and
+                 .minNativeBuild == 13 and .maxNativeBuild == 15 and .size > 0 and .size < 50000000 and
+                 (.checksum | test("^[a-f0-9]{64}$")) and
+                 .url == ("https://pokerten.com/mobile-updates/android-13/0.470.1-" + .checksum[:16] + ".zip")' report.json
+          jq -er '.manifest | "digest=" + .checksum, "size=" + (.size|tostring)' report.json >> "$GITHUB_OUTPUT"
+          echo "checks=$(jq -c .checks report.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ needs.prepare.outputs.checks }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e 'length == 32' <<< "$CHECKS" >/dev/null
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 7bb264c13ed8acceece318723ac69d7ebadd8f7d
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          check index.html 7c72860f7c9f74d6b8b05eaf7a5245937b4ea04a6273c89276efdfd5c9c18323
+          check assets/release.json ee87e3c724ba0586179a76f771997bc479a88d1da55724fc862d309bbe18a8ff
+          check sw.js 70991f86d4e49e8f10f3e212754074e917fc06dd6285fbfa23231f1f68d87264
+          check update.html d898b8eb8bbcdad79816b04ed312411845d621bf734408cbc8d63f565dce8ecc
+          check mobile-updates/android-13/latest.json b350d3ad1616cdd0a032e10cac7583be18787ff4b56d71b3ed6d99664d90b754
+          check casino/index.html d51b240830b4ea05f25d938ab5270c97a858f87126f660aa29bf7a7ddf73282b
+          check casino/lobby.js cc7f29eb11b3a7dcc6698d940807f23745642c6976bf2c15f6a447a86fbd8381
+          check casino/casino-lobby.css 10a2287da9b16932bc190f1cdf3de20d12e3426e886f2e466ed3cad31a3149d9
+          check casino/table.js 794580e428c32ff0e3bd6c9c7604725dbf042b4722be3a05a157762cb881ffac
+          check casino/table.html ab99094089e12bb989bbfe9fc8b996b29dfc27c3f976574361e42983f8f986c9
+          check casino/shared.css f04659f2d6a375bc3d9b231aee7b738533782ab67b648e7715e48b600a69c832
+          check casino/studio.webp a91fd79fc9f09d0d5ce3ba5e0ea6749d64c5d8a802d317c966af5525190d32ae
+          check casino/shoe.webp e45b6ee5671ea1a33855800e4c5ef4bf630ae2ea53aadb9761b200770c3ab35d
+          check casino/arrival.webp 61b50d2131eaecfe3f6dbaa7ac5ba5a639ea70afed32667fea67b9cc4fc5d162
+          check casino/floor.webp 762832e01c66062ca868d740f596a3d81555458c7d52c76ce7654655d53193cd
+      - name: Publish only Casino table CSS and its cache key plus Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - name: Verify actual public HTML, versioned scripts, artwork and unchanged core assets
+        env:
+          CHECKS: ${{ needs.prepare.outputs.checks }}
+        run: |
+          set -euo pipefail
+          jq -e 'length == 32 and all(.[]; test("^[0-9a-f]{64}$"))' <<< "$CHECKS" >/dev/null
+          jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$CHECKS" > pending
+          for attempt in $(seq 1 45); do
+            : > next
+            while read -r path sha; do
+              if curl -fsS --compressed --max-time 18 --retry 1 "https://pokerten.com/$path" -o asset &&
+                 echo "$sha  asset" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified: /$path"
+              else
+                echo "Waiting for /$path"
+                echo "$path $sha" >> next
+              fi
+            done < pending
+            if ! test -s next; then exit 0; fi
+            mv next pending
+            sleep 15
+          done
+          cut -d ' ' -f1 pending
+          exit 1
+
+      - name: Check the update URL used by Android, download and verify all files
+        env:
+          CHECKS: ${{ needs.prepare.outputs.checks }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          SIZE: ${{ needs.prepare.outputs.size }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ && "$SIZE" =~ ^[0-9]+$ ]]
+          root=https://pokerten.com/mobile-updates/android-13
+          bundle="$root/0.470.1-${DIGEST:0:16}.zip"
+          curl -fsS --compressed --retry 3 --max-time 20 "$root/latest.json?check=$GITHUB_RUN_ID" -o manifest.json
+          jq -e --arg sha "$DIGEST" --arg url "$bundle" --argjson n "$SIZE" '.version=="0.470.1" and .runtime=="android-13" and .minNativeBuild==13 and .maxNativeBuild==15 and .checksum==$sha and .size==$n and .url==$url' manifest.json
+          curl -fsS --compressed --retry 3 --max-time 70 "$bundle" -o update.zip
+          test "$(stat -c%s update.zip)" = "$SIZE"
+          echo "$DIGEST  update.zip" | sha256sum -c -
+          unzip -tq update.zip
+          unzip -p update.zip assets/release.json | jq -e '.version==470'
+          unzip -p update.zip index.html > app.html
+          grep -q '/casino/index.html?club=' app.html
+          grep -Fq 'app-version" content="470"' app.html
+          grep -Fq 'native-update.js?v=470' app.html
+          unzip -p update.zip assets/js/native-update.js > native.js
+          grep -Fq '0.470.1' native.js
+          unzip -p update.zip casino/index.html > lobby.html
+          grep -Fq 'casino-lobby.css?v=469' lobby.html
+          grep -Fq 'lobby.js?v=469' lobby.html
+          grep -Fq 'href="../index.html"' lobby.html
+          unzip -p update.zip casino/lobby.js > lobby.js
+          grep -Fq 'href="../index.html"' lobby.js
+          unzip -p update.zip casino/table.html > table.html
+          grep -Fq 'shared.css?v=470' table.html
+          grep -Fq 'table.js?v=469' table.html
+          unzip -p update.zip casino/table.js > table.js
+          grep -Fq 'href="../index.html"' table.js
+          test "$(unzip -Z1 update.zip | wc -l)" -eq 377
+          for image in arrival.webp floor.webp studio.webp shoe.webp; do
+            sha=$(jq -er --arg key "casino/$image" '.[$key]' <<< "$CHECKS")
+            unzip -p update.zip "casino/$image" > "$image"
+            echo "$sha  $image" | sha256sum -c -
+          done
+          sha=$(jq -er '.["casino/shared.css?v=470"]' <<< "$CHECKS")
+          unzip -p update.zip casino/shared.css > shared.css
+          echo "$sha  shared.css" | sha256sum -c -
+          unzip -Z1 update.zip | grep -Fx 'casino/studio.webp'
+          unzip -Z1 update.zip | grep -Fx 'casino/shoe.webp'
+          test "$(unzip -Z1 update.zip | grep -cE '^casino/art/[^/]+[.]webp$')" = 8
+          echo "Verified public Android OTA 0.470.1, builds 13-15, $SIZE bytes, SHA-256 $DIGEST; updated table CSS, unchanged scripts, lobby, dealer portraits, floor, shoe and eight game covers"

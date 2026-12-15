@@ -73,6 +73,11 @@ def casino_changes(read,native=False):
     changed={}
     for path,digest in checks.items():
         data=read(path)
+        # Native API and its offline vendor imports differ from the website.
+        # Their exact original contents are already covered by OLD_ZIP and
+        # the all-member comparison. Compare presentation assets cross-platform.
+        if native and path in ('casino/api.js','casino/ui-values.js','casino/style.css'):
+            continue
         normalized=data.replace(b'href="../index.html"',b'href="../"') if native and path in ('casino/index.html','casino/lobby.js','casino/table.js') else data
         require(sha(normalized)==digest,'Unexpected Casino 476 asset: '+path)
         if path in ('casino/index.html','casino/table.html'):

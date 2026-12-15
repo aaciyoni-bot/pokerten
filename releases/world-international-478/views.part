@@ -1,0 +1,30 @@
+ const [side,sidePick]=React.useState('playerBet'),[chosen,chooseGame]=React.useState(''),[wager,setWager]=React.useState(10);
+ const titles={ultimate:'Ultimate Texas Hold’em',novo:'Novo Poker',russian:'Russian Poker',blackjack:'Blackjack',three:'Three Card Poker',caribbean:'Caribbean Stud',holdem:'Casino Hold’em',baccarat:'Baccarat'};
+ const startDeal=(g,stake)=>send('casino',{action:'deal',game:g,...(g==='baccarat'?{side}:{}),version:state.token||'',...(state.casinoBets?{amount:stake}:{})});
+ function gallery(){
+  const bets=state.casinoBets||[10],stake=bets.includes(wager)?wager:10;
+  const canDeal=wallet.balance>=stake*10;
+  return h('section',{className:'wc-games'},
+   h('nav',{className:'wc-grid','aria-label':'Casino games'},Object.entries(titles).filter(([key])=>(state.casinoGames||['ultimate','novo','russian','blackjack']).includes(key)).map(([g,name])=>h('button',{key:g,'data-game':g,'aria-label':name,className:'wc-game',onClick:()=>chooseGame(g)},
+    h('i',{className:'wc-cover art-'+g}),h('span',{className:'wc-label'},h('b',null,name),h('i',{className:'wc-play'}))))),
+   chosen&&h('div',{className:'wc-shade',onClick:ev=>{if(ev.target===ev.currentTarget&&!busy)chooseGame('')},onKeyDown:ev=>{if(ev.key==='Escape'&&!busy)chooseGame('')}},
+    h('section',{role:'dialog','aria-modal':true,'aria-label':titles[chosen],className:'wc-buy'},
+     h('div',{className:'wc-banner'},h('i',{className:'wc-cover art-'+chosen}),h('button',{autoFocus:true,'aria-label':'Close',disabled:busy,onClick:()=>chooseGame('')},'×')),
+     h('h2',null,titles[chosen]),h('p',null,'WORLD · '+(chosen==='blackjack'||chosen==='baccarat'?'Opening bet':'Ante')),
+     chosen==='baccarat'&&h('div',{className:'ww-filters'},...['playerBet','bankerBet','tieBet'].map((v,i)=>h('button',{key:v,'aria-pressed':side===v,onClick:()=>sidePick(v)},['Player','Banker','Tie'][i]))),
+     h('div',{className:'wc-stakes'},bets.map(n=>h('button',{key:n,'aria-pressed':n===stake,disabled:busy,onClick:()=>setWager(n)},fmt(n)))),
+     h('p',null, fmt(stake*10)+' WORLD chips reserved for this hand. Unused chips return automatically.'),
+     notice&&h('p',{role:'alert'},notice),
+     h('button',{className:'wc-cta',disabled:busy||!canDeal,onClick:()=>startDeal(chosen,stake)},canDeal?'Deal · '+fmt(stake):'Insufficient WORLD chips'))))
+ }
+ React.useEffect(()=>{if(state.casino?.phase&&state.casino.phase!=='settled'||mode!=='casino')chooseGame('')},[mode,state.casino?.phase]);
+ function tournament(e){
+  const reg=e.phase==='registering',status=e.won?'Tournament winner':e.out?'Eliminated':reg?'Registration open':'Live · Hand '+e.round;
+  const clock=e.start?Math.max(0,Math.ceil((e.start-now)/1000)):0;
+  return h('article',{className:'pt-tournament-card wc-event'},h('div',{className:'pt-tournament-inner'},
+   h('header',{className:'pt-tournament-hero'},h('img',{className:'pt-tournament-cup',src:'assets/tournaments/gold-cup.webp',alt:'',width:64,height:72}),
+    h('div',{className:'pt-tournament-title'},h('h3',null,'WORLD Freeroll'),h('div',{className:'pt-tournament-badges'},h('span',{className:'pt-tournament-freeroll'},'FREEROLL'),h('span',{className:'pt-tournament-game'},'NLH')),h('p',{className:'pt-tournament-status','data-status':reg?'reg':'running'},status))),
+   h('div',{className:'pt-tournament-stats'},[['Entry','Free'],['Stack','30,000'],['Players',e.count+'/180'],['Format','MTT']].map(([k,v])=>h('div',{className:'pt-tournament-stat',key:k},h('div',null,h('span',null,k),h('b',null,v))))),
+   h('div',{className:'pt-tournament-rules'},h('span',null,'8 per table'),h('span',null,'No prizes'),h('span',null,reg?(e.start?'Starts in '+Math.floor(clock/60)+':'+String(clock%60).padStart(2,'0'):'Minimum 5 players'):e.left+' left')),
+   h('div',{className:'pt-tournament-actions'},h('button',{className:'wc-cta',disabled:busy||(e.registered?!reg&&!e.out&&!e.won:!!state.seat||!reg||e.count>=180),onClick:()=>send('mtt',{action:e.registered?'exit':'register'})},e.registered?(reg?'Unregister':'Exit'):reg?'Register free':'Registration closed'))))
+ }

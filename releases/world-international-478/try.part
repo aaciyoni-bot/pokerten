@@ -1,0 +1,31 @@
+function WorldPractice({game}){
+ const h=React.createElement,isOFC=game==='OFC',symbols=['♠','♥','♦','♣'];
+ const [example,setExample]=React.useState(0),[placed,setPlaced]=React.useState([]),[selected,take]=React.useState(''),[reply,answer]=React.useState('');
+ const cases=[['9♥','♠',['7♥','Q♥','6♠','A♦','8♣','J♦']],['Q♣','♦',['K♣','J♠','6♣','A♥','8♦','7♠']],['8♠','♠',['7♠','9♠','K♣','A♥','6♦','10♣']]];
+ const [attack,trump,choices]=cases[example%cases.length];
+ const ranks=['6','7','8','9','10','J','Q','K','A'];
+ const good=c=>c.slice(-1)===attack.slice(-1)?ranks.indexOf(c.slice(0,-1))>ranks.indexOf(attack.slice(0,-1)):c.slice(-1)===trump;
+ const cards=[['A♠','A♦','K♣','9♥','7♦'],['Q♣','8♥','Q♥','J♦','10♠'],['K♠','9♣','2♠','K♦','A♥']][example%3];
+ const mark=(v,i,fn,pressed)=>h('button',{type:'button',key:i,disabled:!fn,onClick:fn,'aria-pressed':!!pressed,'aria-label':v,className:'wx-card',style:{color:['#0c1932','#cd2134','#2465bf','#047b55'][symbols.indexOf(v.slice(-1))]}},v.slice(0,-1),h(SuitGlyph,{s:v.slice(-1),color:'currentColor',size:'1em'}));
+ const clear=()=>{take('');setPlaced([]);answer('')};
+ const advance=()=>{setExample(n=>n+1);clear()};
+ const complete=isOFC?placed.length===5:reply&&good(reply);
+ return h('section',{className:'wx-practice'},
+  h('header',null,h('b',null,isOFC?'Opening five':'Defend the attack'),h('span',null,'DEMO')),
+  isOFC?h(React.Fragment,null,h('p',null,complete?'All five cards placed. Try another opening.':'Pick a card, then choose its row.'),
+    ...['Front','Middle','Back'].map((name,row)=>{
+     const items=placed.filter(x=>x.row===row),max=row?5:3;
+     return h('div',{key:name,className:'wx-row'},
+       h('button',{className:'wx-place',disabled:!selected||items.length===max,onClick:()=>{setPlaced(old=>[...old,{row,card:selected}]);take('')}},name,h('small',null,items.length+' / '+max)),
+       ...items.map(x=>mark(x.card,x.card,()=>{setPlaced(old=>old.filter(o=>o.card!==x.card));take(x.card)})),
+       ...Array.from({length:max-items.length},(_,j)=>h('button',{key:j,className:'wx-empty','aria-label':'Place in '+name+' '+(j+1),disabled:!selected,onClick:()=>{setPlaced(old=>[...old,{row,card:selected}]);take('')}},'+')))
+    }),
+    h('div',{className:'wx-hand'},...cards.filter(c=>!placed.find(p=>p.card===c)).map(c=>mark(c,c,()=>take(c),c===selected))))
+  :h(React.Fragment,null,
+   h('p',null,'Cover with a higher card of the same suit or a trump.'),
+   h('div',{className:'wx-hand'},mark(attack,'attack'),reply&&mark(reply,'reply'),h('b',null,'Trump ',h(SuitGlyph,{s:trump,color:'#ffda87',size:'1.15em'}))),
+   h('div',{className:'wx-hand'},...choices.map(c=>mark(c,c,complete?null:()=>answer(c),reply===c))),
+   h('p',{'aria-live':'polite'},complete?'Covered!':reply?'That card cannot cover the attack. Try again.':'Choose your defense.')),
+  h('button',{className:'wc-cta',onClick:complete?advance:clear},complete?'Next example':'Reset'),
+  h('small',null,'Practice only · No chips used'))
+}

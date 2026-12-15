@@ -1,0 +1,28 @@
+ const rail=React.useRef(null),[slot,moveSlot]=React.useState(0),[stack,changeStack]=React.useState(null);
+ const levels=Array.from(new Set(entries.map(t=>t.pool))).map(key=>entries.filter(t=>t.pool===key).sort((a,b)=>Number(a.count===a.capacity)-Number(b.count===b.capacity)||b.count-a.count)[0]).sort((a,b)=>a.sb-b.sb);
+ const current=Math.min(slot,levels.length-1),seat=levels[current];
+ const stepTo=n=>{
+  const node=rail.current?.children[n];if(!node)return;
+  rail.current.scrollTo({left:node.offsetLeft-rail.current.children[0].offsetLeft,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+ };
+ React.useLayoutEffect(()=>{if(rail.current)rail.current.scrollLeft=0;moveSlot(0);changeStack(null)},[game,mode]);
+ function stakes(){
+  if(!seat)return label('Loading tables…');
+  const buy=Math.min(seat.max,Math.max(seat.min,stack??seat.min));
+  const poor=wallet.balance<buy,full=seat.count>=seat.capacity;
+  const go=()=>send('join',{pool:seat.pool,amount:buy,requestId:crypto.randomUUID()});
+  return h('section',{className:'wr-stakes','aria-label':'Table selection'},
+   h('div',{className:'wr-tools'},h('button',{'aria-label':'Previous blinds',disabled:current<=0,onClick:()=>stepTo(current-1)},'‹'),h('span',null,'BLINDS  ·  '+(current+1)+' / '+levels.length),h('button',{'aria-label':'Next blinds',disabled:current>=levels.length-1,onClick:()=>stepTo(current+1)},'›')),
+   h('div',{className:'wr-rail',ref:rail,onScroll:ev=>{
+    const el=ev.currentTarget,d=el.children[1]?.offsetLeft-el.children[0]?.offsetLeft;
+    if(!d)return;
+    const n=Math.min(levels.length-1,Math.max(0,Math.round(el.scrollLeft/d)));
+    if(n!==current){moveSlot(n);changeStack(null)}
+   }},levels.map((t,i)=>h('button',{key:t.pool,className:'wr-level','aria-label':'Blinds '+t.sb+' / '+t.bb,'aria-pressed':i===current,onClick:()=>stepTo(i)},
+    h('span',{className:'wr-table'},h('img',{src:'assets/design/table-blue-v333.webp',alt:''}),h('b',null,'WORLD'),h('strong',null,fmt(t.sb)+' / '+fmt(t.bb)),h('small',null,(t.capacity-t.count)+' seats open'+(t.bots?' · '+t.bots+' bots':'')),
+    ...(t.capacity===5?[[23,14],[77,14],[96,50],[50,94],[4,50]]:[[25,14],[75,14],[96,50],[75,86],[25,86],[4,50]]).map(([x,y],j)=>h('i',{key:j,style:{left:x+'%',top:y+'%'},className:j<t.count?'taken':''})))))),
+   h('div',{className:'wr-control'},h('label',{htmlFor:'wr-buy'},'Buy-in',h('b',null,h(WCoin,{size:20}),fmt(buy))),
+    h('input',{type:'range',id:'wr-buy',min:seat.min,max:seat.max,value:buy,step:1,onChange:e=>changeStack(+e.target.value)}),
+    h('div',{className:'wr-limits'},...[...new Set([seat.min,100,1000,seat.max])].filter(n=>n>=seat.min&&n<=seat.max).sort((a,b)=>a-b).map(n=>h('button',{key:n,'aria-pressed':buy===n,onClick:()=>changeStack(n)},fmt(n)))),
+    h('button',{className:'wc-cta',disabled:busy||!!state.seat||state.registered||poor||full,onClick:go},state.seat?'Already seated':state.registered?'Registered for tournament':full?'Full':poor?'Insufficient WORLD chips':'Sit · '+fmt(buy))))
+ }

@@ -1,0 +1,42 @@
+const publicFlags=__FLAGS__,displayCountry=new Intl.DisplayNames(['en'],{type:'region'});
+const nationList=Object.keys(publicFlags).sort((a,b)=>displayCountry.of(a).localeCompare(displayCountry.of(b)));
+function FlagIcon({code}){
+ if(!Object.hasOwn(publicFlags,code))return null;
+ return React.createElement('img',{alt:code,title:displayCountry.of(code),className:'world-flag',src:publicFlags[code]})
+}
+const flagQueue=new Map();
+function ClubFlag({uid}){
+ const [cc,set]=React.useState('');
+ React.useEffect(()=>{
+  if(!uid||!/^[\w-]{1,128}$/.test(uid))return;
+  let alive=true;
+  const load=()=>{
+   if(!flagQueue.has(uid))flagQueue.set(uid,[]);
+   flagQueue.get(uid).push(code=>{if(alive)set(code)});
+   setTimeout(async()=>{
+    const ids=[...flagQueue.keys()].slice(0,10);if(!ids.length)return;
+    const callbacks=ids.map(id=>flagQueue.get(id));ids.forEach(id=>flagQueue.delete(id));
+    try{const r=await window.fb.fx('pkWorld',{op:'flags',ids});ids.forEach((id,i)=>callbacks[i].forEach(f=>f(r.flags?.[id]||'')))}catch{}
+   },40)
+  };
+  load();const t=setInterval(()=>{if(!document.hidden)load()},120000);
+  return()=>{alive=false;clearInterval(t)}
+ },[uid]);
+ return React.createElement(FlagIcon,{code:cc})
+}
+function WorldFlagChoice({wallet,uid,set}){
+ const h=React.createElement,[edit,open]=React.useState(false),[error,fail]=React.useState(false);
+ const [value,select]=React.useState(wallet?.country||'');
+ async function save(){
+  if(window.fb.auth.currentUser?.uid!==uid)return;
+  try{const r=await window.fb.fx('pkWorld',{op:'flag',country:value});
+   if(r.country!==value)throw Error();set(old=>({...old,country:value}));open(false)
+  }catch{fail(true)}
+ }
+ return h(React.Fragment,null,h('button',{className:'wp-choose',type:'button','aria-label':'Country flag',onClick:()=>{select(wallet?.country||'');fail(false);open(true)}},wallet?.country?h(FlagIcon,{code:wallet.country}):h('i',{className:'fa-solid fa-flag'}),h('span',null,wallet?.country||'Flag')),
+ edit&&h('div',{className:'wc-shade'},h('section',{className:'wc-buy wp-flags',role:'dialog','aria-label':'Country flag'},
+ h('h2',null,'Country flag'),h('p',null,'Your choice is public in WORLD and at club poker tables. You can hide it at any time.'),
+ h('select',{value,onChange:e=>select(e.target.value),'aria-label':'Country'},h('option',{value:''},'Hide flag'),...nationList.map(k=>h('option',{key:k,value:k},displayCountry.of(k)))),
+ error&&h('p',{role:'alert'},'Could not save. Please try again.'),
+ h('button',{className:'wc-cta',onClick:save},'Save'),h('button',{className:'wg-close',onClick:()=>open(false)},'Cancel'))))
+}

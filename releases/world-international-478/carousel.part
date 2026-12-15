@@ -1,0 +1,40 @@
+ const collection=[
+  ['NLH','Texas Hold’em','NLH','No limit'],
+  ['OFC','Chinese Poker','OFC','Pineapple OFC'],
+  ['DURAK','Durak','Durak','Classic · 36 cards'],
+  ['PLO4','Omaha 4','PLO4','Pot limit'],
+  ['PLO5','Omaha 5','PLO5','Pot limit'],
+  ['PLO6','Omaha 6','PLO6','Pot limit'],['PLO7','Omaha 7','PLO7','Pot limit · 5 max']
+ ].filter(([k])=>k!=='PLO7'||(state.tables||[]).some(t=>t.game==='PLO7'));
+ const gameRail=React.useRef(null),ix=Math.max(0,collection.findIndex(v=>v[0]===game));
+ function shiftGame(index,scroll=true){
+  const i=(index+collection.length)%collection.length;
+  const rail=gameRail.current;
+  pick(collection[i][0]);
+  if(scroll&&rail&&i!==ix&&window.innerWidth<720){
+   const home=rail.closest('.ww-home'),tabs=home?.querySelector('.ww-tabs');
+   if(home&&tabs&&tabs.getBoundingClientRect().top>100)home.scrollTop+=tabs.getBoundingClientRect().top-home.getBoundingClientRect().top-12;
+  }
+  if(scroll&&rail)rail.scrollLeft=rail.children[i].offsetLeft-rail.children[0].offsetLeft
+ }
+ React.useLayoutEffect(()=>{
+  if(mode!=='lobby')return;
+  const el=gameRail.current;if(!el)return;
+  const restore=()=>{const selected=el.querySelector('[aria-current="true"]');if(selected)el.scrollLeft=selected.offsetLeft-el.children[0].offsetLeft};
+  restore();const r=new ResizeObserver(restore);r.observe(el);return()=>r.disconnect()
+ },[mode]);
+ function carousel(){
+  return h('section',{className:'wx-shelf','aria-label':'Choose a game',onKeyDown:e=>{
+   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();shiftGame(ix+(e.key==='ArrowLeft'?-1:1))}
+  }},
+   h('div',{ref:gameRail,className:'wx-reel',onScroll:e=>{
+    const el=e.currentTarget,step=el.children[1].offsetLeft-el.children[0].offsetLeft;
+    if(step>0){const n=Math.round(el.scrollLeft/step);if(n!==ix&&collection[n])shiftGame(n,false)}
+   }},collection.map(([id,title,short,caption],i)=>h('button',{type:'button',key:id,'aria-current':i===ix,'aria-label':title,tabIndex:i===ix?0:-1,className:'wx-poster',onClick:()=>shiftGame(i)},
+     h('span',{className:'wx-photo'+(id==='PLO7'?' wx-seven':''),style:{backgroundPosition:(i%2?100:0)+'% '+Math.floor(i/2)*50+'%'}}),
+     h('span',{className:'wx-copy'},h('small',null,'POKERTEN WORLD'),h('strong',null,title),h('span',null,caption))))),
+   h('div',{className:'wx-step'},
+    h('button',{'aria-label':'Previous game',onClick:()=>shiftGame(ix-1)},'‹'),
+    ...collection.map(([id,title,short],i)=>h('button',{key:id,'aria-label':'Select '+title,'aria-pressed':ix===i,onClick:()=>shiftGame(i)},short)),
+    h('button',{'aria-label':'Next game',onClick:()=>shiftGame(ix+1)},'›')))
+ }

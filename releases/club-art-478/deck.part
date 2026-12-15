@@ -1,0 +1,57 @@
+function ClubArtwork({club}){
+ const h=React.createElement;
+ const hash=s=>[...String(s)].reduce((a,c)=>(Math.imul(a,31)+c.codePointAt(0))>>>0,0);
+ const name=String(club?.name||'Create club').trim();
+ const n=hash(name.toLowerCase().replace(/\s/g,''));
+ const theme=club?({3043941353:0,1842816933:1,1942157370:2}[n]??hash(club.id)%3):3;
+ const words=name.split(/\s+/),pair=words.length===2&&words.every(w=>w.length<=8)&&/^[a-z ]+$/i.test(name);
+ return h('span',{className:'pc-art pc-'+theme},
+   h('span',{className:'pc-type'},
+    h('span',{className:'pc-line','aria-hidden':true}),
+    h('span',{dir:'auto',className:'pc-title'+((name.length>14||words.some(w=>w.length>8))?' pc-long':'')},pair?[h('span',{key:'first'},words[0]+' '),h('span',{key:'last'},words[1])]:name),
+    h('span',{className:'pc-id',dir:'ltr'},club?'ID '+clubCode(club.id):'INVITE & PLAY')),
+   !club&&h('span',{className:'pc-plus','aria-hidden':true},'+'))
+}
+const ClubArtRail=React.forwardRef(function ClubArtRail({items,activeIndex,onChange,onMovingChange,onActivate,describeItem,renderCard},ref){
+ const h=React.createElement, rail=useRef(null),timer=useRef(0),blocked=useRef(0),start=useRef(null);
+ const key=JSON.stringify(items.map(d=>[d.kind,d.c?.id]));
+ const select=i=>{
+  const r=rail.current,card=r?.children[i];if(!card)return;
+  const x=card.offsetLeft-r.children[0].offsetLeft;
+  if(Math.abs(r.scrollLeft-x)<1)return;
+  r.scrollTo({left:x,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+ };
+ React.useImperativeHandle(ref,()=>({select}));
+ React.useLayoutEffect(()=>{
+  clearTimeout(timer.current);rail.current.scrollLeft=0;onChange(0);onMovingChange(false);
+  return ()=>clearTimeout(timer.current)
+ },[key]);
+ const scroll=e=>{
+  const r=e.currentTarget,step=r.children[1]?.offsetLeft-r.children[0].offsetLeft;
+  if(!step)return;
+  const i=Math.min(items.length-1,Math.max(0,Math.round(r.scrollLeft/step)));
+  onChange(i);onMovingChange(true);blocked.current=Date.now()+170;
+  clearTimeout(timer.current);timer.current=setTimeout(()=>onMovingChange(false),160)
+ };
+ return h('div',{className:'pc-wrap',dir:'ltr'},
+  h('div',{className:'pc-rail',ref:rail,role:'region','aria-label':'Your clubs','aria-roledescription':'carousel',
+   onScroll:scroll,onPointerDown:e=>{start.current=[e.clientX,e.clientY]},
+   onPointerMove:e=>{if(start.current&&Math.hypot(e.clientX-start.current[0],e.clientY-start.current[1])>7)blocked.current=Date.now()+300},
+   onPointerUp:()=>start.current=null,onPointerCancel:()=>start.current=null,
+   onKeyDown:e=>{
+    const i=({ArrowLeft:activeIndex-1,ArrowRight:activeIndex+1,Home:0,End:items.length-1})[e.key];
+    if(!Number.isInteger(i))return;
+    e.preventDefault();select(i);rail.current.children[i]?.focus({preventScroll:true})
+   },
+   onClickCapture:e=>{
+    if(!e.detail)return;
+    const b=e.currentTarget.getBoundingClientRect(),x=e.clientX-b.left;
+    const dir=x<38?-1:x>b.width-38?1:0;
+    if(dir||Date.now()<blocked.current){e.preventDefault();e.stopPropagation();if(dir&&Date.now()>=blocked.current)select(activeIndex+dir)}
+   }
+  },items.map((d,i)=>h('button',{type:'button',key:d.c?.id||'__new__',className:'pc-card',tabIndex:i===activeIndex?0:-1,
+    'aria-current':i===activeIndex,'aria-disabled':d.kind==='pending','aria-label':d.c?(d.kind==='mine'?'Enter ':'Membership status for ')+d.c.name:'Create club','aria-description':describeItem(d),
+    onClick:()=>{if(i!==activeIndex)select(i);else if(d.kind!=='pending'&&Date.now()>=blocked.current)onActivate(d)}},renderCard(d)))),
+  activeIndex>0&&h('span',{className:'pc-edge pc-left','aria-hidden':true},'‹‹'),
+  activeIndex<items.length-1&&h('span',{className:'pc-edge pc-right','aria-hidden':true},'››'))
+});

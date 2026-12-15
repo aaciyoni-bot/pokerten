@@ -62,9 +62,22 @@ def pack(source,out,preview_path):
                   'sw.js':read('sw.js'),
                   CHANNEL+'latest.json':(json.dumps(newmanifest,indent=2)+'\n').encode(),CHANNEL+slug:bundle}
         require(set(changes)-set(before)=={CHANNEL+slug}|set(art),'Unexpected web asset list')
+        # Bound the static deployment. Keep current and previous rollback bundles.
+        candidates=sorted((n for n in before if re.fullmatch(re.escape(CHANNEL)+r'0\.\d+\.\d+-[a-f0-9]{16}\.zip',n) and n!=oldpath),key=lambda n:tuple(map(int,Path(n).name.split('-')[0].split('.'))))
+        skip=set()
+        estimate=Path(source).stat().st_size+len(bundle)+sum(map(len,art.values()))+1_000_000
+        print('Estimated size',estimate,'bundle count',len(candidates)+1,file=sys.stderr)
+        for n in candidates[:-1]:
+            if estimate<980_000_000:break
+            if tuple(map(int,Path(n).name.split('-')[0].split('.'))) >= (0,478,9):continue
+            if sha(read(n))[:16]!=Path(n).stem.split('-')[-1]:continue
+            print('Omitting superseded OTA from new snapshot',n,file=sys.stderr)
+            skip.add(n)
+            estimate-=src.getmember('./'+n).size
         with tarfile.open(out,'x:') as dst:
             for item in src.getmembers():
                 key=str(Path(item.name))
+                if key in skip:continue
                 if key in changes:
                     new=copy.deepcopy(item);data=changes[key];new.size=len(data);new.pax_headers.pop('size',None);dst.addfile(new,io.BytesIO(data))
                 else:dst.addfile(item,src.extractfile(item) if item.isfile() else None)
@@ -72,7 +85,7 @@ def pack(source,out,preview_path):
                 info=tarfile.TarInfo('./'+name);info.mode=0o644;info.size=len(changes[name]);dst.addfile(info,io.BytesIO(changes[name]))
     with tarfile.open(out,'r:') as dst:
         after=manifest(dst)
-        require(set(after)==set(before)|set(changes),'Unexpected Pages files')
+        require(set(after)==(set(before)-skip)|set(changes),'Unexpected Pages files')
         require(all(after[k]==(sha(changes[k]) if k in changes else before[k]) for k in after),'Unexpected Pages content')
     print(json.dumps({'checks':{k:sha(v) for k,v in changes.items()},'before':{k:before[k] for k in changes if k in before},'manifest':newmanifest}))
 if __name__=='__main__':pack(*sys.argv[1:])

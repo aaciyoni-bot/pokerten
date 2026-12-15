@@ -1,0 +1,155 @@
+/* 477 — reference-led casino cloth and controls. All eight games share this
+   surface styling; game-specific bet fields, payouts, cards and geometry
+   remain driven by their actual table templates. */
+.shared-mode .shared-stage.azure {
+  --paper:#f5f4f0;--brass:#e5cda0;
+  background-color:#686d70;
+  background-blend-mode:multiply;
+}
+.shared-stage.azure.game-ultimate{--baize:#15485e}
+.shared-stage.azure.game-novo{--baize:#126452}
+.shared-stage.azure.game-russian{--baize:#5b457a}
+.shared-stage.azure.game-three{--baize:#793b62}
+.shared-stage.azure.game-caribbean{--baize:#885437}
+.shared-stage.azure.game-holdem{--baize:#45647c}
+.shared-stage.azure.game-blackjack{--baize:#287445}
+.shared-stage.azure.game-baccarat{--baize:#7e3442}
+.shared-mode .azure.game-ultimate .az-tint{display:block}
+.shared-mode .azure .az-tint{background:var(--baize);mix-blend-mode:color;opacity:.91}
+.shared-mode .shared-stage.azure:before,.shared-mode .shared-stage.azure:after{
+ filter:brightness(.78) saturate(.70);
+}
+.shared-mode .azure .shared-dealer:after{
+  filter:none;box-shadow:none;border:none;outline:none;
+}
+/* Metallic black controls, not colored halos. */
+.shared-mode .az-top #shared-back,
+.shared-mode .az-top .tool-group button,
+.shared-mode .azure .seat-bar button,
+.shared-mode .azure #reveal-mode,
+.shared-mode .azure .show-cards{
+ background:linear-gradient(180deg,#252628ec,#0a0b0dee 76%)!important;
+ border:1px solid #6c6d71a6!important;
+ color:#f7f7f7!important;
+ box-shadow:inset 0 1px 1px #ffffff24,0 3px 6px #0007!important;
+}
+.shared-mode .az-top .tool-group button[aria-pressed="true"],
+.shared-mode .azure .seat-bar button[aria-pressed="true"]{
+ border-color:#518595!important;
+}
+.shared-mode .azure .az-felt .shared-seat :is(.seat-free,.empty-seat){
+ display:flex;align-items:center;justify-content:center;
+ width:var(--tag);height:var(--tag);aspect-ratio:1;min-height:0;
+ border-radius:50%;padding:0;border:1px solid #afb1b5;
+ background:linear-gradient(155deg,#353739,#08090c 75%);
+ box-shadow:inset 0 1px 1px #ffffff30,0 3px 5px #000b;
+ color:#fff;font-weight:600;
+}
+.shared-mode .azure .az-felt:not(.az-group) .shared-seat.you .seat-info:not(:has(small)){
+ border-color:#69b1de;background:linear-gradient(155deg,#253d52,#090a0b 80%);
+ color:#fff;box-shadow:0 0 0 1px #237da5,0 2px 6px #000b;
+}
+.shared-mode .azure .az-felt .shared-seat.active .seat-info{
+ border-color:#efd18e;box-shadow:0 0 0 1px #e1bb66,0 0 9px #ddab6688;
+}
+.shared-mode .azure .az-felt .empty-seat:enabled:hover{
+ border-color:#7abde6;box-shadow:0 0 0 2px #478bad;
+}
+.shared-mode .azure .az-felt .az-title,.shared-mode .azure .az-felt .az-odds,
+.shared-mode .azure .az-felt .az-note{
+ font-family:Arial,Helvetica,sans-serif;text-shadow:0 1px 2px #0009;
+}
+.shared-mode .azure .az-felt .az-title h1{
+ font-family:Arial,Helvetica,sans-serif;letter-spacing:.075em;font-weight:800;
+ color:#f9fafb;text-transform:uppercase;line-height:1.1;
+ text-shadow:0 1px 1px #ccc,0 2px 3px #000a;
+}
+.shared-mode .azure .az-felt .az-title span{
+ color:#d7dee1;border:0;border-bottom:1px solid #69b2bbab;
+ border-radius:0;padding:0 0 .28em;letter-spacing:.035em;font-weight:500;
+}
+.shared-mode .azure .az-felt .az-odds h2{
+ text-align:left;letter-spacing:.13em;font-weight:700;border-bottom-color:#d3d4d4a8;
+ color:#e9d5aa;
+}
+.shared-mode .azure .az-felt .az-odds>div{color:#f1f2f4;line-height:1.12;font-weight:500}
+.shared-mode .azure .az-felt .az-note{font-weight:500;color:#e3e6e9}
+.shared-mode .azure .az-felt .az-note small{color:#9edce0}
+.shared-mode .azure-layout,.shared-mode .azure-layout .az-dock{
+ background:linear-gradient(180deg,#081d29,#06111a);
+ border-color:#5a5b60;
+}
+.shared-mode .azure-layout .az-dock .shared-actions button:not(.az-coin,.loss),
+.shared-mode .azure-layout .az-dock .shared-actions .primary:not(.az-coin){
+ border-radius:999px;border:1px solid #8c9297;
+ background:linear-gradient(#383b3d,#111416 76%);
+ color:#f6f6f6;box-shadow:inset 0 1px #ffffff44,0 3px 4px #0005;
+}
+.shared-mode .azure-layout .az-dock .shared-actions button:is(.primary,[data-event="clear"]):not(.az-coin,.loss):enabled{
+ background:linear-gradient(#1b5c7b,#032c47 80%);
+ border-color:#70a4bf;color:#fff;
+}
+.shared-mode .azure-layout .az-dock .shared-actions button:disabled:not(.az-coin){
+ opacity:1!important;color:#bcbec2!important;
+ background:linear-gradient(#38393a,#191b1c 84%)!important;
+ border-color:#6c7074!important;box-shadow:inset 0 1px 1px #ffffff22!important;
+}
+.shared-mode .azure-layout .az-dock .shared-actions button.loss{
+ border-radius:999px;border:1px solid #9a6874;
+ background:linear-gradient(#5c2b39,#24141a);
+}
+.shared-mode .azure-layout .az-dock .shared-denoms button.selected{
+ border-color:#75c2db;background:#0c2b38;
+ box-shadow:0 0 0 1px #1d637d,0 4px 8px #0009;
+}
+.shared-mode .azure-layout .az-bank{
+ background:linear-gradient(#121516,#060708);border-top:1px solid #a9adb0;
+ color:#d6d8dc;text-shadow:none;
+}
+.shared-mode .azure-layout .az-bank .cash-item:nth-child(2){border-color:#c6c8cb9e}
+.shared-mode .azure-layout .az-bank .hero-stack{color:#62dbe9;text-shadow:none}
+.shared-mode .azure-layout .az-bank .cash-item:last-of-type strong{color:#f1cf8e}
+.shared-mode .azure-layout .az-bank button{
+ border-radius:999px;border:1px solid #4f8f9c;background:linear-gradient(#103340,#081d29);
+ color:#97e4ef;
+}
+.shared-mode .azure-layout .az-dock .shared-ins{
+ border-color:#b6cfbb;background:linear-gradient(#123d36,#091f24);
+}
+@media(max-aspect-ratio:11/10){
+ /* On mobile the title, actual game-specific odds and physical wager fields
+    have separate vertical zones. Active card zones remain unchanged. */
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-title{
+  top:35.8%;width:94%;display:flex;flex-direction:column;align-items:center;
+  font-size:clamp(12px,min(4.1cqw,2.55cqh),25px);gap:.22em;
+ }
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-title h1{order:0}
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-title span{
+  order:1;font-size:.79em;width:90%;line-height:1.12
+ }
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-title b{
+  order:2;display:block;width:min(35cqw,25cqh);height:min(4.2cqh,7cqw);
+  background:url('../assets/brand/login-wordmark-v336.webp') center/contain no-repeat;
+  font-size:0;margin:0;color:transparent;
+ }
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-odds{
+  top:43%;font-size:clamp(9px,min(2.58cqw,1.65cqh),15px);line-height:1.12;
+ }
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-odds:has(>div:nth-of-type(8)){
+  font-size:clamp(8px,min(2.38cqw,1.48cqh),14px)
+ }
+ .shared-mode .azure-layout .az-dock.az-betbar{
+  padding-block:clamp(4px,.8dvh,10px);
+ }
+ .shared-mode .azure-layout .az-bank>div:first-child{border-right:1px solid #c6c8cb8c}
+}
+/* On short portrait screens the wordmark is secondary to legible
+   instructions and all six actual seating controls. */
+@media(max-aspect-ratio:11/10) and (max-height:650px){
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-title b{
+  height:3.3cqh
+ }
+ .shared-mode .azure:not(.game-blackjack,.game-baccarat) .az-felt.open-felt .az-odds{
+  font-size:clamp(8px,min(2.5cqw,1.65cqh),13px)
+ }
+}

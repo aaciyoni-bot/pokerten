@@ -1,0 +1,136 @@
+/* Desktop only. Keep the game and the portalled menu inside the visible
+   viewport without disabling zoom or changing handset/tablet metrics. */
+.poker-room[data-desktop-client="true"],
+.poker-menu-overlay[data-desktop-menu="true"] {
+  inset: var(--pt-desk-y, 0px) auto auto var(--pt-desk-x, 0px);
+  width: var(--pt-desk-width, 100vw) !important;
+  height: var(--pt-desk-height, 100dvh) !important;
+}
+.poker-menu-overlay[data-desktop-menu="true"] .poker-menu-panel {
+  max-width: calc(100% - 24px);
+  max-height: 92%;
+  overflow-y: auto;
+}
+.poker-room[data-desktop-client="true"] > .pt-stage {
+  position: relative;
+  inset: auto;
+  margin-inline-end: var(--multi-side, 0px);
+}
+.poker-room[data-desktop-client="true"][data-table-finish] > .poker-table-tools {
+  order: -3;
+  position: relative;
+  inset: auto !important;
+  flex: none;
+  margin-inline-end: var(--multi-side, 0px);
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px clamp(12px,1.45vw,28px);
+  background: linear-gradient(180deg,#101f2d,#09141f);
+  border-bottom: 1px solid #365062;
+  color: #eef7ff;
+  box-shadow: 0 3px 15px #03090f4f;
+  container: pt-bar / inline-size;
+  z-index: 110;
+}
+.poker-room[data-desktop-client] .poker-table-tools > .flex {
+  min-width: 0;
+  grid-area: 1 / 1;
+  gap: 10px;
+}
+.poker-room[data-desktop-client] .poker-table-tools .desktop-poker-brand {
+  grid-area: 1 / 2;
+  width: clamp(145px,12cqw,174px);
+  height: auto;
+  margin-block: -7px;
+  pointer-events: none;
+}
+.poker-room[data-desktop-client] .desktop-poker-end {
+  grid-area: 1 / 3;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(12px,1.4cqw,24px);
+}
+.poker-room[data-desktop-client] .desktop-poker-stakes {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #c4d8e5;
+  font: 500 15px/1.4 system-ui,sans-serif;
+}
+.poker-room[data-desktop-client] .desktop-poker-stakes strong { color:#fff; }
+.poker-room[data-desktop-client] .poker-table-tools > div > button:is([aria-label="Table menu"],.desktop-poker-chat) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: auto;
+  min-width: 112px;
+  height: 44px;
+  padding: 0 19px;
+  border: 1px solid #597384;
+  border-radius: 12px;
+  background: linear-gradient(#253c51,#142737);
+  color: #f2faff;
+  font: 650 16px/1 system-ui,sans-serif;
+  box-shadow: inset 0 1px #ffffff14,0 2px 5px #0003;
+  cursor: pointer;
+}
+.poker-room[data-desktop-client] .poker-table-tools > div > button.desktop-poker-chat {
+  color: #e2fffc;
+  border-color: #3c9e9f;
+  background: linear-gradient(#14545f,#0c3642);
+}
+.poker-room[data-desktop-client] .desktop-poker-chat i { color:#85f2e9; font-size:18px; }
+.poker-room[data-desktop-client] .poker-table-tools > div > button:is(:hover,[aria-expanded="true"]) {
+  border-color:#91efe6;
+  filter:brightness(1.2);
+}
+.poker-room[data-desktop-client] .poker-table-tools button:focus-visible {
+  outline:2px solid #94f4ec;
+  outline-offset:2px;
+}
+.poker-room[data-desktop-client][data-tournament-table] .poker-table-tools > .poker-tour-banner {
+  grid-area: 2 / 1 / 3 / -1;
+  justify-content: center;
+}
+.poker-room[data-desktop-client] > .table-chat {
+  position: absolute;
+  inset: 70px calc(var(--multi-side, 0px) + 14px) auto auto;
+  max-width: calc(100% - var(--multi-side, 0px) - 28px);
+  height: min(560px,calc(100% - 236px));
+  min-height: min(220px,calc(100% - 80px));
+}
+.poker-room[data-desktop-client][data-tournament-table] > .table-chat {
+  top:112px;
+  max-height:calc(100% - 124px);
+}
+@container pt-bar (max-width: 1050px) {
+  .poker-room[data-desktop-client] .poker-table-tools .desktop-poker-brand { width: 130px; }
+  .poker-room[data-desktop-client] .poker-table-tools > .flex { gap: 6px; }
+  .poker-room[data-desktop-client] .poker-table-tools > div > button:is([aria-label="Table menu"],.desktop-poker-chat) {
+    min-width: 90px;
+    padding-inline: 12px;
+  }
+}
+@container pt-bar (max-width: 825px) {
+  /* The same table selectors are already in the visible side rail. Keep Add. */
+  .poker-room[data-desktop-client][data-multitable] .multi-strip > :not(.multi-add) { display:none; }
+  .poker-room[data-desktop-client] .poker-table-tools > .flex { overflow-x:auto; scrollbar-width:thin; }
+  .poker-room[data-desktop-client] .desktop-poker-stakes { display:none; }
+  .poker-room[data-desktop-client] .poker-table-tools .multi-strip { flex-shrink:0; }
+}
+@container pt-bar (max-width: 490px) {
+  .poker-room[data-desktop-client] .poker-table-tools .desktop-poker-brand { width:100px; }
+  .poker-room[data-desktop-client] .poker-table-tools > div > button:is([aria-label="Table menu"],.desktop-poker-chat) {
+    min-width:0;
+    font-size:14px;
+    padding-inline:9px;
+  }
+  .poker-room[data-desktop-client] .poker-table-tools > div > button > i {display:none}
+}

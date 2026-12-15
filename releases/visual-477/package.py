@@ -68,7 +68,7 @@ def update_release(raw,version):
     return replace(s,'"version": '+str(version),'"version": 477').encode()
 def casino_changes(read,native=False):
     # The independently verified v476 table layouts must survive this release.
-    # Only refresh document resource URLs; keep the approved game artwork and mechanics.
+    # Refresh the shared presentation only; preserve game artwork and mechanics.
     checks=json.loads((ROOT/'casino-476.json').read_text())
     changed={}
     for path,digest in checks.items():
@@ -80,7 +80,18 @@ def casino_changes(read,native=False):
             continue
         normalized=data.replace(b'href="../index.html"',b'href="../"') if native and path in ('casino/index.html','casino/lobby.js','casino/table.js') else data
         require(sha(normalized)==digest,'Unexpected Casino 476 asset: '+path)
-        if path in ('casino/index.html','casino/table.html'):
+        if path=='casino/shared.css':
+            # The reference-led surface is CSS only; the odds and active
+            # card coordinates remain the existing game-specific layouts.
+            changed[path]=data+b'\n'+(ROOT/'casino-477.css').read_bytes()
+        elif path=='casino/table.js':
+            # Seats use the same numbered medallion before and after joining.
+            # The actual source uses a quoted join button with a full aria-label.
+            old=b'"><b>+</b>Seat '
+            require(data.count(old)==1,'Missing existing seat marker')
+            changed[path]=data.replace(old,b'">')
+            subprocess.run(['node','--input-type=module','--check','-'],input=changed[path],check=True)
+        elif path in ('casino/index.html','casino/table.html'):
             require(data.count(b'?v=476"')>=2,'Missing Casino cache keys')
             changed[path]=data.replace(b'?v=476"',b'?v=477"')
     return changed

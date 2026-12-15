@@ -1,0 +1,13 @@
+h('button',{type:'button',className:'ww-my-clubs',onClick:onClubs,'aria-label':'MY CLUBS'},'MY CLUBS',h('svg',{width:10,height:16,viewBox:'0 0 10 16','aria-hidden':true},h('path',{d:'M2 2l6 6-6 6',fill:'none',stroke:'currentColor',strokeWidth:2.4,strokeLinecap:'round',strokeLinejoin:'round'})))),
+ h('div',{className:'ww-balances'},
+  h('div',{className:'ww-money ww-gold'},h(WCoin),h('b',null,'WORLD'),h('strong',null,wallet?wFormat(wallet.balance):'—')),
+  ready&&(()=>{
+   const approved=new Map(members.filter(m=>m.uid===uid&&m.status==='approved'&&!m.removedFromClub).map(m=>[m.clubId,m]));
+   return clubs.filter(c=>!c.archived&&approved.has(c.id)).map(c=>{
+    const balance=approved.get(c.id).balance;
+    return h('button',{key:c.id,type:'button',className:'ww-money ww-blue',onClick:()=>onEnter(c)},
+     h('span',{className:'reference-blue-chip','aria-hidden':true},'C'),
+     h('b',{dir:'auto',title:c.name},c.name||clubCode(c.id)),
+     h('strong',{dir:'ltr'},Number.isFinite(balance)?formatMoney(balance):'—'))
+   })
+  })()),buttons)

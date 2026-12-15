@@ -26,7 +26,7 @@ def html(src,web):
     return s.replace('root.render(React.createElement(PokerLaunch));',fixture)
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('CHROME_PATH','/usr/bin/google-chrome'),args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu'])
-    for platform,w,h in [('android',360,640),('android',390,844),('ios',390,844),('ios',430,932)]:
+    for platform,w,h in [('android',360,640),('ios',360,640),('android',390,844),('ios',390,844),('ios',430,932)]:
         web=platform=='ios'
         ua='Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1' if web else 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
         pg=browser.new_page(viewport={'width':w,'height':h},device_scale_factor=1,is_mobile=True,has_touch=True,user_agent=ua,reduced_motion='reduce')
@@ -51,7 +51,7 @@ with sync_playwright() as p:
         assert measurements['front']['w']>=w*.68 and measurements['front']['h']>=150,measurements
         assert measurements['wide']<=w+1,measurements
         assert measurements['front']['b']<=measurements['footer']['y']+1,measurements
-        assert measurements['footer']['b']<=h+5 or (h==640 and measurements['footer']['b']<=h+100),measurements
+        assert measurements['footer']['b']<=h+5 ,measurements
         assert pg.locator('.cl-card-active .pt478-club-brand').inner_text()=='NETABEL'
         pg.locator('.cl-card-active .blue-club-orb').click();assert pg.evaluate('window.entered')=='NETABEL'
         pg.get_by_role('button',name='Show Club Two',exact=True).click()

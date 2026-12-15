@@ -5,7 +5,7 @@ adb shell input keyevent 82
 adb install mobile/android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -W -n $app/com.orizis.pokerten.MainActivity
 for n in 1 2 3 4 5 6; do
-  sleep 5
+  sleep 6
   adb exec-out screencap -p > screenshots/$n.png
   adb shell uiautomator dump /sdcard/window.xml >/dev/null || continue
   adb exec-out cat /sdcard/window.xml > screenshots/$n.xml

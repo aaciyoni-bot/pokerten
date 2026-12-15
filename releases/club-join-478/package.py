@@ -81,12 +81,15 @@ def pack(source,out,preview_path):
                 if key in changes:
                     new=copy.deepcopy(item);data=changes[key];new.size=len(data);new.pax_headers.pop('size',None);dst.addfile(new,io.BytesIO(data))
                 else:dst.addfile(item,src.extractfile(item) if item.isfile() else None)
+            folder='assets/clubart10'
+            require(folder not in before,'Duplicate folder')
+            d=tarfile.TarInfo('./'+folder+'/');d.type=tarfile.DIRTYPE;d.mode=0o755;d.mtime=src.getmember('./index.html').mtime;dst.addfile(d)
             for name in sorted(changes.keys()-before.keys()):
-                info=tarfile.TarInfo('./'+name);info.mode=0o644;info.size=len(changes[name]);dst.addfile(info,io.BytesIO(changes[name]))
+                info=tarfile.TarInfo('./'+name);info.mtime=d.mtime;info.mode=0o644;info.size=len(changes[name]);dst.addfile(info,io.BytesIO(changes[name]))
     with tarfile.open(out,'r:') as dst:
         after=manifest(dst)
-        require(set(after)==(set(before)-skip)|set(changes),'Unexpected Pages files')
-        require(all(after[k]==(sha(changes[k]) if k in changes else before[k]) for k in after),'Unexpected Pages content')
+        require(set(after)==(set(before)-skip)|set(changes)|{folder},'Unexpected Pages files')
+        require(all(after[k]==(sha(changes[k]) if k in changes else before.get(k)) for k in after),'Unexpected Pages content')
     print(json.dumps({'checks':{k:sha(v) for k,v in changes.items()},'before':{k:before[k] for k in changes if k in before},'manifest':newmanifest}))
 if __name__=='__main__':pack(*sys.argv[1:])
 

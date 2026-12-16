@@ -19,7 +19,6 @@ def patch(js,html):
     edit("lobbySeat?'Select a chip and tap Deal'","lobbySeat?'Select a chip, tap the table, then Deal'")
     edit('<span class="bj-spot bj-own" role="img" aria-label="Selected chip"><span class="ring">\'+chip(nextBet)+\'</span></span>', '<button type="button" class="bj-spot bj-own" data-wager="wager" aria-label="Bet"><span class="ring">BET</span></button>')
     edit("if(!lobbySeat&&room.phase!=='settled'||wallet<nextBet*10","if(!lobbySeat||wallet<nextBet*10")
-    edit("if(lobbySeat&&b.dataset.wager){","if(lobbySeat&&b.dataset.wager){")
     html=html.decode().replace('</head>','<style>'+(root/'felt.css').read_text()+'</style></head>')
     return s,html
 if __name__=='__main__':

@@ -16,7 +16,7 @@ await p.route('**/*',route=>{
  if(!uri.pathname.startsWith('/casino/'))return route.fulfill({contentType:'text/html',body:'<body style="margin:0"><iframe style="border:0;width:100%;height:100%"></iframe></body>'});
  if(!/^[\w./-]+\.(css|js|html)$/.test(name))return route.abort();
  let body=read(name).toString();
- if(name==='world14.js')body+='\nwindow.testEnd=()=>{room.phase="settled";room.players[0].stack=80;document.querySelector(".az-felt").insertAdjacentHTML("beforeend","<div class=shared-own>old</div>");afterResult()}';
+ if(name==='world14.js')body+='\nwindow.testEnd=()=>{lobbySeat=false;count=1;lastBet=25;dealKey="qa";room.phase="settled";room.players[0].stack=80;document.querySelector(".az-felt").insertAdjacentHTML("beforeend","<div class=shared-own>old</div>");afterResult()}';
  return route.fulfill({body,contentType:name.endsWith('js')?'application/javascript':name.endsWith('css')?'text/css':'text/html'})
 })
 await p.goto('https://example.test/');
@@ -35,6 +35,8 @@ for(let [width,height] of [[1920,946],[1366,625],[390,844],[360,740],[412,915]])
  await view.locator('[data-wager-world="25"]').click({timeout:1500})
  await target.click({timeout:1500})
  assert.equal(await target.locator('.casino-chip').count(),1)
+ if(game==="ultimate")assert.equal(await view.locator("button[data-wager=ante] .casino-chip").count(),2)
+ if(game==="baccarat"){for(let side of ["playerBet","tieBet","bankerBet"]){await view.locator("button[data-wager="+side+"]").click({timeout:1500});assert.equal(await view.locator(".bc-field .casino-chip").count(),1)}}
  assert.equal(await p.evaluate(()=>calls.length),0)
  const overlaps=await frame.evaluate(()=>{
  const box=e=>e.getBoundingClientRect(),list=Array.from(document.querySelectorAll('button[data-wager]:not(:disabled) .ring,.az-felt .dealing-shoe,.az-felt button[data-wager]:not(:disabled) b,.az-felt .az-session,.az-felt .shared-prompt'));
@@ -47,7 +49,7 @@ for(let [width,height] of [[1920,946],[1366,625],[390,844],[360,740],[412,915]])
  })
  console.log('layout',width,game,JSON.stringify(overlaps))
  if(width===1920||width===390){
- await frame.evaluate(()=>window.testEnd())
+ await frame.evaluate(()=>window.testEnd());assert.equal(await view.locator(".shared-own").count(),1)
  await view.locator('.shared-own').waitFor({state:'hidden',timeout:4600})
  assert.equal(await view.locator('.az-felt .casino-chip').count(),0)
  await view.locator('[data-wager-world="25"]').click({timeout:1500})
@@ -58,7 +60,7 @@ for(let [width,height] of [[1920,946],[1366,625],[390,844],[360,740],[412,915]])
  assert.equal(calls.length,1);assert.equal(calls[0].amount,25);assert.equal(calls[0].action,'deal')
  if(game==='baccarat')assert.equal(calls[0].side,'bankerBet')
  assert(!overlaps.length)
- }catch(e){console.log('FAIL',game,width,e.message.slice(0,170));process.exitCode=1}
+ }catch(e){console.log('FAIL',game,width,e.message.slice(0,300));process.exitCode=1}
  await frame.goto('about:blank')
  }}
 await b.close()

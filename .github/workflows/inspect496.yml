@@ -1,0 +1,22 @@
+name: Check POKERTEN static page delivery
+on:
+  push:
+    branches: [check/pt496-pages]
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Compare public pages to the last successful bundle
+        run: |
+          set -euo pipefail
+          for page in privacy.html delete-account.html assets/release.json radiance485.css; do
+            curl -sS --retry 1 --max-time 15 --compressed "https://pokerten.com/$page?guard=$GITHUB_RUN_ID" -D headers -o file
+            echo "Path $page"
+            grep -iE '^(HTTP/|location:|content-type:|content-encoding:|server:|cf-cache-status:)' headers || true
+            sha256sum file
+            wc -c file
+            grep -Eo '(<title>[^<]{0,100}|__cf_email__|/cdn-cgi/l/email-protection|email-decode.min.js|cloudflareinsights|radiance485.css)' file | sort | uniq -c || true
+          done
+

@@ -7,3 +7,4 @@ const mockReply=async (name,arg)=>name==='pkCasinoBetaGate'?{clubId:arg.clubId,v
 window.fb=new Proxy({auth:{currentUser:demoUser},fx:mockReply,db:{},onSnapshot:()=>()=>{},collection:()=>({}),query:()=>({}),doc:()=>({})},{get:(o,k)=>o[k]||(()=>Promise.resolve({docs:[],data:()=>({})}))})
 window.tailwind={}
 if(innerWidth>=900&&innerWidth/innerHeight>=1.2&&!/Mobile|Android|iPhone/.test(navigator.userAgent))document.documentElement.classList.add('pt-desktop')
+window.addEventListener('popstate',event=>window.ptWorldCasinoHistory?.(event))

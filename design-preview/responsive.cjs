@@ -16,6 +16,7 @@ for(const [engine,w,h] of [[chromium,360,800],[chromium,1440,900],[webkit,390,84
  return JSON.stringify({cols:new Set(rows.map(r=>Math.round(r.x))).size,width:document.body.scrollWidth,clubs:boxes('.tbl-seats').length,bonus:boxes('.x-rewards').length,labels:document.querySelector('.pt-genres').innerText,visible:rows.every(r=>r.right<=innerWidth+1&&r.left>=-1),hasSeats:/Max players|seats open/i.test(document.body.innerText)})
  }))
  if(engine===webkit)await p.screenshot({path:'out/'+page+'-ios.jpg',quality:90})
+ if(page==='lobby'){for(const k of ['DURAK','OFC','lobby']){await p.locator('[data-category='+k+']').click();await p.locator('[data-category='+k+'][aria-pressed=true]').waitFor();console.log('CLUB',w,k)}}
  if(page==='world')for(const [k,s] of [['DURAK','.pt-open'],['OFC','.pt-open'],['mtt','.xt-card'],['casino','.wc-game'],['lobby','.x-row']]){
  const c=p.locator('[data-category="'+k+'"]');if(mobile)await c.tap();else await c.click()
  await p.locator(s).first().waitFor();console.log('OPEN',w,k)

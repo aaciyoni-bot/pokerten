@@ -36,4 +36,9 @@ def update(s,p):
  splice("      casinoVisible&&h('button',{type:'button',className:'pt-casino-open'",'      casinoVisible&&casinoAccess.setup',"""      casinoVisible&&genreSlot&&ReactDOM.createPortal(h('button',{type:'button','data-category':'casino',onClick:openCasino,disabled:casinoBusy},h('span',null,casinoBusy?'Enabling…':casinoAccess.setup?casinoLabel:'Casino')),genreSlot),
 """)
  s=s.replace('  }, g.n)))), giftOpen','  }, g.n))), React.createElement("div",{ref:setGenreSlot,className:"pt-slot"})), giftOpen')
+ s=s.replace('const [genreSlot,setGenreSlot]=React.useState(null);', '''const [genreSlot,setGenreSlot]=React.useState(null);
+  React.useLayoutEffect(()=>{
+   const rail=genreSlot?.parentElement, item=rail?.querySelector('button[aria-pressed=true]');
+   if(item&&rail.scrollWidth>rail.clientWidth)rail.scrollLeft+=item.getBoundingClientRect().left-rail.getBoundingClientRect().left+(item.offsetWidth-rail.clientWidth)/2;
+  },[tab,genreSlot]);''')
  return s

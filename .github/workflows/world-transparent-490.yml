@@ -1,0 +1,163 @@
+name: POKERTEN WORLD transparent rewards 490 and Android OTA 0.478.29
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/world-transparent-490.yml'
+      - 'releases/world-transparent-490/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/world-transparent-490.yml'
+      - 'releases/world-transparent-490/**'
+permissions: {}
+concurrency:
+  group: ${{ github.event_name == 'push' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/world-transparent-490
+            releases/radiance-485
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful production run and exact Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17099898877" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50022151704 and
+                   .workflow_run.head_sha == "6cb7082881d4981787e3defae24a3ca0d6ef9675" and
+                   .digest == "sha256:35d97c8c4b47d599a282b45b4b8d8cdb299971678c3f8212f412e8167ec90bcf"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50022151704" |
+            jq -e '.conclusion == "success" and .head_sha == "6cb7082881d4981787e3defae24a3ca0d6ef9675"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50022151704
+          artifact-ids: 17099898877
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build transparent rewards and verify Web and Android
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          mkdir -p "$RUNNER_TEMP/native/qa"
+          cp releases/radiance-485/{fixture.py,mock.js,review.js,verify.cjs} releases/world-transparent-490/* "$RUNNER_TEMP/native/qa/"
+          cd "$RUNNER_TEMP/native/qa"
+          python3 -B build490.py
+          node verify.cjs ../site
+          node --check ../site/assets/js/native-update.js
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          mkdir out
+          cp fixture.py webfixture.py
+          sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
+          python3 -B fixture.py
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          node qa.cjs
+          rm -rf ../site
+          ln -s "$RUNNER_TEMP/site" ../site
+          python3 -B webfixture.py
+          node qa.cjs
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 6cb7082881d4981787e3defae24a3ca0d6ef9675
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do check "$path" "$digest"; done < guards
+      - name: Publish WORLD 490 and Android OTA 0.478.29
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+      - name: Diagnose Pages sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq '{status, error}'
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Verify Android manifest, bundle and web 490
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded &&
+                 echo "$digest  downloaded" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending
+            sleep 10
+          done
+          test -f verified
+
+

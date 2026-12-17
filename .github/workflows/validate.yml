@@ -56,10 +56,25 @@ jobs:
       - name: Check multi-table tournament lifecycle and paid-place finishing
         run: node --test functions/test/tournamentLifecycle.test.js functions/test/tournamentPublicView.test.js functions/test/godLobby.test.js
       - name: Check audio and accounting
-        run: node --test tests/*.test.cjs
+        run: |
+          # Test the shipped agent attribution overlay as well as the base build.
+          # Other accounting tests still compare the original source and bundle.
+          report="$RUNNER_TEMP/report-client"
+          mkdir -p "$report"/{assets/js,src,scripts,tests/ui}
+          cp src/{clubculation.jsx,settlement-export.js} "$report/src/"
+          cp scripts/build-clubculation.cjs "$report/scripts/"
+          ln -s "$PWD/tests/ui/node_modules" "$report/tests/ui/node_modules"
+          (
+            cd "$report"
+            git apply --include=src/clubculation.jsx "$GITHUB_WORKSPACE/releases/settlement-summary/client.patch"
+            git apply "$GITHUB_WORKSPACE/releases/report-agent-attribution/ui.patch"
+            node scripts/build-clubculation.cjs
+          )
+          REPORT_CLIENT="$report/assets/js/clubculation.js" node --test tests/*.test.cjs
       - name: Check camera capture and sharing with synthetic media in Chrome
         run: node --test tests/ui/browser-camera.test.cjs
       - name: Check both language entry points and Hebrew phone layouts
         run: node --test tests/ui/hebrew-locale.test.cjs tests/ui/browser-hebrew.test.cjs
       - name: Check simulated login, chat, lobby and settlement flows
         run: npm test --prefix tests/ui
+

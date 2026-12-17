@@ -13,9 +13,10 @@ async function shot(name,width,height){
  })
  try{
  await page.goto('https://test.invalid/review.html?'+name)
- if(['casino','mtt','buyin'].includes(name))await page.locator({casino:'.x-casino',mtt:'.x-tab:nth-child(2)',buyin:'.x-row'}[name]).first().click({timeout:1600})
+ if(['casino','mtt','buyin'].includes(name))await page.locator({casino:'[data-category=casino]',mtt:'[data-category=mtt]',buyin:'.x-row'}[name]).first().click({timeout:1600})
+ if(name.startsWith('study'))await page.locator('[data-category='+name.slice(5)+']').click()
  if(demo.includes(name)){
- await page.locator('.x-casino').click({timeout:1600})
+ await page.locator('[data-category=casino]').click({timeout:1600})
  await page.locator('[data-game="'+name+'"]').click({timeout:1600})
  await page.frameLocator('iframe').locator('.world-deal').waitFor({timeout:2200})
  }
@@ -26,6 +27,7 @@ async function shot(name,width,height){
 }
 const demo=['ultimate','novo','russian','blackjack','caribbean','holdem','three','baccarat']
 for(let n of ['world','login','clubs','pending','lobby','mtt','buyin','daily','spin','scratch','casino','profile','wallet','manage','cashier','report','ranks','create','ofc','durak','tours',...demo])await shot(n,390,844)
-await shot('world',1440,900)
+for(const n of ['world','lobby','casino','studyDURAK','studyOFC'])await shot(n,1440,900)
+for(const w of [360,430])await shot('world',w,850)
 await browser.close()
 })().catch(e=>{console.error(e);process.exit(1)})

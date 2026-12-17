@@ -3,6 +3,8 @@ import re,json,zipfile,shutil
 p=Path('../site')
 s=(p/'index.html').read_text()
 assert 'pt-wide484' in s
+from transform import update
+(p/"index.html").write_text(update(s,p))
 m=p/'mobile-updates/android-13/latest.json'
 with zipfile.ZipFile(m.parent/json.loads(m.read_text())['url'].split('/')[-1]) as z:
  for k in z.namelist():
@@ -16,6 +18,7 @@ for f in [p/'index.html',p/'casino/index.html',p/'casino/world483.html',p/'casin
 s=(p/'index.html').read_text()
 code=s[s.index('const pokerCommand='):s.index('const root = ReactDOM.createRoot')]
 head=s.split('</head>')[0]
+head+="".join(re.findall('<link rel="stylesheet" href="assets/[^"]+">',s.split("</head>")[1].split("const pokerCommand=")[0]))
 head=re.sub('<script\\b[^>]*>.*?</script>','',head,flags=re.S)
 head=re.sub('<link[^>]*https:[^>]*>','',head)
 scripts=''.join('<script src="'+k+'"></script>' for k in re.findall('<script src="(assets/js/[^"]+)"',s) if not re.search('update|sound',k))

@@ -30,13 +30,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17110751950" |
-            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50044302181 and .workflow_run.head_sha == "3dc6fa4f759768082eaaf71bfdc779ddcd911b2a" and .digest == "sha256:c1985889286e23ad6fa8eeabb1f65c6b99afa86705406e2b7ae0142e4f48ebaa"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17129693106" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50083942612 and .workflow_run.head_sha == "0f31f07d4f1e8af59be045effeeaf675410e42b9" and .digest == "sha256:24df8f5b7ce948218b6578ea8d18101ebb6190e6a8c9f7fd3345c9b61e47be93"' >/dev/null
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50044302181
-          artifact-ids: 17110751950
+          run-id: 50083942612
+          artifact-ids: 17129693106
           merge-multiple: true
           path: ${{ runner.temp }}/base
       - name: Test staged web and Android content using genuine asset bundle and mocked server
@@ -52,12 +52,23 @@ jobs:
           import json,zipfile,hashlib
           web=Path('../../site')
           manifest=json.loads((web/'mobile-updates/android-13/latest.json').read_text())
-          assert manifest['version']=='0.478.31'
-          z=web/'mobile-updates/android-13'/('0.478.31-'+manifest['checksum'][:16]+'.zip')
+          assert manifest['version']=='0.478.32'
+          z=web/'mobile-updates/android-13'/('0.478.32-'+manifest['checksum'][:16]+'.zip')
           assert hashlib.sha256(z.read_bytes()).hexdigest()==manifest['checksum']
           with zipfile.ZipFile(z) as f:
             assert all(not n.startswith('/') and '..' not in Path(n).parts for n in f.namelist())
             f.extractall('../site')
+          # Build a minimal offline fixture from the already published static client.
+          import shutil
+          test=Path('../public-fixture')
+          test.mkdir()
+          for pat in ['index.html','vendor/*.js','vendor/*.css','assets/js/*.js','assets/css/*.css','assets/design/*table*.webp','assets/design/*rail*.webp','assets/avatars/*','assets/*css']:
+            for f in Path('../site').glob(pat):
+              if not f.is_file():continue
+              dest=test/f.relative_to('../site')
+              dest.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copyfile(f,dest)
+          (test/'manifest.txt').write_text('\n'.join(str(f.relative_to('../site')) for f in Path('../site/assets').rglob('*') if f.is_file()))
           from patch import patch
           for root in (web,Path('../site')):
             f=root/'index.html'
@@ -83,3 +94,10 @@ jobs:
           name: card-room-staging-screenshots
           path: ${{ runner.temp }}/native/qa/*out/*.png
           if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-client-fixture
+          retention-days: 1
+          path: ${{ runner.temp }}/native/public-fixture/

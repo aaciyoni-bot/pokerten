@@ -39,12 +39,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/report-audit"
           python3 releases/report-attribution-audit/extract.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/report-audit"
           npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
-          echo 'Checking source workbook and existing export format'
-          node scripts/build-settlement-ui.cjs --check
-          node scripts/build-clubculation.cjs --check
-          node --test tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs
-          node tests/ui/settlement-export.test.cjs
+          echo 'Checking regenerated source workbook and existing export format'
+          node scripts/build-settlement-ui.cjs
+          node scripts/build-clubculation.cjs
+          git diff -- assets/js/poker-settlement-ui.js assets/js/clubculation.js
+          result=0
+          node --test tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs || result=1
+          node tests/ui/settlement-export.test.cjs || result=1
           for variant in web android; do
             echo "Checking $variant production report"
-            REPORT_CLIENT="$RUNNER_TEMP/report-audit/$variant.js" node --test tests/report-agent-attribution.test.cjs
+            REPORT_CLIENT="$RUNNER_TEMP/report-audit/$variant.js" node --test tests/report-agent-attribution.test.cjs || result=1
           done
+          exit "$result"

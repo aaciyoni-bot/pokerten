@@ -171,22 +171,54 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
  const remaining=Math.max(0,Math.ceil((Number(t.deadline||now)-now)/1000));
  const fmt=n=>Number(n||0).toLocaleString('en-US');
  const action=(a,extra={})=>send('table',{seatId,action:a,version:t.version,...extra});
- // Readiness is the existing server command. Never create seats, cards or balances in the client.
- // Attempt once per server snapshot, not once per render; retain an explicit retry.
+ // Older tables require the same READY command again after each showdown.
+ // Give the player time to read the results or leave. Newer tables with a
+ // hand identifier already manage subsequent starts on the server.
+ const legacyReview=!!t.results&&!t.handId&&!t.results.handId;
+ const reviewKey=reviewing?JSON.stringify([seatId,...players.map(p=>[p.id,...['top','mid','bot'].flatMap(k=>(p[k]||[]).map(c=>c.id))])] ):null;
  React.useEffect(()=>{
-  if(!idle||t.results||!me||me.ready||!t.ready||busy||!seatId||document.hidden)return;
-  const key=seatId+'/'+t.version;
+  if(!idle||(t.results&&!legacyReview)||!me||me.ready||!t.ready||busy||!seatId)return;
+  const key=JSON.stringify([uid,seatId,t.version]);
   if(readyAttempt.current===key)return;
-  const timer=setTimeout(()=>{if(!document.hidden){readyAttempt.current=key;send('table',{seatId,action:'ready',version:t.version})}},250);
-  return()=>{clearTimeout(timer);};
- },[seatId,t.version,idle,me?.ready,!!me,!!t.ready,busy]);
+  let timer;
+  const arm=()=>{
+   clearTimeout(timer);
+   if(document.hidden||readyAttempt.current===key)return;
+   timer=setTimeout(()=>{
+    if(document.hidden||readyAttempt.current===key)return;
+    readyAttempt.current=key;
+    send('table',{seatId,action:'ready',version:t.version});
+   },legacyReview?5200:250);
+  };
+  arm();
+  document.addEventListener?.('visibilitychange',arm);
+  return()=>{clearTimeout(timer);document.removeEventListener?.('visibilitychange',arm)};
+ },[uid,seatId,t.version,idle,legacyReview,!!t.results,me?.ready,!!me,!!t.ready,busy]);
  React.useEffect(()=>{choose(null);setPlaces({})},[seatId,t.handId,t.version]);
  const priorPile=React.useRef(null);
  const snapshot=confirmedPile497(priorPile.current,t,me,uid,seatId);
  React.useEffect(()=>{priorPile.current=snapshot},[snapshot]);
  const drawn=snapshot?.pile||[];
  useDeal495(idle?null:t.handId||seatId,(durak?t.cards||[]:t.pending||[]).map(c=>c.id));
- const byId=p=>t.results?.rows?.find(r=>r.id===p.id);
+ // Legacy results omit joker assignments. Show an assignment only for a
+ // complete public board whose royalties and validity agree with the server.
+ const displays=React.useMemo(()=>{
+  const out=new Map();
+  if(reviewing)for(const p of players){
+   let row=t.results.rows.find(r=>r.id===p.id);
+   if(row&&row.foul===false&&!row.resolved&&typeof ofcBoard==='function'){
+    const board=[...(p.top||[]),...(p.mid||[]),...(p.bot||[])];
+    const jokers=board.filter(c=>c?.v===0).length;
+    if(board.length===13&&jokers>0&&jokers<=2&&board.every(c=>c&&!c.hidden)){
+     const calculated=ofcBoard(p);
+     if(!calculated.foul&&calculated.roy===row.roy)row={...row,resolved:calculated.resolved};
+    }
+   }
+   if(row)out.set(p.id,row);
+  }
+  return out;
+ },[reviewKey,JSON.stringify(t.results?.rows)]);
+ const byId=p=>displays.get(p.id);
  const rows=[['top','TOP',3],['mid','MIDDLE',5],['bot','BOTTOM',5]];
  const card=(c,fn,active=false,key,movable=false)=>h('button',{type:'button',className:'w491-card'+(active?' selected':''),key:key||c?.id,disabled:(!fn&&!movable)||busy,onClick:fn,...(movable?gesture(c,!!placements[c.id]):{}),'aria-pressed':active,'aria-label':c?.hidden||!c?'Hidden card':c.v===0?'Joker':pt495Rank(c)+' '+pt495Suit(c)},
   h(Card495,{c}),c?.wildResolved&&h('span',{className:'pt495-resolved'},'★'));
@@ -197,7 +229,7 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
   return h('div',{className:'w491-player'+(own?' w491-hero-player':'')+(active?' active':''),'data-turn':active,key:p.id},
    h('div',{className:'w491-portrait',style:{backgroundImage:'url("'+avatarUrl({avatarSeed:p.avatarSeed||'world-seat-'+p.id})+'")','--turn-arc':Math.min(360,remaining*14.4)+'deg'}},active&&h('span',{className:'w491-timer'},remaining)),
    h('div',{className:'w491-nameplate'},h('strong',null,own?'You':p.name||'Player'),h('span',null,'◈ ',fmt(p.stack))),
-   h('small',{className:'w491-role'+(reviewing&&byId(p)?.pts>0?' pt497-positive':'')},status(p)),reviewing&&qualifies495(byId(p),p)&&h(Rainbow495,{hand:t.results.handId||t.handId||t.version,at:t.results.endedAt,now}));
+   h('small',{className:'w491-role'+(reviewing&&byId(p)?.pts>0?' pt497-positive':'')},status(p)),reviewing&&qualifies495(byId(p),p)&&h(Rainbow495,{hand:t.results.handId||t.handId||reviewKey,at:t.results.endedAt,now}));
  }
  // Only unconfirmed cards from this deal are editable. Preserve slot order on swaps.
  const pending=t.pending||[],count=Object.keys(placements).length;
@@ -292,7 +324,7 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
  if(!me)return h('div',{className:'w491-game'},header,h('p',{role:'status'},'Connecting to table…'));
  const opponents=players.filter(p=>!p.me);
  const ownCards=t.cards||[],pairs=t.pairs||[];
- const statusText=notice||(reviewing?'Hand complete':idle?(me.ready?'Waiting for another ready player…':'Preparing your seat…'):turn?durak?(t.defenderId===mine?'Defend or take the cards':'Choose a card to attack'):(count===t.need?(pending.length>t.need?'Swap or confirm to discard':'Ready to confirm'):'Place '+(t.need-count)+' more'+(pending.length>t.need?' · Discard '+(pending.length-t.need):'')):'Waiting for '+(players.find(p=>p.id===t.turnId)?.name||'player'));
+ const statusText=notice||(idle&&t.results&&!t.ready?'Not enough chips · Leave to buy in':reviewing?(me.ready?'Waiting for another ready player…':'Hand complete'):idle?(me.ready?'Waiting for another ready player…':'Preparing your seat…'):turn?durak?(t.defenderId===mine?'Defend or take the cards':'Choose a card to attack'):(count===t.need?(pending.length>t.need?'Swap or confirm to discard':'Ready to confirm'):'Place '+(t.need-count)+' more'+(pending.length>t.need?' · Discard '+(pending.length-t.need):'')):'Waiting for '+(players.find(p=>p.id===t.turnId)?.name||'player'));
  const idleView=h('div',{className:'w491-waiting'},
   h('div',{className:'w491-idle-opponents'},...opponents.map(p=>profile(p)),opponents.length===0&&h('div',{className:'w491-open-seat'},h('span',null,'♧'),'Open seat')),
   h('div',{className:'w491-welcome'},h(WBrand),h('span',{className:'w491-waiting-progress','aria-hidden':true}),h('strong',null,result?'Hand complete':'Waiting for players'),result),
@@ -313,5 +345,5 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
   h('main',{className:'w491-felt'},idle&&!reviewing?idleView:durak?activeDurak:activeOfc),
   h('footer',{className:'w491-dock'},
    h('div',{className:'w491-status',role:'status'},h('span',null,statusText),turn&&h('b',null,remaining+'s')),
-   idle?(!t.results&&!me.ready&&button('READY',()=>action('ready'),!t.ready,true)):turn&&(durak?h('div',{className:'w491-controls'},button('PLAY',()=>action('play',{cardId:selected}),!selected,true),t.defenderId===mine?button('TAKE',()=>action('take'),!pairs.length):button('PASS',()=>action('pass'),!pairs.length||pairs.some(p=>!p.d))):h('div',{className:'w491-controls'},button('RESET',()=>{setPlaces({});choose(null)},!!drag||!count&&!selected),button('CONFIRM '+count+'/'+t.need,()=>action('place',{placements}),!!drag||count!==t.need,true)))));
+   idle?((!t.results||legacyReview&&!!notice)&&!me.ready&&button('READY',()=>action('ready'),!t.ready,true)):turn&&(durak?h('div',{className:'w491-controls'},button('PLAY',()=>action('play',{cardId:selected}),!selected,true),t.defenderId===mine?button('TAKE',()=>action('take'),!pairs.length):button('PASS',()=>action('pass'),!pairs.length||pairs.some(p=>!p.d))):h('div',{className:'w491-controls'},button('RESET',()=>{setPlaces({});choose(null)},!!drag||!count&&!selected),button('CONFIRM '+count+'/'+t.need,()=>action('place',{placements}),!!drag||count!==t.need,true)))));
 }

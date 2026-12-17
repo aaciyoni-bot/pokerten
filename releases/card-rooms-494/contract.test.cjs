@@ -1,12 +1,13 @@
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict');
-let state=[],cursor=0,effects=[],timers=[],calls=[];
+let delays=[];let state=[],cursor=0,effects=[],timers=[],calls=[];
 const React={
+ useMemo(fn){return fn()},
  createElement(type,props,...children){return {type,props:props||{},children:children.flat(Infinity).filter(x=>x!=null&&x!==false)}},
  useState(value){const pos=cursor++;if(!(pos in state))state[pos]=value;return [state[pos],v=>state[pos]=typeof v==='function'?v(state[pos]):v]},
  useRef(value){const pos=cursor++;return state[pos]||(state[pos]={current:value})},
  useEffect(fn,deps){const pos=cursor++;const old=state[pos];if(old&&deps.every((x,i)=>Object.is(x,old.deps[i])))return;effects.push(()=>{old?.cleanup?.();state[pos]={deps,cleanup:fn()}})}
 };
-const context=vm.createContext({React,document:{hidden:false},setTimeout:fn=>(timers.push(fn),timers.length),clearTimeout(){},crypto:{randomUUID:()=> 'uuid'},PCard:()=>null,WBrand:()=>null,avatarUrl:()=>'',console});
+const context=vm.createContext({React,document:{hidden:false},setTimeout:(fn,ms)=>(delays.push(ms),timers.push(fn),timers.length),clearTimeout(){},crypto:{randomUUID:()=> 'uuid'},PCard:()=>null,WBrand:()=>null,avatarUrl:()=>'',console});
 vm.runInContext(fs.readFileSync(__dirname+'/cards.js','utf8'),context);
 const card=(id,v=6,suit='♠')=>({id,v,suit,val:String(v)});
 const p={id:'me',me:true,stack:100,ready:false,top:[],mid:[],bot:[]};
@@ -70,3 +71,15 @@ const fantasy=Array.from({length:16},(_,i)=>card('f'+i));
 const first=pile(null,{...legacy,street:0,need:13,pending:fantasy},p,'a','seat');
 assert.equal(check(first,show,{...p,top:fantasy.slice(0,3),mid:fantasy.slice(3,8),bot:fantasy.slice(8,13)}),'f13,f14,f15');
 console.log('Private legacy discards require the confirmed board and reset at hand and identity boundaries');
+for(const game of ['DURAK','OFC']){
+ state=[];delays=[];calls=[];
+ t={game,phase:'idle',version:'finish',players:[p],ready:true,turn:false,
+    results:game==='OFC'?{rows:[{id:'me',foul:false,pts:5}]}:{winners:['Sam']}};
+ render();render();
+ assert.deepEqual(delays,[5200]);assert.equal(calls.length,1);
+ assert.equal(calls[0].args.action,'ready');assert.equal(calls[0].args.version,'finish');
+ t={...t,version:'ack',players:[{...p,ready:true}]};render();assert.equal(calls.length,1);
+ t={...t,version:'broke',ready:false,players:[p]};render();assert.equal(calls.length,1);
+ t={...t,version:'supported',ready:true,handId:'auto'};render();assert.equal(calls.length,1);
+}
+console.log('Legacy next-hand readiness after review is once-only, funded and versioned');

@@ -1,10 +1,18 @@
 from pathlib import Path
 
 import base64
+import hashlib
 HERE = Path(__file__).parent
 SNIPPET = Path(__file__).with_name('fast-tap.html').read_text()
 PAGES = ('index.html', 'casino/index.html', 'casino/world483.html', 'casino/table.html',
-         'backoffice.html', 'he.html', 'update.html', 'privacy.html', 'delete-account.html')
+         'backoffice.html', 'he.html', 'update.html')
+
+# Public edge email obfuscation changes the two informational documents in transit.
+# Preserve the original files byte-for-byte. Neither page contains game controls.
+INFO_493 = {
+    'privacy.html': 'a3ba561b275d0bf0c6071871cc1e4e2a680e055d489f16d55157dc9660893d60',
+    'delete-account.html': 'c3e585bede1be706865ac8e1b1498f6b83a5a5d6af5560372802fe04e0a8e8ce',
+}
 
 def lobby(content):
     src = content.decode()
@@ -23,6 +31,9 @@ def lobby(content):
     return (src[:start]+(HERE/'club-card.js').read_text()+src[end:]).encode()
 
 def patch(root):
+    info = {n: (root/n).read_bytes() for n in INFO_493 if (root/n).is_file()}
+    if (root/'mobile-updates/android-13/latest.json').exists():
+        assert {n: hashlib.sha256(data).hexdigest() for n, data in info.items()} == INFO_493
     changed = set()
     for name in PAGES:
         file = root / name
@@ -35,6 +46,7 @@ def patch(root):
         file.write_bytes(lobby(updated) if name=='index.html' else updated)
         changed.add(name)
     assert 'index.html' in changed
+    assert all((root/n).read_bytes() == data for n, data in info.items())
     print('Installed fast feedback in', root, sorted(changed))
     return changed
 

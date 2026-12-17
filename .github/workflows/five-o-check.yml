@@ -1,0 +1,52 @@
+name: FIVE-O client verification
+on:
+  push:
+    branches: [feature/five-o-pokerten]
+    paths: [ 'releases/five-o/**', '.github/workflows/five-o-check.yml' ]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/five-o
+            releases/radiance-485
+      - name: Check immutable published client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17129693106" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50083942612 and .workflow_run.head_sha == "0f31f07d4f1e8af59be045effeeaf675410e42b9" and .digest == "sha256:24df8f5b7ce948218b6578ea8d18101ebb6190e6a8c9f7fd3345c9b61e47be93"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50083942612
+          artifact-ids: 17129693106
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Prepare the live web client for offline compatibility tests
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP/site"
+          grep -q 'name="app-version" content="493"' index.html
+          grep -q 'function WorldCardRoom491(' index.html
+          cp index.html "$RUNNER_TEMP/web493.html"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published-client-fixture
+          path: |
+            ${{ runner.temp }}/web493.html
+            ${{ runner.temp }}/site/radiance485.css
+            ${{ runner.temp }}/site/assets/css/
+            ${{ runner.temp }}/site/assets/js/
+          retention-days: 2
+          if-no-files-found: error

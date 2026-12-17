@@ -1,0 +1,230 @@
+name: POKERTEN club visibility 499 and Android OTA 0.478.36
+on:
+  push:
+    branches: [main, codex/club-visibility]
+    paths:
+      - '.github/workflows/club-visibility.yml'
+      - 'releases/club-visibility/**'
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/club-visibility
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful production run and exact Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17146927014" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50118895111 and
+                   .workflow_run.head_sha == "0727eda294a0eff09137fc1f8fce8c557ad4d681" and
+                   .digest == "sha256:471a74b23ad7c0ef2de39bf19686034295da3666029690dc19a35bbccef30e8a"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50118895111" |
+            jq -e '.conclusion == "success" and .head_sha == "0727eda294a0eff09137fc1f8fce8c557ad4d681"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50118895111
+          artifact-ids: 17146927014
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build from 498, then exercise both exact clients without Firebase connections
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/native/qa"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cp -R releases/club-visibility/. "$RUNNER_TEMP/native/qa/"
+          cd "$RUNNER_TEMP/native/qa"
+          python3 -B build.py
+          node --check ../site/assets/js/native-update.js
+          npm ci --prefix lookup --ignore-scripts --no-fund --no-audit
+          node test_lookup.cjs ../site
+          node test_lookup.cjs ../../site
+          python3 -B test_data.py ../site ../../site
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+          # Capture deployment before adding any browser fixtures.
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          mkdir -p "$RUNNER_TEMP/site/vendor"
+          cp -a ../site/vendor/. "$RUNNER_TEMP/site/vendor/"
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          node --check check.cjs
+          node union.cjs ../site
+          node check.cjs ../site
+          mv ../site ../android
+          ln -s "$RUNNER_TEMP/site" ../site
+          node union.cjs ../site
+          node check.cjs ../site
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref != 'refs/heads/main'
+        with:
+          name: club-visibility-499-review
+          path: ${{ runner.temp }}/native/qa/*out/*.png
+          if-no-files-found: ignore
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  lookup:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'aaciyoni-bot/pokerten'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/club-visibility/lookup
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Isolate the new, read-only club-code function
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/isolated/lookup"
+          cp releases/club-visibility/lookup/{index.js,package.json,package-lock.json} "$RUNNER_TEMP/isolated/lookup/"
+          cd "$RUNNER_TEMP/isolated"
+          echo '{"functions":{"source":"lookup","codebase":"clublookup","runtime":"nodejs22"}}' > firebase.json
+          npm ci --prefix lookup --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --no-audit --no-fund firebase-tools@16.0.0
+          node -e 'require("node:assert/strict").deepEqual(Object.keys(require("./lookup")),["pkFindClubByCode"])'
+      - name: Check release head before provisioning lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Deploy only the isolated exact-code lookup
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/isolated"
+          cli="$RUNNER_TEMP/cli/node_modules/.bin/firebase"
+          trap 'rm -f functions.json firebase-debug.log deploy.log' EXIT
+          "$cli" functions:list --json --non-interactive --project pokerten >functions.json
+          # Do not replace a function from another codebase or reconcile other endpoints.
+          jq -e '.status == "success" and (.result|length > 0) and
+            ([.result[] | select(.codebase=="clublookup" or (.id|ascii_downcase|startswith("pkfindclubbycode"))) |
+            select(.codebase!="clublookup" or .id!="pkFindClubByCode" or .region!="us-central1")] | length==0)' functions.json >/dev/null
+          if ! "$cli" deploy --config firebase.json --project pokerten --only functions:clublookup:pkFindClubByCode --non-interactive 2>&1 | tee deploy.log; then
+            grep -Fq 'Functions successfully deployed but could not set up cleanup policy' deploy.log
+          fi
+          "$cli" functions:list --json --non-interactive --project pokerten >functions.json
+          jq -e '[.result[]|select(.id=="pkFindClubByCode" and .region=="us-central1" and .codebase=="clublookup" and .platform=="gcfv2")]|length==1' functions.json >/dev/null
+      - name: Verify the callable requires authentication before publishing clients
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 15); do
+            status=$(curl --max-time 20 -sS -o response -w '%{http_code}' -H 'Content-Type: application/json' \
+              -d '{"data":{"code":"000000"}}' https://us-central1-pokerten.cloudfunctions.net/pkFindClubByCode || true)
+            if test "$status" = 401 && jq -e '.error.status=="UNAUTHENTICATED"' response >/dev/null; then
+              echo 'Anonymous requests are denied'
+              exit 0
+            fi
+            echo "Waiting for lookup route (HTTP $status)"
+            sleep 6
+          done
+          exit 1
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [prepare, lookup]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 0727eda294a0eff09137fc1f8fce8c557ad4d681
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do check "$path" "$digest"; done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish web 499 and Android OTA 0.478.36
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+      - name: Diagnose Pages sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq '{status, error}'
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Verify Android manifest, bundle and web 499
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded &&
+                 echo "$digest  downloaded" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending
+            sleep 10
+          done
+          test -f verified

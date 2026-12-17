@@ -1,7 +1,8 @@
 """Add read-only per-game net breakdowns to the currently referenced club report."""
 from pathlib import Path
+from hashlib import sha256
 
-ASSET = "assets/js/clubculation-497.js"
+ASSET = "assets/js/clubculation-498.js"
 MARKER = "// POKERTEN separate OFC and Durak net columns"
 
 # A session result has already had rake applied. Never sum this display-only
@@ -12,6 +13,11 @@ const gameColumns=[money('ofcNet','Chinese Poker',20),money('durakNet','Durak',1
 function cardTotals(rows){
  const total=key=>rows.every(r=>Number.isSafeInteger(r[key]))&&Number.isSafeInteger(sum(rows,key))?sum(rows,key):null;
  return {ofcNet:total('ofcNet'),durakNet:total('durakNet')};
+}
+function splitGames(rows){
+ const cards=cardTotals(rows);
+ const pokerResult=sum(rows,'result')-sum(rows,'fiveOResult')-(cards.ofcNet??0)-(cards.durakNet??0);
+ return {...cards,pokerResult};
 }
 function cardNet(entry,legacy){
  const missing={ofcNet:null,durakNet:null};
@@ -82,38 +88,39 @@ def report_js(js):
     change("id:p.uid,name:p.name,agentId:agency", "id:p.uid,name:p.name,...cardNet(p,true),agentId:agency")
     change("...p.totals,hands:handCount(", "...p.totals,...cardNet(p,false),hands:handCount(",2)
     change("result:0,rake:0,hands:0,games:0,handStatus:", "result:0,ofcNet:0,durakNet:0,rake:0,hands:0,games:0,handStatus:")
-    change("result:sum(rows,'result'),rake:sum(rows,'rake')", "result:sum(rows,'result'),...cardTotals(rows),rake:sum(rows,'rake')",3)
+    change("pokerResult:sum(rows,'result')-sum(rows,'fiveOResult'),", "...splitGames(rows),",3)
     change(",resultColumn,", ",...gameColumns,resultColumn,",4)
-    change("rows.filter(p=>p.result!==0)", "rows.filter(p=>p.result!==0||p.ofcNet||p.durakNet)")
-    change("Player rows with zero profit/loss are omitted.", "Zero-net players are omitted unless they have a nonzero card-game result.")
-    change("Positive result = won; negative result = lost.", "Profit / loss includes the Chinese Poker and Durak columns. Blank game columns indicate missing detail.")
+    change("p.result!==0||p.fiveOResult!==0)", "p.result!==0||p.fiveOResult!==0||p.ofcNet||p.durakNet)")
+    change("Rows with zero totals in both Poker and FIVE-O are omitted.", "Rows with zero results in every game are omitted.")
+    change("Poker and FIVE-O are included once in total profit / loss.", "Poker, FIVE-O, Chinese Poker and Durak are included once in total profit / loss. Where a game breakdown is unavailable its result remains in Poker.")
     change("      cashRake: 0,", "      cashRake: 0,\n      ofcNet: 0,\n      durakNet: 0,")
     change("      player.result = addCents(player.result, values?.result);", """      const cards = global.ClubculationWorkbook.cardNet(entry,data.legacy);
       player.ofcNet = addCents(player.ofcNet,cards.ofcNet);
       player.durakNet = addCents(player.durakNet,cards.durakNet);
       player.active ||= !!(cards.ofcNet || cards.durakNet);
       player.result = addCents(player.result, values?.result);""")
-    change("['originalResult', 'result', 'cashRake'", "['originalResult', 'result', 'ofcNet', 'durakNet', 'cashRake'")
+    change("['originalResult', 'result', 'fiveOResult'", "['originalResult', 'result', 'ofcNet', 'durakNet', 'fiveOResult'")
     change("    const split = data.tournamentSettlement;", """    const split = data.tournamentSettlement;
-    const gameTotals = global.ClubculationWorkbook.cardTotals(rows);
-    const pokerOnly = row => {
-      if (row.adjustment) return 0;
-      if (![row.originalResult,row.tournamentNet,row.ofcNet,row.durakNet].every(Number.isSafeInteger)) return null;
-      return addCents(addCents(row.originalResult,-row.tournamentNet),-row.ofcNet-row.durakNet);
-    };""")
-    change('}, "Player"), split &&', '}, "Player"), React.createElement("th",{scope:"col"},"Chinese Poker"), React.createElement("th",{scope:"col"},"Durak"), !split && React.createElement("th",{scope:"col"},"Poker"), split &&')
-    change('}, "Cash"), /*#__PURE__*/React.createElement("th"', '}, "Poker cash"), /*#__PURE__*/React.createElement("th"')
-    change('matched?"Combined result":"Poker result"', 'matched?"Combined result":"Total result"')
-    change('}, "Edited")), split &&', '}, "Edited")), money(row.ofcNet), money(row.durakNet), !split && money(pokerOnly(row)), split &&')
-    change("money(row.tournamentNet === null ? null : addCents(row.originalResult ?? (row.adjustment ? 0 : null), -row.tournamentNet))","money(pokerOnly(row))")
-    change("split&&h('td',{colSpan:4},'—'),row(c,p.uid,true)", "h('td',{colSpan:split?6:3},'—'),row(c,p.uid,true)")
-    change('colSpan: split ? 5 : 1\n    }, "Total"), casino.owner', '''colSpan: 1
-    }, "Total"), money(gameTotals.ofcNet), money(gameTotals.durakNet),
-    money(rows.reduce((n,p)=>addCents(n,pokerOnly(p)),0)),
+    const gameTotals = global.ClubculationWorkbook.cardTotals(rows);""")
+    change('const base=r.originalResult??(r.adjustment?0:null);',
+           'const base=addCents(r.originalResult??(r.adjustment?0:null),-(r.ofcNet??0)-(r.durakNet??0));')
+    change('}, "Player"), split &&', '''}, "Player"),
+    React.createElement("th",{scope:"col"},split?"Poker cash":"Poker"),
+    React.createElement("th",{scope:"col"},"Chinese Poker"), React.createElement("th",{scope:"col"},"Durak"), split &&''')
+    change('React.createElement("th", {\n      scope: "col"\n    }, "Cash"), /*#__PURE__*/', '')
+    change('!split && React.createElement("th",{scope:"col"},"Poker"), ', '')
+    change('matched?"Combined result":"Poker + FIVE-O"', 'matched?"Combined result":"Total result"')
+    change('}, "Edited")), split &&', '}, "Edited")), money(pokerOnly(row,split)), money(row.ofcNet), money(row.durakNet), split &&')
+    change("money(pokerOnly(row,true)), ","")
+    change("!split&&money(pokerOnly(row,false)), ","")
+    change("h('td',{colSpan:split?5:2},'—'),row(c,p.uid,true)", "h('td',{colSpan:split?7:4},'—'),row(c,p.uid,true)")
+    change('colSpan: split ? 5 : 1\n    }, "Total"), !split&&money(rows.reduce((n,r)=>addCents(n,pokerOnly(r,false)),0)), money(fiveONet),', '''colSpan: 1
+    }, "Total"), money(rows.reduce((n,p)=>addCents(n,pokerOnly(p,split)),0)),
+    money(gameTotals.ofcNet), money(gameTotals.durakNet),
     split && React.createElement(React.Fragment,null,money(cashTotal),
-      money(rows.reduce((n,p)=>addCents(n,p.tournamentNet),0)),money(tournamentRake)), casino.owner''')
-    change('Poker + Casino + poker rake', 'All games + rake',2)
-    change('Poker result + poker rake', 'Total result + rake',2)
+      money(rows.reduce((n,p)=>addCents(n,p.tournamentNet),0)),money(tournamentRake)), money(fiveONet),''')
+    change('Poker + FIVE-O + Casino + poker rake', 'All games + rake',2)
+    change('Poker + FIVE-O + poker rake', 'Total result + rake',2)
     # Reports continue to work if an older server cannot provide an authorized breakdown.
     change('''            setState({
               scope,
@@ -132,7 +139,7 @@ def report_js(js):
             }''')
     change('''    }, "Back to management"))), fresh?.error ?''', '''    }, "Back to management"))),
     (fresh?.cardLoading||fresh?.cardError)&&React.createElement("p",{role:"status",className:"cc-panel"},
-       fresh.cardLoading?"Loading Chinese Poker and Durak details…":"Game breakdown unavailable. Refresh to retry. The recorded totals are unchanged."),
+       fresh.cardLoading?"Loading Chinese Poker and Durak details…":"Game breakdown unavailable. These games remain in Poker. Refresh to retry."),
     fresh?.error ?''')
     return js
 
@@ -141,11 +148,13 @@ def patch(root:Path,is_web:bool)->set[str]:
     index=root/"index.html"
     html=index.read_text()
     old="assets/js/"+("clubculation-480.js" if is_web else "clubculation-names-47823.js")
-    before='<script src="'+old+'"></script>'
-    after='<script src="'+ASSET+'"></script>'
     target=root/ASSET
     source=(root/old).read_text()
     out=report_js(source)
+    def tag(path, body):
+        return '<script src="'+path+'?v='+sha256(body.encode()).hexdigest()[:12]+'"></script>'
+    before=tag(old,source)
+    after=tag(ASSET,out)
     if html.count(after)==1 and before not in html and target.exists() and target.read_text()==out:
         return set()
     if html.count(before)!=1 or after in html:

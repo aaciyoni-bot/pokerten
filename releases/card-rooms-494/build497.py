@@ -1,4 +1,4 @@
-"""Package the card rooms on top of the verified 496 Pages/Android pair."""
+"""Package the card rooms on top of the verified 497 FIVE-O Pages/Android pair."""
 from pathlib import Path
 import hashlib, json, re, shutil, zipfile
 from patch import patch as card_rooms
@@ -9,10 +9,14 @@ native = Path('../site')
 native.mkdir()
 channel = 'mobile-updates/android-13/'
 manifest = channel + 'latest.json'
-old, new = '0.478.33', '0.478.34'
-oldzip = '6cddc7f9339c39d7339b1fa75d679716b491da93d269e133f757320202ac7caa'
-report_js = 'assets/js/clubculation-497.js'
+old, new = '0.478.34', '0.478.35'
+oldzip = '4e53611346cf208ed950965fec2da1895627e9014ae43382b0a53f1ba0dc789c'
+report_js = 'assets/js/clubculation-498.js'
 native_js = 'assets/js/native-update.js'
+settlement = 'assets/js/poker-settlement-ui.js'
+settlement_hash = 'c8701a3634699125bbed84f601364f638e3d789403b9295b812f59b36eea25f2'
+web_report_hash = 'ef99728615dcef000a732aa5eb4cad0888807ea66061ad3787daf892c4449b8f'
+app_report_hash = '19b68c0fabe6d2e7b2f9cc610a645043e847d8c554298b1c26e56c3bd0bfae89'
 
 def sha(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
@@ -29,14 +33,16 @@ def change(root, is_web):
     source = 'assets/js/clubculation-480.js' if is_web else 'assets/js/clubculation-names-47823.js'
     assert old_html.count(source) == 1
     source_digest = sha(root/source)
+    assert source_digest == (web_report_hash if is_web else app_report_hash)
+    assert sha(root/settlement) == settlement_hash
     s = card_rooms(old_html)
     if is_web:
-        s = replace(s, 'name="app-version" content="496"', 'name="app-version" content="497"')
-        s = replace(s, 'app-update.js?v=496', 'app-update.js?v=497')
+        s = replace(s, 'name="app-version" content="497"', 'name="app-version" content="498"')
+        s = replace(s, 'app-update.js?v=497', 'app-update.js?v=498')
         release = root/'assets/release.json'
         r = json.loads(release.read_text())
-        assert r['version'] == 496
-        release.write_text(json.dumps({**r, 'version':497}, indent=2)+'\n')
+        assert r['version'] == 497
+        release.write_text(json.dumps({**r, 'version':498}, indent=2)+'\n')
     else:
         p = root/native_js
         p.write_text(replace(p.read_text(), old, new))
@@ -46,6 +52,20 @@ def change(root, is_web):
     s = f.read_text()
     assert source not in s and sha(root/source) == source_digest
     assert s.count(report_js) == 1 and (root/report_js).is_file()
+    assert sha(root/settlement) == settlement_hash
+    for name in (settlement,report_js):
+        assert s.count(f'src="{name}?v={sha(root/name)[:12]}"') == 1, name
+    assert 'fiveOResult' in (root/report_js).read_text()
+    # Keep 497 FIVE-O artwork, game, observer and both lobby entry points intact.
+    five_style = old_html.index('<style id="pt-five-o">')
+    five_code = old_html.index('// Integrated into the same React tree and account session as WORLD')
+    assert old_html[five_style:old_html.index('</style>',five_style)+8] in s
+    assert old_html[five_code:old_html.index('function WorldCardRoom491(',five_code)] in s
+    for entry in ["['OFC','Chinese Poker'],['FIVEO','FIVE-O'],['DURAK','Durak']",
+                  "tab === 'fiveo' && React.createElement(FiveLobby", "h(FiveLobby,{key:'world-'+uid",
+                  'function FiveMonitor(', "fx('fiveOAdmin'", "fx('fiveO'", 'window.ptFiveBack']:
+        assert entry in s, entry
+    assert not any(k in s for k in ('PTFivePreview','Practice CPU','demo.js"></script>','rules.js"></script>'))
     # Protect both 496 interactions, which are injected adjacent to the card-room function.
     resume = old_html[old_html.index('function SeatReturnCard('):old_html.index('function WorldPlay(')]
     fast = old_html[old_html.index('<style id="pt-fast-tap">'):old_html.index('</script>',old_html.index('id="pt-fast-tap-input"'))]
@@ -55,7 +75,8 @@ def change(root, is_web):
         assert marker in s, marker
     print('Package verified:', 'web' if is_web else 'Android', sha(f), sha(root/report_js))
 
-guards = ['index.html','assets/release.json','sw.js',manifest,'radiance485.css',
+guards = ['index.html','assets/release.json','sw.js',manifest,'radiance485.css',settlement,
+          'backoffice.html','he.html','update.html',
           'assets/js/clubculation-480.js','assets/design/poker-deck-ivory.webp',
           'casino/index.html','casino/world483.html','casino/table.html']
 guards += ['assets/world490-'+k+'.png' for k in ('daily','spin','scratch')]
@@ -113,4 +134,4 @@ assert total < 990_000_000, 'Pages site exceeds safe size'
 checks = {k:sha(web/k) for k in guards+[path,report_js]}
 assert {k for k in guards if before[k] != checks[k]} == {'index.html',manifest,'assets/release.json'}
 Path('report.json').write_text(json.dumps(dict(before=before,checks=checks,manifest=m)))
-print('Verified card rooms 497 + Android OTA',new,'size',size,'sha256',checksum)
+print('Verified card rooms 498 + Android OTA',new,'size',size,'sha256',checksum)

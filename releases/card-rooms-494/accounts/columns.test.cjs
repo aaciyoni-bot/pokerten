@@ -1,6 +1,7 @@
 // Offline tests against the actual patched workbook + summary, with authorized report fixtures only.
 const assert=require('node:assert/strict'), fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(process.argv[2],'utf8');
+assert(source.startsWith('/* FIVE-O settlement breakdown v1 */'));
 const sandbox={window:{TextEncoder,Blob},React:{},Blob,TextEncoder};
 vm.runInNewContext(source.replace('global.PokerClubculation = {','global.qa={summaryModel,officeSheets,casinoBooks}; global.PokerClubculation = {'),sandbox);
 const {ClubculationWorkbook:{buildReport,cardNet,cardHistory},qa:{summaryModel,officeSheets,casinoBooks},PokerSettlementExcel}=sandbox.window;
@@ -52,8 +53,20 @@ const get=(book,title,name,key)=>{
  assert.equal(staff.sheets.find(s=>s.name==='Players').columns.some(c=>c.key==='ofcNet'),true);
  assert.equal(JSON.stringify(data),orig);
  const binary=await PokerSettlementExcel.createFile(data,opts).blob.arrayBuffer();
- for(const h of ['Chinese Poker','Durak'])assert(Buffer.from(binary).includes(Buffer.from(h)));
+ for(const h of ['Chinese Poker','Durak','FIVE-O'])assert(Buffer.from(binary).includes(Buffer.from(h)));
  assert.equal(cardNet({rows:[row('ofc',10)],totals:{result:9}},false).ofcNet,null);
+
+ // A mixed journal must show each result once. The signed sum already includes all games.
+ const mixed=pair('P','A',[row('fiveo',-885),row('ofc',705),row('durak',-305),row('poker',390),row('holdem',95,'tournament')],28);
+ mixed.totals.fiveOResult=-885;
+ const mixedData={...data,funds:[],details:[mixed]};
+ const split=buildReport(mixedData,opts);
+ for(const [tab,id] of [['Players','P'],['Players',null],['Agents','A'],['Team A','P'],['Team A',null]]){
+  const values=['pokerResult','fiveOResult','ofcNet','durakNet','result','rake'].map(k=>get(split,tab,id,k));
+  assert.deepEqual(values,[4.85,-8.85,7.05,-3.05,0,.28]);
+ }
+ const profile=summaryModel(mixedData,'staff','A',null).rows.find(p=>p.id==='P');
+ assert.deepEqual([profile.fiveOResult,profile.ofcNet,profile.durakNet,profile.result],[-885,705,-305,0]);
 
  const legacy={role:'agent',legacy:true,dateRange:{fromAt:start,toAt:end},cycle:{id:'range',startAt:start,endAt:end,status:'range'},
  legacyReport:{asOf:end-2,players:[{uid:'P',agentUid:'A',name:'P',result:150,rake:10},{uid:'N',agentUid:'A',name:'N',result:0,rake:0}],agents:[{uid:'A',name:'Team A'}]}};
@@ -68,9 +81,15 @@ const get=(book,title,name,key)=>{
  assert.equal(get(r,'Players','P','ofcNet'),3.75);assert.equal(get(r,'Players','P','durakNet'),-2.25);
  assert.equal(get(r,'Players','P','result'),1.50);assert.equal(get(r,'Players',null,'result'),1.50);
  assert.equal(get(r,'Players',null,'ofcNet'),3.75);assert.equal(get(r,'Players',null,'durakNet'),-2.25);
+ const oldMixed={...legacy,legacyReport:{...legacy.legacyReport,players:[{...legacy.legacyReport.players[0],result:550,fiveOResult:385}]}};
+ const period=await cardHistory(oldMixed,opts.clubId,async()=>({records:[a,rec('d','durak',-2.25),rec('f','fiveo',3.85)],hasMore:false}),()=>true);
+ const oldSplit=buildReport(period,opts);
+ assert.deepEqual(['pokerResult','fiveOResult','ofcNet','durakNet','result'].map(k=>get(oldSplit,'Players','P',k)),[.15,3.85,3.75,-2.25,5.50]);
+ const noHistory=buildReport(oldMixed,opts);
+ assert.deepEqual(['pokerResult','fiveOResult','ofcNet','durakNet','result'].map(k=>get(noHistory,'Players','P',k)),[1.65,3.85,null,null,5.50]);
  assert.equal(cardNet(legacy.legacyReport.players[0],true).ofcNet,null);
  assert.equal(await cardHistory(legacy,opts.clubId,read,()=>false),null);
  await assert.rejects(cardHistory(legacy,opts.clubId,async()=>({records:[],hasMore:true,nextCursor:'t'}),()=>true),/Incomplete/);
  await assert.rejects(cardHistory(legacy,opts.clubId,async()=>({records:[rec('o','ofc',NaN)],hasMore:false}),()=>true),/Invalid card/);
- console.log('Passed card columns: player, agent, cycle, period, offsets, casino, unchanged totals, Excel and incomplete histories');
+ console.log('Passed card columns: player, agent, cycle, period, offsets, FIVE-O, casino, unchanged totals, Excel and incomplete histories');
 })().catch(e=>{console.error(e);process.exitCode=1});

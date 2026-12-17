@@ -3,12 +3,12 @@ function PrivateDiscards495({cards}) {
  const h=React.createElement;
  if(!Array.isArray(cards))return null;
  return h('aside',{className:'pt495-disc','aria-label':'My discards','aria-live':'polite'},
-   h('span',null,'MY DISCARDS'),
+   h('span',null,'DISCARDS'),
    h('div',{className:'pt495-history'},...Array.from({length:Math.max(cards.length,4)},(_,i)=>{
     const c=cards[i];
     if(!c||c.hidden)return h('i',{key:i,'aria-hidden':true});
     const rank=pt495Rank(c),suit=pt495Suit(c);
-    return h('b',{key:c.id||i,'aria-label':c.v===0?'Joker':rank+' '+suit,'data-suit':suit},
+    return h('b',{key:c.id||i,'aria-label':c.v===0?'Joker':rank+' '+suit,'data-suit':suit,'data-ten':rank==='10'},
      c.v===0?'Jkr':rank,c.v!==0&&h('em',null,suit));
    })));
 }

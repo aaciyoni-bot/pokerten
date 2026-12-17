@@ -89,13 +89,18 @@ function mockClub(game,watching){
      assert.deepEqual(await p.evaluate(()=>window.qaPrivateReads),[]);
     }else{
      assert.equal(await p.locator('.ofc-opponent').count(),2);
+     const ok=await p.locator('.pt495-controls button').first().boundingBox();
+     const playfield=await p.locator('.ofc-playfield').boundingBox();
+     console.log('Confirm',ok,playfield);
+     assert.ok(ok.y+ok.height<=playfield.y+playfield.height+1,'Confirm clipped');
+     assert.ok((await p.locator('.ofc-playfield').textContent()).includes('/52)'));
      assert.equal(await box.count(),1);assert.equal(await box.isVisible(),true);
      assert.equal(await p.locator('.ofc-opponent .pt495-disc').count(),0);
      assert.deepEqual(await box.locator('b').evaluateAll(nodes=>nodes.map(x=>x.textContent)),['2♠','5♦','J♠']);
      assert.deepEqual(await p.evaluate(()=>window.qaPrivateReads),['preview']);
      const bounds=await box.boundingBox();
      console.log(name,'discard region',bounds);
-     assert.ok(bounds.width>0&&bounds.x>=-1&&bounds.x+bounds.width<=width+1&&bounds.y>=0&&bounds.y+bounds.height<=height+1);
+     assert.ok(Math.abs(bounds.width-bounds.height)<2);assert.ok(bounds.width>0&&bounds.x>=-1&&bounds.x+bounds.width<=width+1&&bounds.y>=0&&bounds.y+bounds.height<=height+1);
      await p.evaluate(()=>window.qaNextHand());
      await p.waitForFunction(()=>document.querySelector('.pt495-disc')&&!document.querySelector('.pt495-disc b'));
     }

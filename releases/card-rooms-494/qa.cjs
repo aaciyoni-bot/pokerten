@@ -38,6 +38,8 @@ const {chromium}=require('playwright-core'),fs=require('fs'),path=require('path'
     await p.evaluate(g=>window.showHand495(g),game);
     await p.waitForFunction(g=>g==='OFC'?document.querySelectorAll('.pt495-disc b').length===3:document.querySelectorAll('.pt495-inhand').length===6,game);
     await p.waitForTimeout(850);
+    await p.evaluate(async()=>{const image=new Image();image.src='assets/design/poker-deck-ivory.webp';await image.decode();if(image.naturalWidth===0)throw Error('Missing poker sheet')});
+    assert.equal(await p.locator('.w491-card:disabled').first().evaluate(el=>getComputedStyle(el).opacity),'1');
     await p.screenshot({path:'out/'+game+'-'+width+'.png'});
     assert.ok(await p.locator('[data-printed-face]').first().evaluate(el=>getComputedStyle(el,'::after').backgroundImage.includes('poker-deck-ivory')));
     if(game==='OFC'){
@@ -45,7 +47,7 @@ const {chromium}=require('playwright-core'),fs=require('fs'),path=require('path'
       assert.equal(await box.count(),1);
       assert.deepEqual(await box.locator('b').allTextContents(),['2♠','5♦','J♠']);
       const bounds=await box.boundingBox();
-      assert.ok(bounds.x>0&&bounds.x+bounds.width<=width+1&&bounds.y>0&&bounds.y+bounds.height<=height);
+      assert.ok(Math.abs(bounds.width-bounds.height)<2);assert.ok(bounds.x>0&&bounds.x+bounds.width<=width+1&&bounds.y>0&&bounds.y+bounds.height<=height);
       await p.evaluate(()=>window.showHand495('OFC',true));
       await p.locator('.pt495-rainbow').waitFor();
       await p.waitForTimeout(430);

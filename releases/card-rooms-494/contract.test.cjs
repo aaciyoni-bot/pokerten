@@ -25,3 +25,21 @@ all(r,n=>n.props['aria-label']==='Place in bottom'&&!n.props.disabled)[0].props.
 let confirm=all(r,n=>n.type==='button'&&n.children.includes('CONFIRM 2/2'))[0];assert.equal(confirm.props.disabled,false);confirm.props.onClick();
 assert.equal(calls.at(-1).args.placements.c1,'top');assert.equal(calls.at(-1).args.placements.c2,'bot');
 console.log('Ready idempotency, Durak play, OFC placement/confirm passed');
+// A staged click must never be shown as a completed discard. Only a private
+// response can fill this panel, and it has no action or focusable element.
+let dropped=[card('x',2,'♦'),card('y',8,'♥'),card('z',10,'♣'),card('j',0,'🃏')];
+t={...t,myDiscards:dropped};r=render();
+const panel=all(r,n=>n.type===context.PrivateDiscards495);
+assert.equal(panel.length,1);
+let box=context.PrivateDiscards495(panel[0].props);
+assert.equal(all(box,n=>n.type==='b').length,4);
+assert.equal(all(box,n=>n.props.onClick||n.type==='button').length,0);
+assert.equal(all(context.PrivateDiscards495({cards:[]}),n=>n.type==='b').length,0);
+assert.equal(context.PrivateDiscards495({cards:undefined}),null);
+for(const [ranks,yes] of [[[12,12,4],true],[[13,13,3],true],[[14,14,10],true],[[2,2,2],true],[[11,11,9],false],[[12,13,14],false]]){
+ const top=ranks.map((v,i)=>card(i,v));
+ assert.equal(context.qualifies495({foul:false},{top}),yes);
+ assert.equal(context.qualifies495({foul:true},{top}),false);
+}
+assert.equal(context.qualifies495({foul:false,resolved:{x:{v:12}}},{top:[card('x',0),card('y',12),card('z',5)]}),true);
+console.log('Persistent owner-only discard panel and showdown-only TOP eligibility passed');

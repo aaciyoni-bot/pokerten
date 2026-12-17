@@ -70,4 +70,9 @@ def patch(s):
         if(occupied.some(x=>x.v===c.v&&x.suit===c.suit)||cur.some((x,i)=>slots[i][0]===row&&x===c))continue;
         cur.push(c);""")
     change("        marginLeft: ci > 0 ? '-10px' : 0,", "        '--tilt':((ci-((me.cards||[]).length-1)/2)*3.5)+'deg', marginLeft: ci > 0 ? '-10px' : 0,")
+    change('seenSet.set.size + seenSet.jokers, "/54) "', "seenSet.set.size + seenSet.jokers, setts.variant==='classic'?'/52) ':'/54) '")
+    change('  }))), React.createElement("div", {\n    className: "flex items-center gap-1.5 justify-center pt-0.5"', """  }))), setts.variant!=='classic' && React.createElement("div", {
+    className: "flex items-center gap-1.5 justify-center pt-0.5" """.rstrip())
+    change('    className: "flex justify-center items-center gap-2"\n    }, React.createElement("button", {\n      onClick: () => doConfirm', '    className: "pt495-controls"\n    }, React.createElement("button", {\n      onClick: () => doConfirm')
+    change('    }, "Unplaced card will be discarded"', '    }, "Discard 1"')
     return s

@@ -27,3 +27,19 @@ jobs:
           jq -e '.status == "success" and (.result|type=="array")' functions.json >/dev/null
           jq -r '.result[] | select(.id|IN("pkWorld","pkCardGame","pkCardTableCreate","pkCardPeek","pkSettlement","pkCardTick","pkCardScheduler")) | [.id,.state,.platform,.runtime] | @tsv' functions.json
           jq -e '(.result|map(.id)) as $deployed | ["pkWorld","pkCardPeek","pkCardGame","pkCardTableCreate"] - $deployed | length==0' functions.json >/dev/null
+
+          # Compare local package fingerprints with Firebase's deployment label.
+          # This step has no source request and prints no environment or credential data.
+          node <<'JS'
+          const known = {"491": "6087d950908b86f3764d1071a72fd3c61eb1c86e", "494": "72432c374621e68d44bd843c84136a0f0d43e049", "495": "11807e5de26040fc1eab2a3403bb27eb8ee3b686", "495b": "ed5eaf3e9d81b1bc80805f4049c234644811d0f5", "497": "696ebf86afc03c183412487b3e970c7b6c71219e"};
+          const crypto = require('node:crypto');
+          const sha = s => crypto.createHash('sha1').update(s).digest('hex');
+          const fn = require('./functions.json').result.find(f=>f.id==='pkWorld');
+          const fb = fn.environmentVariables?.FIREBASE_CONFIG;
+          const env = sha(JSON.stringify({FIREBASE_CONFIG:fb,GCLOUD_PROJECT:'pokerten'}));
+          const versions = Object.fromEntries((fn.secretEnvironmentVariables||[]).map(v=>[v.secret,v.version||""]));
+          const secrets = sha(JSON.stringify(versions));
+          const match = Object.keys(known).find(key=>sha(known[key]+env+secrets)===fn.hash);
+          console.log('WORLD deployment fingerprint:',match||'unverified');
+          console.log('WORLD moderator binding declared:',Object.hasOwn(versions,'POKERTEN_GOD_ACCOUNTS'));
+          JS

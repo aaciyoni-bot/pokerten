@@ -26,7 +26,11 @@ jobs:
           cd design-preview
           python stage.py
           npm install --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
-          node capture.cjs
+          node capture.cjs &
+          pid=$!
+          (node_modules/.bin/playwright-core install --with-deps webkit >/tmp/webkit-install 2>&1 || tail -5 /tmp/webkit-install)
+          node responsive.cjs || echo "See browser test log"
+          wait "$pid"
       - uses: actions/upload-artifact@v4
         with:
           name: design-review

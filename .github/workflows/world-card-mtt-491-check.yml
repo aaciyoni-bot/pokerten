@@ -1,0 +1,62 @@
+name: WORLD 491 staging checks (no publish)
+on:
+  push:
+    branches: [feature/world-card-mtt-491]
+    paths: ['releases/world-card-mtt-491/**','.github/workflows/world-card-mtt-491-check.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/world-card-mtt-491
+            releases/radiance-485
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify production baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17105971959" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50034024798 and .workflow_run.head_sha == "646de08e45b0779149d6e3e10804a3f6de52c044" and .digest == "sha256:db4b62442ed242f9fcb7a8a7122c5bf3f32626b2abb3c5781f61c035da226d93"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50034024798
+          artifact-ids: 17105971959
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Test web and Android against simulated WORLD multiplayer contract
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/native/qa" "$RUNNER_TEMP/native/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cp releases/radiance-485/{fixture.py,mock.js,review.js,verify.cjs} releases/world-card-mtt-491/* "$RUNNER_TEMP/native/qa/"
+          cd "$RUNNER_TEMP/native/qa"
+          manifest="$RUNNER_TEMP/site/mobile-updates/android-13/latest.json"
+          jq -e '.version=="0.478.29"' "$manifest"
+          archive="$RUNNER_TEMP/site/mobile-updates/android-13/$(jq -r .url "$manifest"|sed 's|.*/||')"
+          unzip -q "$archive" -d ../site
+          cat mock-extra.js >> mock.js
+          cp fixture.py webfixture.py
+          sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
+          python3 patch.py ../site/index.html
+          node verify.cjs ../site
+          python3 fixture.py
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          node qa.cjs
+          rm -rf ../site
+          ln -s "$RUNNER_TEMP/site" ../site
+          python3 patch.py ../site/index.html
+          node verify.cjs ../site
+          python3 webfixture.py
+          node qa.cjs

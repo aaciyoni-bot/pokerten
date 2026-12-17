@@ -14,3 +14,11 @@ for pat in ['*logo*','*reward*','*gift*','*scratch*','*wheel*','*world*','*lobby
  print('IMG',pat,' '.join(str(x.relative_to(p)) for x in p.rglob(pat) if x.suffix in ['.png','.webp','.jpg','.svg'])[:900])
 print('FUN',' '.join(re.findall(r'^function (\w+)',s,re.M))[:5200])
 Path('out/map.txt').write_text('\n'.join(find(s)))
+import shutil,zipfile
+for f in p.rglob('*'):
+ if f.is_file() and not str(f.relative_to(p)).startswith('mobile-updates/'):
+  dest=Path('out')/f.relative_to(p)
+  if f.suffix in ('.html','.js','.css') or (f.suffix in ('.webp','.jpg','.png','.svg') and re.search('world|design|brand|casino/|clubs|profile|club-art',str(f)) and f.stat().st_size<520000):
+   dest.parent.mkdir(exist_ok=True,parents=True)
+   shutil.copyfile(f,dest)
+Path('out/files.txt').write_text('\n'.join(str(f.relative_to(p)) for f in p.rglob('*') if f.suffix in ['.webp','.jpg','.png','.svg']))

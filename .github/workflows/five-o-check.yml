@@ -39,14 +39,43 @@ jobs:
           cd "$RUNNER_TEMP/site"
           grep -q 'name="app-version" content="493"' index.html
           grep -q 'function WorldCardRoom491(' index.html
-          cp index.html "$RUNNER_TEMP/web493.html"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: lobby-assets
-          path: |
-            ${{ runner.temp }}/site/genre.webp
-            ${{ runner.temp }}/site/assets/world*
-            ${{ runner.temp }}/site/assets/avatars/
-            ${{ runner.temp }}/site/assets/brand/
-          retention-days: 1
-          if-no-files-found: error
+          node-version: '22'
+      - name: Verify both assembled clients, full hands, rematches and offline review
+        run: |
+          set -euo pipefail
+          cp -a releases/five-o "$RUNNER_TEMP/qa"
+          cp releases/radiance-485/{mock.js,review.js} "$RUNNER_TEMP/qa/"
+          cd "$RUNNER_TEMP"
+          mkdir -p out native
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,json,zipfile,shutil
+          root=Path('site/mobile-updates/android-13')
+          m=json.loads((root/'latest.json').read_text())
+          assert m['version']=='0.478.32'
+          z=root/Path(m['url']).name
+          assert hashlib.sha256(z.read_bytes()).hexdigest()==m['checksum']
+          with zipfile.ZipFile(z) as fp:
+            assert all(not k.startswith('/') and '..' not in Path(k).parts for k in fp.namelist())
+            fp.extractall('native')
+          shutil.copytree('native/vendor','site/vendor',dirs_exist_ok=True)
+          PY
+          for client in native site; do
+            python3 qa/patch.py "$client/index.html" "$client/index.html"
+            python3 qa/fixture.py "$client" qa
+          done
+          node --check qa/table.js
+          node --check qa/lobby.js
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          cp qa/pack_preview.py .
+          python3 pack_preview.py
+          node qa/qa.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-five-o-layout
+          path: ${{ runner.temp }}/out/*.png
+          retention-days: 3
+          if-no-files-found: ignore

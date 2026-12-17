@@ -1,0 +1,195 @@
+name: POKERTEN card rooms 497 and Android OTA 0.478.34
+on:
+  push:
+    branches: [main, codex/card-rooms-497]
+    paths:
+      - '.github/workflows/card-rooms-497.yml'
+      - 'releases/card-rooms-494/**'
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/card-rooms-494
+            releases/world-card-mtt-491
+            releases/fast-tap
+            releases/world-scratch-492
+            releases/radiance-485
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful production run and exact Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17135098996" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50097387643 and
+                   .workflow_run.head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1" and
+                   .digest == "sha256:01127b9aa87590c089cfeb565b91a6c998de9b920b50df6328a6f2f7fb30cadb"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50097387643" |
+            jq -e '.conclusion == "success" and .head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50097387643
+          artifact-ids: 17135098996
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build from 496, then exercise both exact clients without Firebase connections
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/native/qa"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cp -R releases/card-rooms-494/. "$RUNNER_TEMP/native/qa/"
+          cp releases/radiance-485/{fixture.py,mock.js,review.js,verify.cjs} releases/world-card-mtt-491/mock-extra.js \
+             releases/fast-tap/{fast_tap.py,fast-tap.html,offline.py,qa-fast.cjs,qa-return.cjs} \
+             releases/world-scratch-492/mock-scratch.js "$RUNNER_TEMP/native/qa/"
+          cd "$RUNNER_TEMP/native/qa"
+          node --check cards.js
+          node contract.test.cjs
+          python3 -B build497.py
+          node --check ../site/assets/js/native-update.js
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+          # Capture the candidate first. QA HTML, mock scripts and screenshots never ship.
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          cp fixture.py webfixture.py
+          sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          mv mock.js mock-base.js
+          qa() {
+            mkdir out
+            node verify.cjs ../site
+            node --check ../site/assets/js/clubculation-497.js
+            node accounts/columns.test.cjs ../site/assets/js/clubculation-497.js
+            cat mock-base.js mock-scratch.js > mock.js
+            python3 -B "$1"
+            python3 -B offline.py
+            node qa-return.cjs
+            node qa-fast.cjs
+            cat mock-base.js mock-extra.js scenario.js > mock.js
+            python3 -B "$1"
+            python3 -B offline.py
+            grep -q 'id="pt-fast-tap-input"' ../site/review.html
+            node qa.cjs & world=$!
+            node clubqa.cjs & club=$!
+            wait "$world"
+            wait "$club"
+            node gestureqa.cjs
+            node oversightqa.cjs
+          }
+          qa fixture.py
+          mv out android-out
+          mv ../site ../android
+          ln -s "$RUNNER_TEMP/site" ../site
+          qa webfixture.py
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref != 'refs/heads/main'
+        with:
+          name: card-rooms-497-review
+          path: ${{ runner.temp }}/native/qa/*out/*.png
+          if-no-files-found: ignore
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do check "$path" "$digest"; done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish web 497 and Android OTA 0.478.34
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+      - name: Diagnose Pages sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq '{status, error}'
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Verify Android manifest, bundle and web 497
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded &&
+                 echo "$digest  downloaded" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending
+            sleep 10
+          done
+          test -f verified
+
+
+
+

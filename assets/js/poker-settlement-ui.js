@@ -92,6 +92,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     used.add(name.toLowerCase());
     return name;
   }
+
   // Use only agent accounts present in the authorized report. An agent's own
   // play belongs to that agent, even if the membership has a different agent.
   // This is a report grouping rule only; no stored transaction is modified.

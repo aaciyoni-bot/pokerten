@@ -40,9 +40,8 @@ jobs:
           python3 releases/report-attribution-audit/extract.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/report-audit"
           npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
           echo 'Checking regenerated source workbook and existing export format'
-          node scripts/build-settlement-ui.cjs
-          node scripts/build-clubculation.cjs
-          git diff -- assets/js/poker-settlement-ui.js assets/js/clubculation.js
+          node scripts/build-settlement-ui.cjs --check
+          node scripts/build-clubculation.cjs --check
           result=0
           node --test tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs || result=1
           node tests/ui/settlement-export.test.cjs || result=1

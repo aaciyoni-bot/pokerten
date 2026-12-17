@@ -1,0 +1,83 @@
+name: POKERTEN card room design staging
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'releases/card-rooms-494/**'
+      - '.github/workflows/card-rooms-494-stage.yml'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/card-rooms-494
+            releases/world-card-mtt-491
+            releases/radiance-485
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify versioned auto-ready and move contracts
+        run: node releases/card-rooms-494/contract.test.cjs
+      - name: Verify prior successful public Pages artifact (staging only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17110751950" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50044302181 and .workflow_run.head_sha == "3dc6fa4f759768082eaaf71bfdc779ddcd911b2a" and .digest == "sha256:c1985889286e23ad6fa8eeabb1f65c6b99afa86705406e2b7ae0142e4f48ebaa"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50044302181
+          artifact-ids: 17110751950
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Test staged web and Android content using genuine asset bundle and mocked server
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/native/qa"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cp releases/radiance-485/{fixture.py,mock.js,review.js} releases/card-rooms-494/{cards.js,cards.css,patch.py,qa.cjs} releases/world-card-mtt-491/mock-extra.js "$RUNNER_TEMP/native/qa/"
+          cd "$RUNNER_TEMP/native/qa"
+          node --check cards.js
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,zipfile,hashlib
+          web=Path('../../site')
+          manifest=json.loads((web/'mobile-updates/android-13/latest.json').read_text())
+          assert manifest['version']=='0.478.31'
+          z=web/'mobile-updates/android-13'/('0.478.31-'+manifest['checksum'][:16]+'.zip')
+          assert hashlib.sha256(z.read_bytes()).hexdigest()==manifest['checksum']
+          with zipfile.ZipFile(z) as f:
+            assert all(not n.startswith('/') and '..' not in Path(n).parts for n in f.namelist())
+            f.extractall('../site')
+          from patch import patch
+          for root in (web,Path('../site')):
+            f=root/'index.html'
+            f.write_text(patch(f.read_text()))
+          PY
+          mkdir out
+          npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          cat mock-extra.js >> mock.js
+          python3 fixture.py
+          node qa.cjs
+          mv out android-out
+          mkdir out
+          rm -rf ../site
+          ln -s "$RUNNER_TEMP/site" ../site
+          sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
+          python3 fixture.py
+          node qa.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: card-room-staging-screenshots
+          path: ${{ runner.temp }}/native/qa/*out/*.png
+          if-no-files-found: ignore

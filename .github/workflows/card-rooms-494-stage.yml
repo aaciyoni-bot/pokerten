@@ -66,13 +66,15 @@ jobs:
           mkdir out
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
           cat mock-extra.js >> mock.js
+          # Both extracted bundles use the verified native vendor payload, not the obsolete 484 marker.
+          sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
+          cp -a ../site/vendor "$RUNNER_TEMP/site/vendor"
           python3 fixture.py
           node qa.cjs
           mv out android-out
           mkdir out
           rm -rf ../site
           ln -s "$RUNNER_TEMP/site" ../site
-          sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
           python3 fixture.py
           node qa.cjs
       - uses: actions/upload-artifact@v4

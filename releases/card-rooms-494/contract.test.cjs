@@ -43,3 +43,30 @@ for(const [ranks,yes] of [[[12,12,4],true],[[13,13,3],true],[[14,14,10],true],[[
 }
 assert.equal(context.qualifies495({foul:false,resolved:{x:{v:12}}},{top:[card('x',0),card('y',12),card('z',5)]}),true);
 console.log('Persistent owner-only discard panel and showdown-only TOP eligibility passed');
+// The legacy view uses UUID versions. A version change alone is not a receipt.
+const pile=context.confirmedPile497;
+const legacy={game:'OFC',street:1,phase:'card',turn:true,version:'v1',need:2,pending:dropped.slice(0,3)};
+const oldBoard={...p,bot:Array.from({length:5},(_,i)=>card('b'+i))};
+const newBoard={...oldBoard,mid:[dropped[0],dropped[2]]};
+const draw1=pile(null,legacy,oldBoard,'a','seat');
+const ack={...legacy,version:'v2',turn:false,need:0,pending:[]};
+const check=(prev,tab,me=newBoard,uid='a',seat='seat')=>pile(prev,tab,me,uid,seat)?.pile.map(c=>c.id).join();
+assert.equal(check(draw1,legacy),'');
+assert.equal(check(draw1,ack,oldBoard),'');
+assert.equal(check(draw1,ack,{...oldBoard,mid:[dropped[0],card('foreign')]}),'');
+assert.equal(check(draw1,ack),'y');
+const received=pile(draw1,ack,newBoard,'a','seat');
+assert.equal(check(received,ack),'y');
+assert.equal(check(received,{...ack,myDiscards:[]}), '');
+assert.equal(check(received,ack,newBoard,'b'),'');
+assert.equal(check(received,ack,newBoard,'a','next'),'');
+assert.equal(check(received,{...ack,handId:'next'}),'');
+assert.equal(check(received,{...ack,street:0},p),'');
+assert.equal(check(received,ack,{...newBoard,waiting:true}),undefined);
+const show={...ack,phase:'idle',results:{rows:[{id:'me'}]}};
+assert.equal(check(received,show),'y');
+assert.equal(check(pile(received,show,newBoard,'a','seat'),legacy),'');
+const fantasy=Array.from({length:16},(_,i)=>card('f'+i));
+const first=pile(null,{...legacy,street:0,need:13,pending:fantasy},p,'a','seat');
+assert.equal(check(first,show,{...p,top:fantasy.slice(0,3),mid:fantasy.slice(3,8),bot:fantasy.slice(8,13)}),'f13,f14,f15');
+console.log('Private legacy discards require the confirmed board and reset at hand and identity boundaries');

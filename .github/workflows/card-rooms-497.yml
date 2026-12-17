@@ -29,6 +29,8 @@ jobs:
             releases/fast-tap
             releases/world-scratch-492
             releases/radiance-485
+            tests/report-agent-attribution.test.cjs
+            tests/ui
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -63,6 +65,7 @@ jobs:
           cd "$RUNNER_TEMP/native/qa"
           node --check cards.js
           node contract.test.cjs
+          node release-control.test.cjs
           python3 -B build497.py
           node --check ../site/assets/js/native-update.js
           echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
@@ -71,12 +74,14 @@ jobs:
           cp fixture.py webfixture.py
           sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
+          npm ci --prefix "$GITHUB_WORKSPACE/tests/ui" --ignore-scripts --no-audit --no-fund
           mv mock.js mock-base.js
           qa() {
             mkdir out
             node verify.cjs ../site
             node --check ../site/assets/js/clubculation-497.js
             node accounts/columns.test.cjs ../site/assets/js/clubculation-497.js
+            REPORT_CLIENT="$RUNNER_TEMP/native/site/assets/js/clubculation-497.js" node --test "$GITHUB_WORKSPACE/tests/report-agent-attribution.test.cjs"
             cat mock-base.js mock-scratch.js > mock.js
             python3 -B "$1"
             python3 -B offline.py

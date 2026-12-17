@@ -134,6 +134,34 @@ function CardOversight497({uid,seatId,t}){
     return lines;
    }),strip('Stock · '+view.deck.length,view.deck,'stock')));
 }
+// Older WORLD servers omit the pile. Remember only the current seat's private
+// draw, and wait for the server to return the exact new set of placed cards.
+// This data is never persisted or inferred from opponents or the client draft.
+function confirmedPile497(previous,t,me,uid,seatId){
+ if(!me?.me||me.waiting||!seatId||t.game!=='OFC'||!t.version||
+    (t.phase!=='card'&&!t.results?.rows?.length))return null;
+ const owner=JSON.stringify([uid,seatId,me.id,t.handId,t.pool]);
+ const board=['top','mid','bot'].flatMap(row=>me[row]||[]);
+ const hasIds=cards=>cards.every(c=>c&&!c.hidden&&c.id!=null)&&new Set(cards.map(c=>c.id)).size===cards.length;
+ if(!hasIds(board))return null;
+ const ids=new Set(board.map(c=>c.id));
+ const street=t.street||0,review=t.phase==='idle';
+ const compatible=previous&&previous.owner===owner&&!(previous.review&&!review)&&
+    previous.street<=street&&previous.board.every(id=>ids.has(id));
+ let pile=compatible?previous.pile:[];
+ if(Array.isArray(t.myDiscards))pile=t.myDiscards.filter(c=>c&&!c.hidden);
+ else if(compatible&&previous.version!==t.version&&previous.draw.length){
+  const {draw,need}=previous;
+  if(ids.size===previous.board.length+need&&draw.filter(c=>ids.has(c.id)).length===need){
+   const removed=draw.filter(c=>!ids.has(c.id));
+   if(pile.length+removed.length<=4&&!removed.some(c=>pile.some(x=>x.id===c.id)))pile=pile.concat(removed);
+  }
+ }
+ const hand=t.pending||[],need=t.need;
+ const remember=t.turn&&!review&&((need===2&&hand.length===3)||(need===13&&hand.length>=14&&hand.length<=16))&&
+    hasIds(hand)&&hand.every(c=>!ids.has(c.id));
+ return {owner,pile,need,draw:remember?hand:[],version:t.version,street,board:[...ids],review};
+}
 function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
  const h=React.createElement,[selected,choose]=React.useState(null),[placements,setPlaces]=React.useState({});
  const readyAttempt=React.useRef(null);
@@ -153,7 +181,10 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
   return()=>{clearTimeout(timer);};
  },[seatId,t.version,idle,me?.ready,!!me,!!t.ready,busy]);
  React.useEffect(()=>{choose(null);setPlaces({})},[seatId,t.handId,t.version]);
- const drawn=t.myDiscards;
+ const priorPile=React.useRef(null);
+ const snapshot=confirmedPile497(priorPile.current,t,me,uid,seatId);
+ React.useEffect(()=>{priorPile.current=snapshot},[snapshot]);
+ const drawn=snapshot?.pile||[];
  useDeal495(idle?null:t.handId||seatId,(durak?t.cards||[]:t.pending||[]).map(c=>c.id));
  const byId=p=>t.results?.rows?.find(r=>r.id===p.id);
  const rows=[['top','TOP',3],['mid','MIDDLE',5],['bot','BOTTOM',5]];

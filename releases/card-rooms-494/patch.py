@@ -83,4 +83,5 @@ def patch(s):
     import runpy
     s=runpy.run_path(str(HERE/'club-gestures.py'))['patch_club'](s)
     s=runpy.run_path(str(HERE/'club-peek.py'))['patch_peek'](s)
+    s=runpy.run_path(str(HERE/'release-control.py'))['patch_controls'](s)
     return s

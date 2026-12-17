@@ -55,7 +55,30 @@ async function verifyCarousel(page,label){
     const l=q=>p.locator(q).first();
     if(kind!=='standalone'){
      if(kind==='world')await l('[data-category=lobby]').click();
+     if([390,360,412,393].includes(width)){
+      await l('[data-category=FIVEO]').waitFor();
+      await p.evaluate(()=>{
+       const orig=window.fb.fx;
+       window.restoreFive=()=>{window.fb.fx=orig};
+       window.probes=[];
+       window.fb.fx=async function(name,...args){
+        if(name!=='fiveO')return orig.call(this,name,...args);
+        window.probes.push(args[0].action);
+        throw Error('Test server unavailable');
+       };
+      });
+     }
      await l('[data-category=FIVEO]').click();
+     if([390,360,412,393].includes(width)){
+      await l('.fo-offline button').waitFor();
+      assert.equal(await p.locator('.fo-row,.fo-buy,.fo-admin-toggle').count(),0);
+      assert.deepEqual(await p.evaluate(()=>Array.from(new Set(window.probes))),['list']);
+      await shot('unavailable');
+      await p.evaluate(()=>window.restoreFive());
+      await l('.fo-offline button').click();
+      await l('.fo-row').waitFor();
+      console.log(label,'Unavailable tables cannot be joined, confirmed recovery after a valid server response');
+     }
     }
     await l('.fo-lobby').waitFor();await p.waitForTimeout(400);
     assert.equal(await p.locator('[data-category=FIVEO][aria-pressed=true]').count(),1);

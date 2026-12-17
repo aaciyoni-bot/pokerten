@@ -95,7 +95,7 @@ jobs:
           path: ${{ runner.temp }}/report.json
           retention-days: 14
           if-no-files-found: error
-      - name: Require an explicit backend release and byte-identical tested client
+      - name: Confirm the approved client rollout and byte-identical staging result
         id: ready
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
@@ -103,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           marker=releases/five-o/release/ready.json
-          jq -e '.publish==true and (.server|test("^[0-9a-f]{40}$")) and (.staging|type=="number")' "$marker" >/dev/null
+          jq -e '.publish==true and .activation=="authenticated-list" and (.staging|type=="number")' "$marker" >/dev/null
           stage="$(jq -r '.staging' "$marker")"
           [[ "$stage" =~ ^[0-9]+$ ]]
           api="repos/$GITHUB_REPOSITORY/actions"
@@ -139,7 +139,7 @@ jobs:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
     steps:
-      - name: Reject missing backend, moved branch or concurrent live changes
+      - name: Check service state and reject a moved branch or concurrent live changes
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT: ${{ needs.prepare.outputs.report }}
@@ -163,6 +163,10 @@ jobs:
           done < guards
           for name in fiveO fiveOAdmin; do
             code=$(curl -sS --max-time 60 --retry 2 -H 'Content-Type: application/json' --data '{"data":{}}' -o result -w '%{http_code}' "https://us-central1-pokerten.cloudfunctions.net/$name")
+            if test "$code" = 404; then
+              echo "$name is not deployed. Buy-ins require a valid authenticated list."
+              continue
+            fi
             test "$code" = 401
             jq -e '.error.status=="UNAUTHENTICATED"' result >/dev/null
             echo "Verified anonymous requests rejected: $name"
@@ -208,6 +212,10 @@ jobs:
           test -f verified
           for name in fiveO fiveOAdmin; do
             code=$(curl -sS --max-time 60 --retry 2 -H 'Content-Type: application/json' --data '{"data":{}}' -o result -w '%{http_code}' "https://us-central1-pokerten.cloudfunctions.net/$name")
+            if test "$code" = 404; then
+              echo "$name is not deployed. Buy-ins require a valid authenticated list."
+              continue
+            fi
             test "$code" = 401
             jq -e '.error.status=="UNAUTHENTICATED"' result >/dev/null
           done

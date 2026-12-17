@@ -39,6 +39,7 @@ function FiveLobby({scope,uid,blocked=false,paused=false,onWallet}){
  },[visible,scope]);
  async function send(action,extra={},quiet=false){
   if(!live.current||op.current?.write||(op.current&&quiet))return;
+  if(action==='join'&&(!latest.current||blocked||latest.current.table||latest.current.balance<extra.stake))return;
   const token={write:!quiet};op.current=token;
   const t=latest.current?.table;
   const req={action,scope,...(t&&!['list','join'].includes(action)?{id:t.id,version:t.version}:{}),...extra};
@@ -49,6 +50,7 @@ function FiveLobby({scope,uid,blocked=false,paused=false,onWallet}){
    const r=await window.fb.fx('fiveO',req);
    if(!live.current||op.current!==token||window.fb.auth.currentUser?.uid!==uid)return;
    if(!Number.isFinite(r?.serverNow)||!Number.isFinite(r.balance)||r.table&&r.table.scope!==scope)throw Error('Invalid FIVE-O data');
+   if(action==='list'&&!Array.isArray(r.tables))throw Error('FIVE-O tables unavailable');
    const next={...r,tables:r.tables||latest.current?.tables||[],offset:r.serverNow-Date.now()};
    latest.current=next;update(next);tick(Date.now());
    if(!t||t.phase!==r.table?.phase||t.version!==r.table?.version||action==='list')wallet.current?.(r.balance);
@@ -62,6 +64,7 @@ function FiveLobby({scope,uid,blocked=false,paused=false,onWallet}){
    if(action==='leave'||r.unavailable)expand(null);
   }catch(e){
    if(!live.current||op.current!==token)return;
+   if(!latest.current?.table&&action==='list'){latest.current=null;update(null);expand(null)}
    const known=/failed-precondition|permission-denied|unauthenticated|invalid-argument/.test(e.code||'');
    report(known?e.message:quiet?'Reconnecting to FIVE-O…':'Unable to connect. Check your connection and retry.');
   }finally{if(op.current===token){op.current=null;if(live.current)lock(false)}}
@@ -122,13 +125,19 @@ function FiveLobby({scope,uid,blocked=false,paused=false,onWallet}){
  }
  const list=entries.slice().sort((a,b)=>Number(starred.includes(b))-Number(starred.includes(a))||Number(matching.some(t=>t.stake===b))-Number(matching.some(t=>t.stake===a)));
  const lobby=h('section',{ref:menu,className:'x-list fo-lobby'+(world?'':' fo-club'),'aria-label':'FIVE-O tables'},
-  !table&&!paused&&!busy&&h(FiveOversight,{uid,scope}),
+  !!data&&!table&&!paused&&!busy&&h(FiveOversight,{uid,scope}),
   table?h('div',{className:'fo-resume'},h('strong',null,'FIVE-O · '+fmt(table.stake)),h('button',{type:'button',onClick:enter},'Return to table')):
    h('div',{className:'fo-settings'},group('Deck','jokers',[[false,'Classic'],[true,'2 Jokers']]),
     group('Hidden cards','doubleHidden',[[false,'5th'],[true,'3rd + 5th']]),group('Match','bestOf',[[1,'Single'],[3,'Best of 3']])),
-  notice&&!visible&&h('p',{className:'fo-warn',role:'alert'},notice,h('button',{type:'button',disabled:busy,onClick:()=>send('list')},'Refresh')),
+  notice&&!visible&&data&&h('p',{className:'fo-warn',role:'alert'},notice,h('button',{type:'button',disabled:busy,onClick:()=>send('list')},'Refresh')),
   !table&&h('div',{className:'fo-title'},h('strong',null,'FIVE-O'),h('span',null,'Heads up · '+unit+' chips')),
-  !table&&list.map(pool));
+  !data&&h('div',{className:'fo-offline'},
+   h('strong',null,'Win more hands than your opponent'),
+   h('p',null,'Build five poker hands side by side. Place one card per column each round. The '+(opts.doubleHidden?'third and fifth cards stay':'fifth card stays')+' hidden until the reveal.'),
+   h('p',null,opts.bestOf===3?'First to win two deals takes the pot.':'The winner takes the full pot.'),
+   h('div',{role:'status'},h('span',null,notice?notice.startsWith('Reconnecting')||notice.startsWith('Unable to connect')?'Tables are currently unavailable.':notice:'Connecting to FIVE-O…'),
+    notice&&h('button',{type:'button',disabled:busy,onClick:()=>send('list')},'Refresh'))),
+  !!data&&!table&&list.map(pool));
  return h(React.Fragment,null,lobby,visible&&ReactDOM.createPortal(
   h('div',{className:'ww-root w13 ft-overlay'},h(FiveTable,{t:table,act:send,busy,notice,back:close,now})),document.getElementById('root')));
 }

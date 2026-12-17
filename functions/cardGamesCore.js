@@ -1,7 +1,7 @@
 'use strict';
 const crypto=require('node:crypto');
 const ofcName = v => v === 0 ? '🃏' : v === 14 ? 'A' : v === 13 ? 'K' : v === 12 ? 'Q' : v === 11 ? 'J' : String(v);
-const ofcDeck = () => {
+const ofcDeck = (includeJokers = true) => {
   const suits = ['♠', '♥', '♦', '♣'];
   let d = [],
     i = 0;
@@ -10,16 +10,9 @@ const ofcDeck = () => {
     suit,
     v
   });
-  d.push({
-    id: 'oj1',
-    suit: '🃏',
-    v: 0
-  });
-  d.push({
-    id: 'oj2',
-    suit: '🃏',
-    v: 0
-  });
+  if (includeJokers) {
+    for (const id of ['oj1','oj2']) d.push({id, suit:'🃏', v:0});
+  }
   for (let k = d.length - 1; k > 0; k--) {
     const j = crypto.randomInt(k + 1);
     [d[k], d[j]] = [d[j], d[k]];
@@ -168,7 +161,8 @@ const ofcBoard = p => {
       foul,
       roy,
       flNext,
-      assign
+      // The search reuses its stack, so keep the selected assignment by value.
+      assign:[...assign]
     };
   };
   let best = null;
@@ -179,7 +173,13 @@ const ofcBoard = p => {
         if (ofcBoardBetter(r, best)) best = r;
         return;
       }
+      // A wildcard can stand for any natural card not already in its
+      // own row. In particular, no duplicate flush cards or five of a kind.
+      const row = slots[k][0];
+      const occupied = {top,mid,bot}[row];
       for (const c of OFC_ALL52) {
+        if (occupied.some(x=>x.v===c.v && x.suit===c.suit)) continue;
+        if (cur.some((x,i)=>slots[i][0]===row && x===c)) continue;
         cur.push(c);
         rec(k + 1, cur);
         cur.pop();
@@ -198,6 +198,8 @@ const ofcBoard = p => {
     foul: best.foul,
     roy: best.roy,
     flNext: best.flNext,
+    // Cosmetic award, independent of royalties, score and Fantasyland retention.
+    rainbow: !best.foul && (best.t[0]===3 || (best.t[0]===1 && best.t[1]>=12)),
     resolved
   };
 };
@@ -263,7 +265,8 @@ function begin(t,now){
    Object.assign(p,{top:[],mid:[],bot:[],pending:[],disc:[],flC:0});
    if(p.inHand)Object.assign(p,{flC:p.flNext||0,flNext:0,left:false});
   }
-  t.deck=ofcDeck();t.turnUid=ps[0].uid;ps[0].pending=t.deck.splice(0,ps[0].flC||5);
+  // Existing tables without the new boolean keep their original two jokers.
+  t.deck=ofcDeck(t.settings.jokers!==false);t.turnUid=ps[0].uid;ps[0].pending=t.deck.splice(0,ps[0].flC||5);
  }
  return t;
 }
@@ -336,7 +339,7 @@ function ofcSettle(t,now){
  for(const p of ps){const raw=cents(pts[p.uid]*pv);if(raw<0){losses[p.uid]=Math.min(cents(p.stack),-raw);total+=losses[p.uid];}else if(raw>0)weights[p.uid]=raw;}
  const rake=Math.round(total*t.settings.rakePercent/100),wins=split(total-rake,weights),profits={};
  for(const p of ps){profits[p.uid]=((wins[p.uid]||0)-(losses[p.uid]||0))/100;p.stack=cash(p.stack+profits[p.uid]);p.flNext=boards[p.uid].flNext||0;p.pending=[];}
- t.settlement={rake:rake/100,profits,awards:{}};t.lastResults={rows:ps.map(p=>({uid:p.uid,name:p.name,pts:pts[p.uid],roy:boards[p.uid].roy,foul:boards[p.uid].foul,fl:p.flNext,money:profits[p.uid],stack:p.stack,busted:p.stack===0,isBot:!!p.isBot,hands:boards[p.uid].foul?null:{t:ofcHandName(boards[p.uid].t,true),m:ofcHandName(boards[p.uid].m),b:ofcHandName(boards[p.uid].b)}})).sort((a,b)=>b.pts-a.pts),pv,stake:t.settings.stake,rake:rake/100,endedAt:now};
+ t.settlement={rake:rake/100,profits,awards:{}};t.lastResults={rows:ps.map(p=>({uid:p.uid,name:p.name,pts:pts[p.uid],roy:boards[p.uid].roy,foul:boards[p.uid].foul,rainbow:!!boards[p.uid].rainbow,resolved:boards[p.uid].resolved||{},fl:p.flNext,money:profits[p.uid],stack:p.stack,busted:p.stack===0,isBot:!!p.isBot,hands:boards[p.uid].foul?null:{t:ofcHandName(boards[p.uid].t,true),m:ofcHandName(boards[p.uid].m),b:ofcHandName(boards[p.uid].b)}})).sort((a,b)=>b.pts-a.pts),pv,stake:t.settings.stake,rake:rake/100,endedAt:now};
  t.status='showdown';t.showdownAt=now;t.turnUid=null;
 }
 function ofcAdvance(t,now){

@@ -20,21 +20,27 @@ function results(value){
  if(Array.isArray(value.winners))result.winners=value.winners.filter(v=>typeof v==='string');
  if(Array.isArray(value.winnerAmounts))result.winnerAmounts=value.winnerAmounts.filter(Number.isFinite);
  if(Array.isArray(value.rows))result.rows=records(value.rows,r=>({
-  ...identities(fields(r,'uid name pts roy foul fl money stack busted'),['uid']),
+  ...identities(fields(r,'uid name pts roy foul fl money stack busted rainbow'),['uid']),
+  // Only resolved public board jokers are eligible. Never spread a result
+  // object or copy another private hand state into this projection.
+  ...(r.resolved?{resolved:Object.fromEntries(['oj1','oj2']
+   .filter(id=>Number.isInteger(r.resolved[id]?.v)&&r.resolved[id].v>=2&&r.resolved[id].v<=14&&['♠','♥','♦','♣'].includes(r.resolved[id].suit))
+   .map(id=>[id,fields(r.resolved[id],'v suit')]))}:{}),
   hands:r.hands?fields(r.hands,'t m b'):null
  }));
  return result;
 }
 function seat(p,type){
  const row=identities(fields(p,'uid name username photo avatarSeed seatIndex status left out inHand stack cardCount flC flNext'),['uid','avatarSeed']);
- for(const name of type==='durak'?['cards']:['top','mid','bot','pending','disc'])if(Array.isArray(p[name]))row[name]=cardList(p[name]);
+ for(const name of type==='durak'?['cards']:['top','mid','bot','pending'])if(Array.isArray(p[name]))row[name]=cardList(p[name]);
+ if(type==='ofc')row.disc=[]; // Private to the authenticated player's own document.
  return row;
 }
 // Receives a card-masked snapshot. Use a field allowlist throughout: adding
 // data to the private engine must not add it to a seat, chat, or results feed.
 function project(t){
  const v=identities(fields(t,'type clubId hostUid createdAt authorityVersion cardGameVersion status pot street seq handN turnUid turnStartedAt showdownAt discard trumpSuit roundCap attackerUid defenderUid archived tournamentId autoStartAt deckCount chatMuted'),['hostUid','turnUid','attackerUid','defenderUid']);
- v.settings=fields(t.settings,'name tableName buyIn rakePercent maxPlayers serverEngine stake deckSize variant bluffEnabled bluff');
+ v.settings=fields(t.settings,'name tableName buyIn rakePercent maxPlayers serverEngine stake deckSize variant jokers bluffEnabled bluff');
  v.players=Object.fromEntries(Object.entries(t.players||{}).filter(([,p])=>p).map(([id,p])=>[seatId(id),seat(p,t.type)]));
  v.deck=[];v.trumpCard=t.type==='durak'&&t.trumpCard?card(t.trumpCard):null;
  v.pairs=records(t.type==='durak'?t.pairs:[],p=>({...identities(fields(p,'by blind'),['by']),a:card(p.a),d:p.d?card(p.d):null}));
@@ -48,7 +54,11 @@ function project(t){
  return v;
 }
 function privilegedPlayers(players){
- return Object.fromEntries(Object.entries(players).map(([id,p])=>[seatId(id),identities({...p},['uid','avatarSeed'])]));
+ return Object.fromEntries(Object.entries(players).map(([id,p])=>{
+  const copy=identities({...p},['uid','avatarSeed']);
+  if('disc' in copy)copy.disc=[];
+  return [seatId(id),copy];
+ }));
 }
 function counts(tableId,t){
  const {summarize}=require('./godLobby');

@@ -34,7 +34,10 @@ const assert=require('node:assert/strict'), dir=path.resolve('../site');
     const pt=await point(el);
     await el.evaluate(node=>{
      window.clicks=0; window.paint=null;
-     node.addEventListener('click',()=>window.clicks++,true);
+     if(!node.hasAttribute('data-test-count')) {
+      node.setAttribute('data-test-count','');
+      node.addEventListener('click',()=>window.clicks++,true);
+     }
      node.addEventListener('pointerdown',()=>requestAnimationFrame(()=>{
       const css=getComputedStyle(node);
       window.paint=[node.hasAttribute('data-pt-down'),css.transitionDuration,css.transitionDelay,css.outlineStyle];

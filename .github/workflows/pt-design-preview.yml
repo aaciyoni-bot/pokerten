@@ -28,8 +28,9 @@ jobs:
           npm install --ignore-scripts --no-audit --no-fund playwright-core@1.55.0
           node capture.cjs &
           pid=$!
-          (node node_modules/playwright-core/cli.js install --with-deps webkit >/tmp/webkit-install 2>&1 || tail -5 /tmp/webkit-install)
-          node responsive.cjs || echo "See browser test log"
+          (node "$(node -p "require('node:path').join(require('node:path').dirname(require.resolve('playwright-core/package.json')),'cli.js')")" install --with-deps webkit >/tmp/webkit-install 2>&1 || tail -15 /tmp/webkit-install)
+          node responsive.cjs | tee ../responsive.log
+          grep -q "CLUB 390 lobby" ../responsive.log
           wait "$pid"
       - uses: actions/upload-artifact@v4
         with:

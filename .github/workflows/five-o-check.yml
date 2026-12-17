@@ -22,13 +22,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17129693106" |
-            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50083942612 and .workflow_run.head_sha == "0f31f07d4f1e8af59be045effeeaf675410e42b9" and .digest == "sha256:24df8f5b7ce948218b6578ea8d18101ebb6190e6a8c9f7fd3345c9b61e47be93"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17135098996" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50097387643 and .workflow_run.head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1" and .digest == "sha256:01127b9aa87590c089cfeb565b91a6c998de9b920b50df6328a6f2f7fb30cadb"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50097387643" |
+            jq -e '.conclusion == "success" and .head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1"' >/dev/null
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50083942612
-          artifact-ids: 17129693106
+          run-id: 50097387643
+          artifact-ids: 17135098996
           merge-multiple: true
           path: ${{ runner.temp }}/base
       - name: Prepare the live web client for offline compatibility tests
@@ -37,7 +39,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/site"
           tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
           cd "$RUNNER_TEMP/site"
-          grep -q 'name="app-version" content="493"' index.html
+          echo 'cf4ce192ced319ec6f75c710f78ed369dc3c87a1ccf2c8dc0c8d0dc03360cb54  index.html' | sha256sum -c -
+          grep -q 'name="app-version" content="496"' index.html
           grep -q 'function WorldCardRoom491(' index.html
       - uses: actions/setup-node@v4
         with:
@@ -54,7 +57,8 @@ jobs:
           import hashlib,json,zipfile,shutil
           root=Path('site/mobile-updates/android-13')
           m=json.loads((root/'latest.json').read_text())
-          assert m['version']=='0.478.32'
+          assert m['version']=='0.478.33'
+          assert m['checksum']=='6cddc7f9339c39d7339b1fa75d679716b491da93d269e133f757320202ac7caa'
           z=root/Path(m['url']).name
           assert hashlib.sha256(z.read_bytes()).hexdigest()==m['checksum']
           with zipfile.ZipFile(z) as fp:
@@ -64,10 +68,13 @@ jobs:
           PY
           for client in native site; do
             python3 qa/patch.py "$client/index.html" "$client/index.html"
+            grep -q 'id="pt-fast-tap"' "$client/index.html"
+            grep -q 'function SeatReturnCard(' "$client/index.html"
             python3 qa/fixture.py "$client" qa
           done
           node --check qa/table.js
           node --check qa/lobby.js
+          node --check qa/observer.js
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
           cp qa/pack_preview.py .
           python3 pack_preview.py

@@ -7,7 +7,7 @@ s=(src/'index.html').read_text()
 code=s[s.index('const pokerCommand='):s.index('const root = ReactDOM.createRoot')]
 head=s.split('</head>')[0]
 head+="".join(re.findall('<link rel="stylesheet" href="assets/[^"]+">',s.split("</head>")[1].split("const pokerCommand=")[0]))
-head=re.sub(r'<script\b[^>]*>.*?</script>','',head,flags=re.S)
+head=re.sub(r'<script(?! id="pt-fast-tap-input")\b[^>]*>.*?</script>','',head,flags=re.S)
 head=re.sub('<link[^>]*https:[^>]*>','',head)
 scripts=''.join('<script src="'+k+'"></script>' for k in re.findall('<script src="(assets/js/[^"]+)"',s) if not 'update' in k)
 head=head.replace('<head>','<head><link rel="stylesheet" href="vendor/tailwind.css"><link rel="stylesheet" href="vendor/fontawesome/css/all.min.css">')

@@ -29,7 +29,32 @@
   s.t.deadline=Date.now()+({play:30000,round:8000,done:90000})[g.phase];
   if(g.phase==='done'&&was!=='done')s.balance+=g.winner===0?2*s.t.stake:g.winner===1?0:s.t.stake;
  }
+ // This file ships only with the interactive practice fixture. Its separate
+ // demonstration match is unrelated to the practice player's chips or cards.
+ let simulation;
+ if(window.PTFivePreview===true){
+  const user=window.fb.auth.currentUser;
+  user.emailVerified=true;user.email='preview'+'@'+'example.invalid';
+  window.fb.viewerGrant={uid:user.uid,email:user.email,god:true,generation:1,expiresAt:Date.now()+86400000};
+ }
+ function observe({action,scope}){
+  const id='sample-'+scope, now=Date.now();
+  if(!simulation||simulation.id!==id||simulation.g.phase!=='play'&&now>simulation.deadline){
+   const g=rules.newGame({jokers:true,doubleHidden:true,bestOf:1});
+   for(let i=0;i<24;i++)rules.place(g,g.turn,rules.legal(g,g.turn)[0]);
+   simulation={g,id,deadline:now+4000};
+  }
+  const {g}=simulation;
+  if(action==='watch'&&now>=simulation.deadline&&g.phase==='play'){
+   rules.place(g,g.turn,rules.legal(g,g.turn)[0]);simulation.deadline=now+(g.phase==='play'?4000:9000);
+  }
+  const row={id,scope,version:g.moves+1,phase:g.phase,options:g.options,deadline:simulation.deadline,stake:scope==='world'?100:10,
+    players:[{name:'Leo',avatarSeed:'av3d::pt771-06',country:'GB'},{name:'Maya',avatarSeed:'av3d::artist',country:'US'}],humans:2,bots:0};
+  if(action==='list')return {serverNow:now,tables:[row],cursor:null};
+  return {serverNow:now,table:{...rules.view(g,null),...row,observing:true,draw:g.draw,boards:g.boards.map(b=>({cards:b.cards.slice()}))}};
+ }
  window.fb.fx=async(name,r)=>{
+  if(name==='fiveOAdmin'&&window.PTFivePreview===true)return observe(r);
   if(name==='pkWorld')return {...await mock(name,r),balance:gameFor('world').balance};
   if(name!=='fiveO')return mock(name,r);
   const {scope,action,stake,options}=r,s=gameFor(scope);

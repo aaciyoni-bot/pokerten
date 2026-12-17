@@ -130,6 +130,88 @@ head=head.replace('<meta charset="UTF-8">','').replace('<head>',"""<head><meta c
 """,1).replace('<title>POKERTEN</title>','<title>POKERTEN · FIVE-O</title>')
 head+='<style>:root{'+''.join(v+':url("'+dataurl(k)+'");' for k,v in varmap.items())+'}</style></head>'
 images=set(['assets/world490-'+k+'.png' for k in ['daily','scratch','spin']]+['assets/avatars/av-designer.webp','assets/tournaments/gold-cup.webp','assets/world13-cup.png'])
+# Keep the production game selector and POKERTEN wordmark, omitting the unrelated
+# account, club administration and cashier code from the standalone practice file.
+def review_bootstrap():
+    raw=source[source.index('function ReferenceLobbyHeader('):]
+    mark=re.search(r"className:'pt-club-wordmark',style:\{backgroundImage:'url\((data:image/webp;base64,[-+/A-Za-z0-9=]+)\)'",raw)[1]
+    start=raw.index("className: 'pt-genres pt-club-genres'")
+    start=raw.rindex('React.createElement("div", {',0,start)
+    end=raw.index('className:"pt-slot"}))',start)+len('className:"pt-slot"}))')
+    rail=raw[start:end]
+    return r"""
+(()=>{
+ const h=React.createElement, user=demoUser;
+ const clubs=[demoClub,{...demoClub,id:'2',name:'Royal Nights',code:'234567',clubNumber:'234567'}];
+ const noop=()=>{}, icon=name=>h('i',{className:'fa-solid fa-'+name,'aria-hidden':true});
+ function ClubRoom({club,onBack,balance,onWallet}){
+   const [genreSlot,setGenreSlot]=React.useState(null);
+   const pokerTables=[],ofcTables=[],durakTables=[],tournaments=[],tab='fiveo',setTab=noop;
+   const rail=__GENRE_RAIL__;
+   const header=h('header',{className:'reference-lobby-header',dir:'ltr'},
+     h('div',{className:'reference-lobby-masthead'},
+       h('button',{type:'button','data-practice-nav':true,'aria-label':'Back to WORLD',onClick:onBack},
+         icon('chevron-left'),h('strong',{style:{fontSize:11,marginLeft:5}},'WORLD')),
+       h('span',{role:'img','aria-label':'POKERTEN',className:'pt-club-wordmark',style:{backgroundImage:'url(__WORDMARK__)'}})),
+     h('button',{type:'button',className:'pt-lobby-player',disabled:true},
+       h('img',{src:avatarUrl(user),alt:'',width:32,height:32}),h('strong',{dir:'auto'},user.username)),
+     h('section',{className:'reference-club-card','aria-label':'Club overview'},
+       h('div',{className:'reference-club-identity'},
+         h('div',{className:'reference-club-logo'},club.name[0]),
+         h('div',{className:'reference-club-name'},h('h1',null,club.name),h('span',null,'ID: '+club.code))),
+       h('div',{className:'reference-club-balance','aria-label':'Club chips'},h('span',{className:'reference-blue-chip','aria-hidden':true},'C'),h('strong',{className:'club-member-balance'},formatMoney(balance))),
+       genreSlot&&ReactDOM.createPortal(h('button',{type:'button','data-category':'casino',disabled:true},h('span',null,'Casino')),genreSlot)));
+   return h('div',{className:'club-lobby scrollable-content aurora-bg p-4 sm:p-6',style:{overflowX:'hidden'}},
+    h('div',{className:'max-w-6xl mx-auto animate-fade-in relative z-10'},header,rail,
+      h(FiveLobby,{key:'fiveo-'+club.id+'-'+user.uid,scope:club.id,uid:user.uid,onWallet})));
+ }
+ function Preview(){
+   const [active,select]=React.useState(null);
+   const [balances,update]=React.useState(()=>Object.fromEntries(clubs.map(c=>[c.id,user.balance])));
+   const chooser=React.useRef(null);
+   React.useEffect(()=>{
+     function historyChanged(e){
+       if(window.ptFiveBack)return;
+       select(clubs.find(c=>c.id===e.state?.ptPreviewClub)||null);
+     }
+     window.addEventListener('popstate',historyChanged);
+     return ()=>window.removeEventListener('popstate',historyChanged);
+   },[]);
+   function enter(c){
+     chooser.current?.close();
+     try{history.pushState({ptPreviewClub:c.id},'')}catch{}
+     select(c);
+   }
+   function back(){
+     if(history.state?.ptPreviewClub)history.back();else select(null);
+   }
+   const members=clubs.map(c=>({...user,clubId:c.id,balance:balances[c.id],status:'approved'}));
+   if(active)return h(ClubRoom,{club:active,onBack:back,balance:balances[active.id],
+     onWallet:value=>update(old=>old[active.id]===value?old:{...old,[active.id]:value})});
+   return h(React.Fragment,null,
+     h(WorldRewards477,{uid:user.uid,username:user.name,profile:user,clubs,members,ready:true,
+       onClubs:()=>chooser.current?.showModal(),onEnter:enter}),
+     h('dialog',{ref:chooser,className:'fo-preview-clubs','aria-label':'My clubs',onClick:e=>{if(e.target===chooser.current)chooser.current.close()}},
+       h('div',null,
+         h('header',null,h('strong',null,'MY CLUBS'),h('button',{type:'button','aria-label':'Close clubs',onClick:()=>chooser.current.close()},icon('xmark'))),
+         ...clubs.map(c=>h('button',{key:c.id,type:'button','aria-label':c.name,onClick:()=>enter(c)},
+           h('span',{className:'reference-blue-chip','aria-hidden':true},'C'),h('strong',null,c.name),h('b',null,formatMoney(balances[c.id])),icon('chevron-right'))))));
+ }
+ ReactDOM.createRoot(document.getElementById('root')).render(h('div',{className:'h-full w-full flex flex-col relative overflow-hidden pt-theme'},h(Preview)));
+})();
+""".replace('__WORDMARK__',mark).replace('__GENRE_RAIL__',rail)
+head=head.replace('</head>',"""
+<style>
+#root .fo-preview-clubs{margin:auto;width:min(370px,93vw);color:#f6fbff;background:var(--pt-panel,#09141c);border:1px solid #63ceffac;border-radius:19px;box-shadow:0 0 33px #1287d262,0 8px 60px #0009;padding:0;max-height:85dvh}
+#root .fo-preview-clubs::backdrop{background:#02070ecb;backdrop-filter:blur(6px)}
+#root .fo-preview-clubs>div{display:grid;gap:11px;padding:12px 15px 19px}
+#root .fo-preview-clubs header{display:flex;align-items:center;justify-content:space-between;letter-spacing:.05em;font-weight:800}
+#root .fo-preview-clubs header button{width:40px;height:40px;font-size:20px;color:#c5edff}
+#root .fo-preview-clubs>div>button{color:#f5fbff;background:var(--pt-glass,#112336);border:1px solid #59b5ee86;border-radius:12px;display:grid;grid-template-columns:28px 1fr auto 13px;align-items:center;gap:10px;padding:14px 12px;text-align:left;box-shadow:inset 0 1px #ffffff26,0 3px 8px #0006;font-size:clamp(14px,3.9vw,16px)}
+#root .fo-preview-clubs>div>button b{color:#7ad9ff;font-variant-numeric:tabular-nums}
+#root .fo-preview-clubs button:focus-visible{outline:2px solid #50c6ff}
+#root .fo-preview-clubs button:hover{filter:brightness(1.25)}
+</style></head>""")
 def script(m):
     attrs,js=m[1],m[2]
     if 'src=' in attrs:
@@ -137,7 +219,7 @@ def script(m):
         if path.startswith('assets/js/') and not path.endswith('poker-sound-pack.js'):return ''
         js=asset(path).read_text()
         if path=='review.js':
-            js=re.sub(r'let el\s*switch\(key\).*?\n}\s*ReactDOM\.createRoot', 'const el=h(WorldRewards477,props)\nReactDOM.createRoot',js,flags=re.S)
+            js=review_bootstrap()
         if path=='mock.js':
             js=js.replace('event=>window.ptWorldCasinoHistory?.(event)','event=>{if(!window.ptFiveBack)window.ptWorldCasinoHistory?.(event)}')
     if 'const pokerCommand=' in js:js=local_code(js)
@@ -155,7 +237,7 @@ for name in list(images):
 for name in ['av-artist','av-asian-man','av-engineer','av-asia-woman','av-astronaut','av-hacker','av-businessman','av-singer','av-chef','av-doctor','av-pilot','av-black-man','av-brunette','av-judge']:
     full='assets/avatars/'+name+'.webp'
     if asset(full).is_file():images.add(full)
-images_js='window.PTReviewImages='+mini({x:dataurl(x) for x in sorted(images)})+';'
+images_js='window.PTFivePreview=true;window.PTReviewImages='+mini({x:dataurl(x) for x in sorted(images)})+';'
 body=body.replace('<script>',inline_script(images_js+local_sounds())+'<script>',1)
 doc=head+body
 guard="""
@@ -163,7 +245,7 @@ guard="""
   const app=document.getElementById('root');
   function disableUnrelated(){
     for(const item of app.querySelectorAll('button,a,input,select')) {
-      if(item.closest('.fo-lobby,.ft-overlay,[data-category=FIVEO]'))continue;
+      if(item.closest('.fo-lobby,.ft-overlay,.fo-admin,.fo-admin-toggle,.fo-observe,[data-category=FIVEO],.ww-my-clubs,.ww-money.ww-blue,.fo-preview-clubs,[data-practice-nav]'))continue;
       if(!item.disabled){
         item.disabled=true;
         item.setAttribute('aria-disabled','true');

@@ -1,6 +1,7 @@
 // Render only the server's seat-specific projection. Hidden cards reach this component as "??".
 function FiveTable({t,act,busy,notice,back,now}){
  const h=React.createElement, opts=t.options||{}, series=opts.bestOf===3, seats=t.players||[];
+ const watching=t.observing===true&&t.seat===null;
  const me=t.seat===1?1:0, other=1-me, seated=t.seat===0||t.seat===1, votes=t.votes||[];
  const playing=t.phase==='play', waiting=t.phase==='waiting', done=t.phase==='done', between=t.phase==='round';
  const turn=playing&&seated&&t.turn===me, result=t.result, ownVote=votes[me], offer=votes[other]===true;
@@ -23,7 +24,7 @@ function FiveTable({t,act,busy,notice,back,now}){
    if(turn&&(!old?.turn||old.key!==gameKey))sound('turn');
   }else if(old?.playing&&result){
    sound('flip',5,.103);
-   const id=setTimeout(()=>sound((done?t.winner:result.winner)===me?'win':'handend'),740);
+   const id=setTimeout(()=>sound(!watching&&(done?t.winner:result.winner)===me?'win':'handend'),740);
    return ()=>clearTimeout(id);
   }
  },[gameKey,playing,turn,done]);
@@ -40,7 +41,7 @@ function FiveTable({t,act,busy,notice,back,now}){
  const button=(label,fn,style='',disabled=false,aria)=>h('button',{type:'button',className:'ft-control '+style,disabled,onClick:fn,'aria-label':aria},label);
  const top=h('header',{className:'ft-top'},
   button(h(React.Fragment,null,icon('chevron-left'),' Lobby'),back,'ft-back',busy,'Back to lobby'),
-  h('div',{className:'ft-title'},h('b',null,'FIVE-',h('span',null,'O')),h('small',null,(opts.jokers?'2 Jokers':'Classic')+' · '+(series?'Best of 3':'Single'))),
+  h('div',{className:'ft-title'},h('b',{className:'ft-nameplate'},'FIVE-O'),h('small',null,(opts.jokers?'2 Jokers':'Classic')+' · '+(series?'Best of 3':'Single'))),
   h('div',{className:'ft-tools'},button(icon(mute?'volume-xmark':'volume-high'),toggleSound,'ft-icon',false,mute?'Enable sound':'Mute sound'),button(icon('circle-question'),()=>dialog.current?.showModal(),'ft-icon',false,'How to play')));
  const rules=h('dialog',{ref:dialog,className:'ft-rules','aria-label':'Five-O rules',onKeyDown:e=>{if(e.key==='Escape')e.stopPropagation()}},
   h('h2',null,'How to play Five-O'),
@@ -80,7 +81,7 @@ function FiveTable({t,act,busy,notice,back,now}){
    if(!c&&!target)continue;
    items.push(h('div',{key:r+':'+(c||'slot'),className:'ft-tile'+(target?' ft-target':reveal?' ft-reveal':' ft-deal'),
     style:{'--r':r,'--delay':(reveal?col*103+(r===4&&opts.doubleHidden?65:0):r===0?col*48:0)+'ms'}},
-    target?h('span',{className:'ft-drop'},icon('plus')):card(c,mine&&hidden&&playing)));
+    target?h('span',{className:'ft-drop'},icon('plus')):card(c,(mine||watching)&&hidden&&playing)));
   }
   const title=tally?.names[i], compact=({'Three of a Kind':'Trips','Four of a Kind':'Quads','Royal Flush':'Royal','Straight Flush':'Str. Flush','High Card':'High card'})[title]||title;
   return h('button',{type:'button',key:col,className:'ft-column'+(legal?' ft-legal':'')+(won?' ft-won':'')+(tally&&tally.winner===null?' ft-tied':''),
@@ -90,7 +91,7 @@ function FiveTable({t,act,busy,notice,back,now}){
    tally&&h('span',{className:'ft-rank',title},won&&icon('check'),compact));
  }
  function board(i){
-  return h('section',{key:gameKey+'-'+i,className:'ft-hand '+(i===me?'ft-home':'ft-away'),'aria-label':i===me?'Your board':'Opponent board'},
+  return h('section',{key:gameKey+'-'+i,className:'ft-hand '+(i===me?'ft-home':'ft-away'),'aria-label':watching?who(i)+' board':i===me?'Your board':'Opponent board'},
    player(i),h('div',{className:'ft-columns'},...[0,1,2,3,4].map(c=>column(i,c))));
  }
  const pot=waiting?t.stake:2*t.stake;
@@ -103,11 +104,14 @@ function FiveTable({t,act,busy,notice,back,now}){
  const decision=done&&(votes.includes(false)||!!t.deadline&&left===0);
  const status=waiting?'Waiting for an opponent':playing?(turn?'Your turn':who(t.turn)+'’s turn'):outcome;
  const caption=waiting?(left+'s'):playing?(turn?'Tap a glowing column':'Waiting for a card'):(series?'Match '+t.score[me]+' – '+t.score[other]:'')+
-  (between?(series?' · ':'')+'Next in '+left+'s':decision?(series?' · ':'')+'Rematch closed':ownVote?(series?' · ':'')+'Sent · '+left+'s':offer?(series?' · ':'')+'Invite · '+left+'s':'');
- const hud=h('div',{className:'ft-hud',role:'status'},h('strong',null,status),caption&&h('small',null,caption));
- const drawn=playing&&h('div',{className:'ft-draw',key:gameKey+':'+t.version,'aria-label':turn?'Your card':'Card back'},card(t.draw||'??'));
+  (between?(series?' · ':'')+'Next in '+left+'s':decision?(series?' · ':'')+'Rematch closed':ownVote?(series?' · ':'')+'Rematch sent · '+left+'s':offer?(series?' · ':'')+'Rematch? · '+left+'s':'');
+ const hud=watching?h('div',{className:'ft-hud',role:'status'},
+  h('strong',{dir:'auto'},playing?status:win==null?outcome:who(win)+(done?' wins':' won the round')),
+  h('small',null,icon('eye'),' GOD MODE · Read only',between?' · Next in '+left+'s':''))
+  :h('div',{className:'ft-hud',role:'status'},h('strong',null,status),caption&&h('small',null,caption));
+ const drawn=playing&&h('div',{className:'ft-draw',key:gameKey+':'+t.version,'aria-label':watching?'Active draw':turn?'Your card':'Card back'},card(t.draw||'??'));
  const exit=()=>act('leave');
- const actions=!between&&h('div',{className:'ft-decide'},
+ const actions=!watching&&!between&&h('div',{className:'ft-decide'},
   (waiting||done)&&button('Leave',exit,'',busy),
   done&&!decision&&seated&&(!ownVote?button(offer?'Accept':'Rematch',()=>act('rematch',{yes:true}),'ft-main',busy):
    button('Cancel',()=>act('rematch',{yes:false}),'',busy)));
@@ -117,5 +121,5 @@ function FiveTable({t,act,busy,notice,back,now}){
   h('picture',null,h('source',{media:'(min-aspect-ratio: 6/5)',srcSet:'assets/design/rail-led-landscape.svg'}),h('img',{className:'approved-poker-material poker-rail-light',src:'assets/design/rail-led-portrait.svg',alt:''}))),
   waiting?h('div',{className:'ft-wait'},player(other),h('div',{className:'ft-arrival'},brand,pool,h('span',{className:'ft-spinner'})),player(me)):
   h('div',{className:'ft-duel'},board(other),middle,board(me)),notice&&h('div',{className:'ft-notice',role:'alert'},notice));
- return h('div',{className:'ww-game poker-room ft-table','data-table-finish':'true','data-phase':t.phase,dir:'ltr'},top,felt,actionBar,rules);
+ return h('div',{className:'ww-game poker-room ft-table','data-table-finish':'true','data-phase':t.phase,'data-observing':watching,dir:'ltr'},top,felt,actionBar,rules);
 }

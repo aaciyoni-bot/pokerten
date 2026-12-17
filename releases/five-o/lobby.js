@@ -122,6 +122,7 @@ function FiveLobby({scope,uid,blocked=false,paused=false,onWallet}){
  }
  const list=entries.slice().sort((a,b)=>Number(starred.includes(b))-Number(starred.includes(a))||Number(matching.some(t=>t.stake===b))-Number(matching.some(t=>t.stake===a)));
  const lobby=h('section',{ref:menu,className:'x-list fo-lobby'+(world?'':' fo-club'),'aria-label':'FIVE-O tables'},
+  !table&&!paused&&!busy&&h(FiveOversight,{uid,scope}),
   table?h('div',{className:'fo-resume'},h('strong',null,'FIVE-O · '+fmt(table.stake)),h('button',{type:'button',onClick:enter},'Return to table')):
    h('div',{className:'fo-settings'},group('Deck','jokers',[[false,'Classic'],[true,'2 Jokers']]),
     group('Hidden cards','doubleHidden',[[false,'5th'],[true,'3rd + 5th']]),group('Match','bestOf',[[1,'Single'],[3,'Best of 3']])),

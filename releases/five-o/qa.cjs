@@ -51,13 +51,10 @@ async function verifyCarousel(page,label){
     await p.addInitScript(()=>{
      const old=window.setInterval; window.setInterval=(f,ms,...args)=>old(f,ms===1200||ms===1800?110:ms,...args);
     });
-    await p.goto(kind==='standalone'?'file://'+path.resolve('preview/POKERTEN-FIVE-O.html'):'https://test.invalid/review.html?'+(kind==='fiveo'?'lobby':kind));
-    const l=q=>p.locator(q).first();
-    if(kind!=='standalone'){
-     if(kind==='world')await l('[data-category=lobby]').click();
-     if([390,360,412,393].includes(width)){
-      await l('[data-category=FIVEO]').waitFor();
-      await p.evaluate(()=>{
+    // The club fixture changes location on tab selection. Simulate the
+    // outage before rendering on both sides of that navigation.
+    if([390,360,412,393].includes(width)){
+     const disconnected=()=>{
        const orig=window.fb.fx;
        window.restoreFive=()=>{window.fb.fx=orig};
        window.probes=[];
@@ -66,8 +63,14 @@ async function verifyCarousel(page,label){
         window.probes.push(args[0].action);
         throw Error('Test server unavailable');
        };
-      });
-     }
+      };
+     await p.route('**/demo.js',r=>r.fulfill({contentType:'text/javascript',
+      body:fs.readFileSync(path.join(dir,'demo.js'),'utf8')+'\n;('+disconnected.toString()+')();'}));
+    }
+    await p.goto(kind==='standalone'?'file://'+path.resolve('preview/POKERTEN-FIVE-O.html'):'https://test.invalid/review.html?'+(kind==='fiveo'?'lobby':kind));
+    const l=q=>p.locator(q).first();
+    if(kind!=='standalone'){
+     if(kind==='world')await l('[data-category=lobby]').click();
      await l('[data-category=FIVEO]').click();
      if([390,360,412,393].includes(width)){
       await l('.fo-offline button').waitFor();

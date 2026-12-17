@@ -1,0 +1,153 @@
+name: POKERTEN FIVE-O 501 and Android OTA 0.478.38
+on:
+  push:
+    branches: [main, feature/fiveo-501]
+    paths:
+      - '.github/workflows/fiveo501.yml'
+      - 'releases/fiveo501/**'
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/fiveo501
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful production run and exact Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17161314180" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50154901517 and
+                   .workflow_run.head_sha == "dd67cc1dfb4a45d824383b24d5b6bc532da68272" and
+                   .digest == "sha256:0c4c42d5caa9bd9564c6d49074ca982e45b7cacff7e2d3aebb18402765344d79"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50154901517" |
+            jq -e '.conclusion == "success" and .head_sha == "dd67cc1dfb4a45d824383b24d5b6bc532da68272"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50154901517
+          artifact-ids: 17161314180
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build both clients from verified release 500
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cp -a releases/fiveo501 "$RUNNER_TEMP/qa"
+          cd "$RUNNER_TEMP"
+          python3 -B qa/build.py
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+          sha256sum report.json
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          fi
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/fiveo-501'
+        with:
+          name: fiveo501-verified
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = dd67cc1dfb4a45d824383b24d5b6bc532da68272
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do check "$path" "$digest"; done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish web 501 and Android OTA 0.478.38
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+      - name: Diagnose Pages sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq '{status, error}'
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Verify Android manifest, bundle and web 501
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded &&
+                 echo "$digest  downloaded" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending
+            sleep 10
+          done
+          test -f verified

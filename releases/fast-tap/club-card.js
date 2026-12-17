@@ -1,4 +1,4 @@
-      const game=t.type==='durak'?'Durak':t.type==='ofc'?'Chinese Poker':displayTableName(s,pokerLobbyGame(t));
+      const game=t.type==='durak'?'Durak':t.type==='ofc'?'Chinese Poker':s.spinMode?(s.tableName||'Spin & Cash'):displayTableName(s,pokerLobbyGame(t));
       const sb=Number(s.blinds??s.smallBlind??s.sb);
       const bb=Number(s.bigBlind??s.bb??(2*sb));
       const cash=t.type!=='durak'&&t.type!=='ofc'&&!s.spinMode&&!t.tournamentId;

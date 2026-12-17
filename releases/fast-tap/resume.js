@@ -21,7 +21,9 @@ function worldSeatReturn(state,send,busy) {
  const seat=state.seat;
  const spec=(state.tables||[]).find(t=>seat.pool && t.pool===seat.pool);
  const game=spec?.game;
- const title=game&&spec.sb>0&&spec.bb>0 ? game+' · '+formatShort(spec.sb)+'/'+formatShort(spec.bb) : seat.table||game||'WORLD';
+ const title=game==='DURAK' ? 'Durak · '+(spec.variant==='perevodnoy'?'Transfer':'Classic')+(spec.deckSize?' '+spec.deckSize:'')
+   : game==='OFC' ? 'Chinese Poker'+(spec.point?' · '+formatShort(spec.point)+' / point':'')
+   : game&&spec.sb>0&&spec.bb>0 ? game+' · '+formatShort(spec.sb)+'/'+formatShort(spec.bb) : seat.table||game||'WORLD';
  return React.createElement('div',{className:'pt-world-resume'},React.createElement(SeatReturnCard,{
    id:seat.id,title,stack:seat.stack,busy,open:()=>send('table',{seatId:seat.id})
  }));

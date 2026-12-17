@@ -96,6 +96,14 @@ async function gestures(page,club,touch) {
   const top=at('top',3),mid=at('mid',5);
   await page.waitForTimeout(400);
   await end('','','379');
+  // Exercise native touch both with and without compatibility clicks.
+  if(touch && page.viewportSize().width===360)await page.evaluate(()=>{
+    window.addEventListener('click',e=>{
+      if(e.detail>0&&e.target.closest('[data-movable], [data-ofc-stage], [data-ofc-tray] button, .w491-controls, .pt495-controls')){
+        e.preventDefault();e.stopImmediatePropagation();
+      }
+    },true);
+  });
   for(const target of [at('top',1),at('bot',1),'.pt495-disc',club?'.ofc-opponent:first-child':'.w491-opponents']) {
     await drag(from('3'),target);await end('','','379');
   }

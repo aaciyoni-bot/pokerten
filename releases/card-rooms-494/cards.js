@@ -162,6 +162,16 @@ function confirmedPile497(previous,t,me,uid,seatId){
     hasIds(hand)&&hand.every(c=>!ids.has(c.id));
  return {owner,pile,need,draw:remember?hand:[],version:t.version,street,board:[...ids],review};
 }
+// A tap immediately after a drag can end without the browser's compatibility
+// click. Activate the same card on touch release, then ignore that follow-up.
+// A new primary pointerdown rearms normal clicks. Keyboard clicks have detail 0.
+function ptCardRelease498(e,guard){
+ if(e.pointerType!=='touch')return;
+ const el=e.currentTarget;
+ e.preventDefault();
+ guard.current=true;
+ if(!document.hidden&&!el.disabled&&el.contains(document.elementFromPoint(e.clientX,e.clientY)))el.click();
+}
 function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
  const h=React.createElement,[selected,choose]=React.useState(null),[placements,setPlaces]=React.useState({});
  const readyAttempt=React.useRef(null);
@@ -285,7 +295,7 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice,uid,canInspect}){
   if(!src||src.id!==e.pointerId)return;
   if(src.key!==editorKey||!editable(src.c.id)||!['pointermove','pointerup'].includes(e.type))return cancelDrag();
   if(!src.moved&&Math.hypot(e.clientX-src.x,e.clientY-src.y)<6){
-   if(e.type==='pointerup')pointer.current=null;
+   if(e.type==='pointerup'){pointer.current=null;ptCardRelease498(e,ignoreClick)}
    return;
   }
   src.moved=true;

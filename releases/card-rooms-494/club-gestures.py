@@ -79,7 +79,10 @@ def patch_club(s):
     const src = pointer.current;
     if (!src || src.pointerId !== e.pointerId) return;
     pointer.current = null;
-    if (!moved(e,src) && e.type === 'pointerup') return;
+    if (!moved(e,src) && e.type === 'pointerup') {
+      if (inDeal(src.card.id)) ptCardRelease498(e,suppressClick);
+      return;
+    }
     suppressClick.current = true;
     setDrag(null);
     if (e.type === 'pointerup') edit(src.card.id, targetAt(e,src));

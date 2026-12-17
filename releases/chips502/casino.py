@@ -72,6 +72,24 @@ function ptCasinoRack(amount,single){
 }
 function transferStack(amount){return ptCasinoRack(amount,false)}
 """
+LANDSCAPE = """
+/* In a shallow WORLD dock the chip row otherwise requires a vertical scroll, especially in Baccarat. */
+@media (min-width:510px) and (min-aspect-ratio:11/10) and (max-height:720px){
+ #shared-app .az-dock.world-next{
+  display:grid!important;grid-template-columns:33fr 47fr 20fr;grid-template-rows:1fr;
+  align-items:stretch;gap:2px 6px;padding:2px 5px!important;
+ }
+ #shared-app .az-dock.world-next.has-sides{grid-template-rows:2fr 3fr}
+ #shared-app .az-dock.world-next>div{min-width:0;text-align:center}
+ #shared-app .az-dock.world-next .world-net{grid-column:1;grid-row:1;font-size:clamp(10px,1.45cqw,14px);line-height:1.08}
+ #shared-app .az-dock.world-next.has-sides>div:nth-child(2){grid-column:1;grid-row:2;gap:3px}
+ #shared-app .az-dock.world-next.has-sides button[data-side-world]{height:100%;font-size:clamp(10px,1.7cqw,15px)}
+ #shared-app .az-dock.world-next .world-chips{grid-column:2;grid-row:1/-1;padding:0;--d:clamp(30px,min(7.05cqw,90cqh),58px)}
+ #shared-app .az-dock.world-next>div:last-child{grid-column:3;grid-row:1/-1}
+ #shared-app .az-dock.world-next .world-deal{font-size:clamp(11px,1.75cqw,16px);min-height:min(40px,88cqh)}
+}
+"""
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -111,6 +129,7 @@ def main(root):
         for name in ('table','world483'):
             f='casino/'+name+'.js'
             g='casino/'+name+'.html'
+            if name=='world483':style=one(style,'</style>',LANDSCAPE+'</style>')
             after=js(original[f].decode(),helpers).encode()
             changes[f]=after
             doc=one(original[g].decode(),'</head>',style+'</head>')

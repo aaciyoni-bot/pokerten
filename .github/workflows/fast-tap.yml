@@ -72,6 +72,7 @@ jobs:
             cp review-base.js review.js
             python3 fixture.py
             python3 offline.py
+            node qa-return.cjs
             node qa-fast.cjs
             node qa-scratch.cjs
             python3 fixture-clubs.py
@@ -84,3 +85,11 @@ jobs:
           ln -s "$RUNNER_TEMP/site" ../site
           verify
 
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seat-review
+          path: ${{ runner.temp }}/native/qa/out/return-*.png
+          if-no-files-found: ignore
+          retention-days: 2

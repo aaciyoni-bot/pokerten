@@ -12,6 +12,12 @@ const assert=require('node:assert/strict'), dir=path.resolve('../site');
    p.on('pageerror',e=>{console.log('Page error',e.message);errors.push(e.message)});
    await p.route('**/*', r=>{
     const u=new URL(r.request().url()), f=path.resolve(dir,'.'+u.pathname);
+    // A tab change normally navigates the review harness to a new document.
+    // Hold this fixture in place to count the real click on the current page.
+    if (u.host==='test.invalid' && u.pathname==='/review.js') {
+      const body=fs.readFileSync(f,'utf8').replace('let el\nswitch(key)', 'props.setTab=()=>{};let el\nswitch(key)');
+      return r.fulfill({body,contentType:'text/javascript; charset=utf-8'});
+    }
     return u.host==='test.invalid' && f.startsWith(dir+'/') && fs.existsSync(f) && fs.statSync(f).isFile()
       ?r.fulfill({path:f}):r.abort();
    });

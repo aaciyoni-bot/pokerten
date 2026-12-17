@@ -1,0 +1,39 @@
+name: FIVE-O server compatibility (read only)
+on:
+  push:
+    branches: [feature/five-o-pokerten]
+    paths: ['.github/workflows/five-o-inspect.yml']
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'aaciyoni-bot/pokerten' && github.ref == 'refs/heads/feature/five-o-pokerten'
+    timeout-minutes: 6
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --no-fund --prefix "$RUNNER_TEMP/firebase" firebase-tools@13.35.1
+      - name: Check deployed handlers and archive compatibility without changing any resource
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+          NODE_PATH: ${{ runner.temp }}/firebase/node_modules
+        run: |
+          node <<'JS'
+          const auth=require('firebase-tools/lib/auth');
+          const base="https://cloudfunctions.googleapis.com/v2/projects/pokerten/locations/us-central1/functions/";
+          (async()=>{
+            const token=(await auth.getAccessToken(process.env.FIREBASE_TOKEN,['https://www.googleapis.com/auth/cloud-platform'])).access_token;
+            if(!token)throw Error();
+            for(const name of ['pkWorld','pkSettlementReport','pkSettlement','pkSettlementArchive','pkSettlementTick','pkClubArchive','pkClubMember','fiveO','fiveOAdmin','fiveOClock']){
+              const url=base+name;
+              const headers={Authorization:'Bearer '+token};
+              const reply=await fetch(url,{headers});
+              if(!reply.ok){console.log(name,reply.status);if(reply.status!==404)process.exitCode=1;continue}
+              const details=await reply.json();
+              const download=await fetch(url+':generateDownloadUrl',{method:'POST',body:'{}',headers:{...headers,'Content-Type':'application/json'}});
+              console.log(name,details.state,details.buildConfig?.runtime,details.environment,details.updateTime, 'source check',download.status);
+              if(!download.ok)process.exitCode=1;
+            }
+          })().catch(()=>{console.error('Firebase release access unavailable');process.exitCode=1});
+          JS

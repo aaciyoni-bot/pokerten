@@ -90,6 +90,7 @@ async function verifyCarousel(page,label){
      await p.evaluate(()=>{window.fb.viewerGrant=null;window.dispatchEvent(new Event('pokerten-access-changed'))});
      await observer.waitFor({state:'detached'});
      assert.equal(await p.locator('.fo-admin-toggle,.fo-observe,.ft-overlay').count(),0);
+     await p.waitForFunction(()=>!history.state?.ptFiveMonitor);
      await l('button[aria-label="Back to WORLD"]').click();
      await l('.ww-my-clubs').waitFor();
     }

@@ -44,7 +44,14 @@ function FiveMonitor({scope,uid,generation}){
    clearInterval(timer);
    if(window.ptFiveBack===reset)delete window.ptFiveBack;
    document.removeEventListener('keydown',esc);
-   if(history.state?.ptFiveMonitor===id)history.replaceState({...history.state,ptFiveMonitor:null},'');
+   // If access is revoked while watching, consume exactly our own history
+   // entry so the next press of Back leaves the club normally.
+   if(history.state?.ptFiveMonitor===id){
+    const consume=e=>e.stopImmediatePropagation();
+    window.addEventListener('popstate',consume,{once:true,capture:true});
+    setTimeout(()=>window.removeEventListener('popstate',consume,true),600);
+    history.back();
+   }
   };
  },[id]);
  React.useLayoutEffect(()=>{
@@ -64,7 +71,7 @@ function FiveMonitor({scope,uid,generation}){
      time(Date.now());setView({table:t,offset:r.serverNow-Date.now()});
     }else{
      if(!Array.isArray(r.tables)||r.tables.some(t=>t.scope!==scope||t.players?.length!==2))throw Error('Invalid list');
-     list({tables:r.tables,cursor:r.cursor});
+     report('');list({tables:r.tables,cursor:r.cursor});
     }
     alarm=setTimeout(update,id?1800:10000);
    }catch(error){

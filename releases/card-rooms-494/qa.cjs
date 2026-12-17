@@ -2,7 +2,7 @@ const {chromium}=require('playwright-core'),fs=require('fs'),path=require('path'
 (async()=>{
  const b=await chromium.launch({executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
  try{
-  for(const [width,height] of [[360,740],[412,915],[1440,900]]){
+  for(const [width,height] of [[412,915],[360,740],[1440,900]]){
    for(const game of ['DURAK','OFC']){
     const p=await b.newPage({viewport:{width,height},hasTouch:width<800,isMobile:width<800});
     const errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(15000);
@@ -35,7 +35,24 @@ const {chromium}=require('playwright-core'),fs=require('fs'),path=require('path'
     const dimensions=await p.locator('.w491-felt').evaluate(f=>({width:f.clientWidth,scroll:f.scrollWidth}));
     assert.ok(dimensions.scroll<=dimensions.width+2,JSON.stringify(dimensions));
     assert.deepEqual(errors,[]);
+    await p.evaluate(g=>window.showHand495(g),game);
+    await p.waitForFunction(g=>g==='OFC'?document.querySelectorAll('.pt495-disc b').length===3:document.querySelectorAll('.pt495-inhand').length===6,game);
+    await p.waitForTimeout(850);
     await p.screenshot({path:'out/'+game+'-'+width+'.png'});
+    assert.ok(await p.locator('[data-printed-face]').first().evaluate(el=>getComputedStyle(el,'::after').backgroundImage.includes('poker-deck-ivory')));
+    if(game==='OFC'){
+      const box=p.locator('.pt495-disc');
+      assert.equal(await box.count(),1);
+      assert.deepEqual(await box.locator('b').allTextContents(),['2♠','5♦','J♠']);
+      const bounds=await box.boundingBox();
+      assert.ok(bounds.x>0&&bounds.x+bounds.width<=width+1&&bounds.y>0&&bounds.y+bounds.height<=height);
+      await p.evaluate(()=>window.showHand495('OFC',true));
+      await p.locator('.pt495-rainbow').waitFor();
+      await p.waitForTimeout(430);
+      await p.screenshot({path:'out/RAINBOW-'+width+'.png'});
+      assert.equal(await box.locator('b').count(),4);
+    }
+    assert.deepEqual(errors,[]);
     await p.close();
     console.log('Verified card-room mock:',game,width,height);
    }

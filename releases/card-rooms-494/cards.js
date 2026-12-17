@@ -1,7 +1,88 @@
+// Only pass the current seat's private hand data. This view has no open/close action.
+function PrivateDiscards495({cards}) {
+ const h=React.createElement;
+ if(!Array.isArray(cards))return null;
+ return h('aside',{className:'pt495-disc','aria-label':'My discards','aria-live':'polite'},
+   h('span',null,'MY DISCARDS'),
+   h('div',{className:'pt495-history'},...Array.from({length:Math.max(cards.length,4)},(_,i)=>{
+    const c=cards[i];
+    if(!c||c.hidden)return h('i',{key:i,'aria-hidden':true});
+    const rank=pt495Rank(c),suit=pt495Suit(c);
+    return h('b',{key:c.id||i,'aria-label':c.v===0?'Joker':rank+' '+suit,'data-suit':suit},
+     c.v===0?'Jkr':rank,c.v!==0&&h('em',null,suit));
+   })));
+}
+function pt495Rank(c){
+ return ({0:'Joker',11:'J',12:'Q',13:'K',14:'A'})[c?.v]||String(c?.val??c?.v??'');
+}
+function pt495Suit(c){
+ return ({S:'♠',H:'♥',D:'♦',C:'♣'})[String(c?.suit).toUpperCase()]||c?.suit||'';
+}
+function qualifies495(row,p){
+ if(!row||row.foul!==false)return false;
+ if(typeof row.rainbow==='boolean')return row.rainbow;
+ const top=row.top||p?.top||[];
+ if(top.length!==3||top.some(c=>c.hidden))return false;
+ const v=top.map(c=>Number(c.v===0?row.resolved?.[c.id]?.v:c.v));
+ if(v.some(x=>!x))return /^(?:Three .+|Trips|Pair of (?:Q|K|A|Queens|Kings|Aces))$/i.test(row.hands?.t||'');
+ return v.some(x=>v.filter(y=>x===y).length>=(x>=12?2:3));
+}
+function Card495({c}){
+ const h=React.createElement;
+ if(!c||c.hidden)return h(PCard,{hidden:true,size:'lg'});
+ if(c.v===0)return h('span',{className:'pt495-wild','aria-label':'Joker'},h('b',null,'★'),h('small',null,'JOKER'));
+ return h(PCard,{size:'lg',card:{suit:pt495Suit(c),val:pt495Rank(c)}});
+}
+function back495(){
+ try{return JSON.parse(localStorage.getItem('pkSkin')||'{}')?.back||'silver'}catch{return 'silver'}
+}
+const rainbowSounds495=new Set();
+function taDa495(hand){
+ if(!hand||rainbowSounds495.has(hand))return;
+ rainbowSounds495.add(hand);
+ if(rainbowSounds495.size>80)rainbowSounds495.delete(rainbowSounds495.values().next().value);
+ if(document.hidden||window.__pkMuted||window.__pkVolume===0)return;
+ try{
+  const ctx=sfxCtx();
+  if(!ctx||ctx.state!=='running')return;
+  const mix=ctx.createGain();
+  mix.gain.value=SFX.bus&&SFX.master?0.11:0.11*(window.__pkVolume??0.7);
+  mix.connect(SFX.bus||ctx.destination);
+  const start=ctx.currentTime+.015;
+  // Short brass pickup followed by a sustained, brighter chord.
+  for(const [offset,duration,notes] of [[0,.145,[392,494,587]],[.17,.92,[523.25,659.25,784,1046.5]]]){
+   for(const hz of notes){
+    const t=start+offset,amp=ctx.createGain(),tone=ctx.createOscillator(),filter=ctx.createBiquadFilter();
+    tone.type='sawtooth';tone.frequency.value=hz;
+    tone.detune.setValueAtTime(-26,t);tone.detune.linearRampToValueAtTime(0,t+.04);
+    filter.type='lowpass';filter.frequency.setValueAtTime(2650,t);filter.frequency.exponentialRampToValueAtTime(1100,t+duration);
+    amp.gain.setValueAtTime(.001,t);amp.gain.exponentialRampToValueAtTime(.72,t+.018);amp.gain.linearRampToValueAtTime(.51,t+duration*.55);amp.gain.exponentialRampToValueAtTime(.001,t+duration);
+    tone.connect(filter);filter.connect(amp);amp.connect(mix);tone.start(t);tone.stop(t+duration+.02);
+   }
+  }
+ }catch{playSnd('win')}
+}
+function Rainbow495({hand,at,now}){
+ const h=React.createElement;
+ React.useEffect(()=>{if(!at||Number(now)-Number(at)<5000)taDa495(hand)},[hand]);
+ return h('span',{className:'pt495-rainbow',role:'status'},
+  h('span',{className:'pt495-arc','aria-hidden':true}),
+  h('b',null,'RAINBOW!'));
+}
+function useDeal495(hand,ids){
+ const prev=React.useRef({hand:null,ids:[]});
+ React.useEffect(()=>{
+  const cards=ids.filter(Boolean);
+  const n=cards.filter(id=>hand!==prev.current.hand||!prev.current.ids.includes(id)).length;
+  prev.current={hand,ids:cards};
+  if(n&&hand&&typeof playSnd==='function')playSnd('deal',Math.min(6,n),.07);
+ },[hand,ids.join('|')]);
+}
 function WorldCardRoom491({t,send,seatId,now,busy,notice}){
  const h=React.createElement,[selected,choose]=React.useState(null),[placements,setPlaces]=React.useState({});
  const readyAttempt=React.useRef(null);
  const players=t.players||[],me=players.find(p=>p.me),durak=t.game==='DURAK',idle=t.phase==='idle';
+ const reviewing=!durak&&idle&&!!t.results?.rows?.length;
  const mine=me?.id,turn=!!t.turn&&!idle&&!me?.waiting;
  const remaining=Math.max(0,Math.ceil((Number(t.deadline||now)-now)/1000));
  const fmt=n=>Number(n||0).toLocaleString('en-US');
@@ -9,30 +90,30 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice}){
  // Readiness is the existing server command. Never create seats, cards or balances in the client.
  // Attempt once per server snapshot, not once per render; retain an explicit retry.
  React.useEffect(()=>{
-  if(!idle||!me||me.ready||!t.ready||busy||!seatId||document.hidden)return;
+  if(!idle||t.results||!me||me.ready||!t.ready||busy||!seatId||document.hidden)return;
   const key=seatId+'/'+t.version;
   if(readyAttempt.current===key)return;
-  readyAttempt.current=key;
-  const timer=setTimeout(()=>{if(!document.hidden)send('table',{seatId,action:'ready',version:t.version})},250);
+  const timer=setTimeout(()=>{if(!document.hidden){readyAttempt.current=key;send('table',{seatId,action:'ready',version:t.version})}},250);
   return()=>{clearTimeout(timer);};
  },[seatId,t.version,idle,me?.ready,!!me,!!t.ready,busy]);
  React.useEffect(()=>{choose(null);setPlaces({})},[seatId,t.version]);
+ const drawn=t.myDiscards;
+ useDeal495(idle?null:t.handId||seatId,(durak?t.cards||[]:t.pending||[]).map(c=>c.id));
+ const byId=p=>t.results?.rows?.find(r=>r.id===p.id);
  const rows=[['top','TOP',3],['mid','MIDDLE',5],['bot','BOTTOM',5]];
- const rank=c=>c?.val&&String(c.val)!==String(c.v)?String(c.val):String(({0:'🃏',11:'J',12:'Q',13:'K',14:'A'})[c?.v]||c?.val||c?.v||'');
- const suit=c=>({S:'♠',H:'♥',D:'♦',C:'♣',s:'♠',h:'♥',d:'♦',c:'♣'})[c?.suit]||c?.suit||'';
- const card=(c,fn,active=false,key)=>h('button',{type:'button',className:'w491-card'+(active?' selected':''),key:key||c?.id,disabled:!fn||busy,onClick:fn,'aria-pressed':active,'aria-label':c?.hidden||!c?'Hidden card':rank(c)+' '+suit(c)},
-  h(PCard,{size:'lg',hidden:!c||!!c.hidden,card:c&&!c.hidden?{suit:suit(c),val:rank(c)}:null}));
+ const card=(c,fn,active=false,key)=>h('button',{type:'button',className:'w491-card'+(active?' selected':''),key:key||c?.id,disabled:!fn||busy,onClick:fn,'aria-pressed':active,'aria-label':c?.hidden||!c?'Hidden card':c.v===0?'Joker':pt495Rank(c)+' '+pt495Suit(c)},
+  h(Card495,{c}),c?.wildResolved&&h('span',{className:'pt495-resolved'},'★'));
  const button=(label,fn,disabled=false,primary=false)=>h('button',{className:'w491-action'+(primary?' primary':''),type:'button',onClick:fn,disabled:busy||disabled},label);
- const status=p=>p.out?'Finished':p.waiting?'Waiting':idle?(p.ready?'Ready':'Joining'):t.turnId===p.id?(durak&&p.id===t.defenderId?'Defending':'Playing'):durak?String(p.cardCount??0)+' cards':'Thinking';
+ const status=p=>reviewing?(byId(p)?.foul?'Foul':(byId(p)?.pts>0?'+':'')+(byId(p)?.pts??0)+' pts'):p.out?'Finished':p.waiting?'Waiting':idle?(p.ready?'Ready':'Joining'):t.turnId===p.id?(durak&&p.id===t.defenderId?'Defending':'Playing'):durak?String(p.cardCount??0)+' cards':'Thinking';
  function profile(p,own=false){
   const active=!idle&&p.id===t.turnId;
   return h('div',{className:'w491-player'+(own?' w491-hero-player':'')+(active?' active':''),'data-turn':active,key:p.id},
-   h('div',{className:'w491-portrait',style:{backgroundImage:'url("'+avatarUrl({avatarSeed:'world-seat-'+p.id})+'")','--turn-arc':Math.min(360,remaining*(durak?12:8))+'deg'}},active&&h('span',{className:'w491-timer'},remaining)),
+   h('div',{className:'w491-portrait',style:{backgroundImage:'url("'+avatarUrl({avatarSeed:p.avatarSeed||'world-seat-'+p.id})+'")','--turn-arc':Math.min(360,remaining*14.4)+'deg'}},active&&h('span',{className:'w491-timer'},remaining)),
    h('div',{className:'w491-nameplate'},h('strong',null,own?'You':p.name||'Player'),h('span',null,'◈ ',fmt(p.stack))),
-   h('small',{className:'w491-role'},status(p)));
+   h('small',{className:'w491-role'},status(p)),reviewing&&qualifies495(byId(p),p)&&h(Rainbow495,{hand:t.results.handId||t.handId||t.version,at:t.results.endedAt,now}));
  }
  function put(key,cap){
-  if(!selected||!turn||!me)return;
+  if(!selected||!turn||!me||Object.keys(placements).length>=t.need)return;
   if((me[key]||[]).length+Object.entries(placements).filter(([id,r])=>r===key&&id!==selected).length>=cap)return;
   setPlaces(old=>({...old,[selected]:key}));choose(null);
  }
@@ -41,37 +122,40 @@ function WorldCardRoom491({t,send,seatId,now,busy,notice}){
   profile(p,own),
   h('div',{className:'w491-board-rows'},...rows.map(([key,title,cap])=>{
    const staged=own?Object.entries(placements).filter(([id,r])=>r===key).map(([id])=>pending.find(c=>c.id===id)).filter(Boolean):[];
-   const filled=[...(p[key]||[]),...staged];
-   const canPlace=own&&turn&&!!selected&&filled.length<cap;
+   const filled=[...(p[key]||[]),...staged].map(c=>{const r=reviewing&&byId(p)?.resolved?.[c.id];return r?{...r,id:c.id,wildResolved:true}:c});
+   const canPlace=own&&turn&&!!selected&&filled.length<cap&&count<t.need;
    return h('div',{className:'w491-line'+(canPlace?' target':''),key},
     h('div',{className:'w491-rowlabel'},h('small',null,title),h('span',null,filled.length+'/'+cap)),
-    h('div',{className:'w491-slots'},...filled.map((c,i)=>card(c,own&&staged.includes(c)?()=>setPlaces(old=>Object.fromEntries(Object.entries(old).filter(([id])=>id!==c.id))):null,false,c.id||key+i)),...Array.from({length:Math.max(0,cap-filled.length)},(_,i)=>own?h('button',{type:'button',key:'slot'+i,className:'w491-slot',disabled:!canPlace||busy,onClick:()=>put(key,cap),'aria-label':'Place in '+title.toLowerCase()},canPlace?'+':''):h('i',{key:'slot'+i,className:'w491-slot','aria-hidden':true}))),
+    h('div',{className:'w491-slots','data-row':key},...filled.map((c,i)=>card(c,own&&staged.includes(c)?()=>setPlaces(old=>Object.fromEntries(Object.entries(old).filter(([id])=>id!==c.id))):null,false,c.id||key+i)),...Array.from({length:Math.max(0,cap-filled.length)},(_,i)=>own?h('button',{type:'button',key:'slot'+i,className:'w491-slot',disabled:!canPlace||busy,onClick:()=>put(key,cap),'aria-label':'Place in '+title.toLowerCase()},canPlace?'+':''):h('i',{key:'slot'+i,className:'w491-slot','aria-hidden':true})),own&&key==='top'&&h(PrivateDiscards495,{cards:drawn})),
     own&&canPlace&&h('button',{type:'button',className:'w491-place-label',onClick:()=>put(key,cap)},'PLACE'));
   })));
  const result=t.results&&(durak?h('div',{className:'w491-result'},t.results.loser?'Round complete · Durak: '+t.results.loser:'Round complete'):h('div',{className:'w491-result'},...(t.results.rows||[]).map(r=>h('span',{key:r.id},(players.find(p=>p.id===r.id)?.name||'Player')+' · '+(r.foul?'Foul':r.pts+' pts')+' · '+fmt(r.stack)))));
  const header=h('header',{className:'w491-header'},
   button('‹ Lobby',()=>send('lobby')),
-  h('div',{className:'w491-title'},h('strong',null,durak?'DURAK':'CHINESE POKER'),h('small',null,durak?(t.variant==='perevodnoy'?'Transfer':'Classic')+' · '+t.deckSize+' cards':'Open Face · '+fmt(t.point)+' / point')),
+  h('div',{className:'w491-title'},h('strong',null,durak?'DURAK':'CHINESE POKER'),h('small',null,durak?(t.variant==='perevodnoy'?'Transfer':'Classic')+' · '+t.deckSize+' cards':(t.variant==='classic'?'Classic':'Joker')+' · '+fmt(t.point)+' / point')),
   button('Leave',()=>send('leave',{seatId,requestId:crypto.randomUUID()}),!me||!idle&&!me.waiting));
  if(!me)return h('div',{className:'w491-game'},header,h('p',{role:'status'},'Connecting to table…'));
  const opponents=players.filter(p=>!p.me);
  const ownCards=t.cards||[],pairs=t.pairs||[];
- const statusText=notice||(idle?(me.ready?'Waiting for another ready player…':'Preparing your seat…'):turn?durak?(t.defenderId===mine?'Defend or take the cards':'Choose a card to attack'):'Place '+t.need+' cards and confirm':'Waiting for '+(players.find(p=>p.id===t.turnId)?.name||'player'));
+ const statusText=notice||(reviewing?'Hand complete':idle?(me.ready?'Waiting for another ready player…':'Preparing your seat…'):turn?durak?(t.defenderId===mine?'Defend or take the cards':'Choose a card to attack'):(count===t.need?(pending.length>t.need?'Unplaced cards will be discarded':'Ready to confirm'):'Place '+(t.need-count)+' more'+(pending.length>t.need?' · Discard '+(pending.length-t.need):'')):'Waiting for '+(players.find(p=>p.id===t.turnId)?.name||'player'));
  const idleView=h('div',{className:'w491-waiting'},
   h('div',{className:'w491-idle-opponents'},...opponents.map(p=>profile(p)),opponents.length===0&&h('div',{className:'w491-open-seat'},h('span',null,'♧'),'Open seat')),
   h('div',{className:'w491-welcome'},h(WBrand),h('span',{className:'w491-waiting-progress','aria-hidden':true}),h('strong',null,result?'Hand complete':'Waiting for players'),result),
   profile(me,true));
  const activeDurak=h('div',{className:'w491-durak-layout'},
-  h('div',{className:'w491-durak-opponents'},...opponents.map(p=>h('div',{key:p.id,className:'w491-durak-seat'},profile(p),!p.out&&p.cardCount>0&&h('div',{className:'w491-opponent-fan','aria-label':p.cardCount+' cards'},...Array.from({length:Math.min(4,p.cardCount)},(_,i)=>card(null,null,false,'back'+i)))))),
+  h('div',{className:'w491-durak-opponents'},...opponents.map(p=>h('div',{key:p.id,className:'w491-durak-seat'},profile(p),!p.out&&p.cardCount>0&&h('div',{className:'w491-opponent-fan','aria-label':p.cardCount+' cards'},...Array.from({length:Math.min(6,p.cardCount)},(_,i)=>card(null,null,false,'back'+i)))))),
   h('div',{className:'w491-battle'},h('div',{className:'w491-stock'},h('div',{className:'w491-deck'},t.stock>0&&card(null,null,false,'deck'),h('b',null,t.stock??0)),h('div',{className:'w491-trump'},t.trump?card(t.trump,null,false,'trump'):t.trumpSuit?h('b',{className:'w491-trump-suit'},t.trumpSuit):null,h('small',null,'TRUMP'))),
-   h('div',{className:'w491-battle-center'},h('div',{className:'w491-table-mark'},h(WBrand)),h('div',{className:'w491-pairs','aria-label':'Attack and defence cards'},...pairs.map((p,i)=>h('div',{className:'w491-pair',key:i},card(p.a,null,false,'attack'),p.d&&card(p.d,null,false,'defence')))),pairs.length===0&&!turn&&h('span',{className:'w491-empty-battle'},'Waiting for attack'))),
-  h('div',{className:'w491-hero-area'},profile(me,true),h('div',{className:'w491-own','data-long':ownCards.length>7,'aria-label':'Your cards'},...ownCards.map(c=>card(c,turn?()=>choose(c.id===selected?null:c.id):null,selected===c.id)))));
+   h('div',{className:'w491-battle-center'},h('div',{className:'w491-table-mark'},h(WBrand)),h('div',{className:'w491-pairs','data-n':pairs.length,'aria-label':'Attack and defence cards'},...pairs.map((p,i)=>h('div',{className:'w491-pair',key:i},card(p.a,null,false,'attack'),p.d&&card(p.d,null,false,'defence')))),pairs.length===0&&!turn&&h('span',{className:'w491-empty-battle'},'Waiting for attack'))),
+  h('div',{className:'w491-hero-area'},profile(me,true),h('div',{className:'w491-own','data-long':ownCards.length>8,style:{'--n':ownCards.length},'aria-label':'Your cards'},...ownCards.map((c,i)=>{
+    const angle=ownCards.length>8?0:(i-(ownCards.length-1)/2)*Math.min(6,32/ownCards.length);
+    return h('div',{key:c.id,className:'pt495-inhand',style:{'--angle':angle+'deg','--rise':(angle*angle*.05)+'px','--order':i}},card(c,turn?()=>choose(c.id===selected?null:c.id):null,selected===c.id));
+   }))));
  const activeOfc=h('div',{className:'w491-ofc-layout'},
   h('div',{className:'w491-opponents','data-count':opponents.length},...opponents.map(p=>board(p,false))),
-  h('div',{className:'w491-own-section'},board(me,true),h('div',{className:'w491-own w491-pending','aria-label':'Cards to place'},...pending.filter(c=>!placements[c.id]).map(c=>card(c,turn?()=>choose(c.id===selected?null:c.id):null,selected===c.id)))));
- return h('div',{className:'ww-game w491-game '+(durak?'w494-durak':'w494-ofc'),'data-idle':idle,dir:'ltr'},header,
-  h('main',{className:'w491-felt'},idle?idleView:durak?activeDurak:activeOfc),
+  h('div',{className:'pt495-signature'},h(WBrand)),h('div',{className:'w491-own-section'},board(me,true),!reviewing&&h('div',{className:'w491-own w491-pending','data-big':pending.length>5,'aria-label':'Cards to place'},...pending.filter(c=>!placements[c.id]).map(c=>card(c,turn&&count<t.need?()=>choose(c.id===selected?null:c.id):null,selected===c.id)))));
+ return h('div',{className:'ww-game w491-game '+(durak?'w494-durak':'w494-ofc'),'data-idle':idle,'data-review':reviewing,'data-ptback':back495(),dir:'ltr'},header,
+  h('main',{className:'w491-felt'},idle&&!reviewing?idleView:durak?activeDurak:activeOfc),
   h('footer',{className:'w491-dock'},
    h('div',{className:'w491-status',role:'status'},h('span',null,statusText),turn&&h('b',null,remaining+'s')),
-   idle?(!me.ready&&button('READY',()=>action('ready'),!t.ready,true)):turn&&(durak?h('div',{className:'w491-controls'},button('PLAY',()=>action('play',{cardId:selected}),!selected,true),t.defenderId===mine?button('TAKE',()=>action('take'),!pairs.length):button('PASS',()=>action('pass'),!pairs.length||pairs.some(p=>!p.d))):h('div',{className:'w491-controls'},button('RESET',()=>{setPlaces({});choose(null)},!count&&!selected),button('CONFIRM '+count+'/'+t.need,()=>action('place',{placements}),count!==t.need,true)))));
+   idle?(!t.results&&!me.ready&&button('READY',()=>action('ready'),!t.ready,true)):turn&&(durak?h('div',{className:'w491-controls'},button('PLAY',()=>action('play',{cardId:selected}),!selected,true),t.defenderId===mine?button('TAKE',()=>action('take'),!pairs.length):button('PASS',()=>action('pass'),!pairs.length||pairs.some(p=>!p.d))):h('div',{className:'w491-controls'},button('RESET',()=>{setPlaces({});choose(null)},!count&&!selected),button('CONFIRM '+count+'/'+t.need,()=>action('place',{placements}),count!==t.need,true)))));
 }

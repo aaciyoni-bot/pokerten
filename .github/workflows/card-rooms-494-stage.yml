@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/site" "$RUNNER_TEMP/native/qa"
           tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
-          cp releases/radiance-485/{fixture.py,mock.js,review.js} releases/card-rooms-494/{cards.js,cards.css,patch.py,qa.cjs} releases/world-card-mtt-491/mock-extra.js "$RUNNER_TEMP/native/qa/"
+          cp releases/radiance-485/{fixture.py,mock.js,review.js} releases/card-rooms-494/{cards.js,cards.css,patch.py,qa.cjs,clubqa.cjs,scenario.js} releases/world-card-mtt-491/mock-extra.js "$RUNNER_TEMP/native/qa/"
           cd "$RUNNER_TEMP/native/qa"
           node --check cards.js
           python3 - <<'PY'
@@ -62,7 +62,7 @@ jobs:
           import shutil
           test=Path('../public-fixture')
           test.mkdir()
-          for pat in ['index.html','vendor/*.js','vendor/*.css','assets/js/*.js','assets/css/*.css','assets/design/*table*.webp','assets/design/*rail*.webp','assets/avatars/*','assets/*css']:
+          for pat in ['index.html','vendor/*.js','vendor/*.css','assets/js/*.js','assets/css/*.css','assets/design/poker-deck-ivory.webp','assets/brand/login-wordmark-v336.webp','assets/design/*table*.webp','assets/design/*rail*.webp','assets/avatars/*','assets/*css']:
             for f in Path('../site').glob(pat):
               if not f.is_file():continue
               dest=test/f.relative_to('../site')
@@ -76,18 +76,22 @@ jobs:
           PY
           mkdir out
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
-          cat mock-extra.js >> mock.js
+          cat mock-extra.js scenario.js >> mock.js
           # Both extracted bundles use the verified native vendor payload, not the obsolete 484 marker.
           sed -i "/^assert 'pt-wide484'/,/^print('vendor'/d" fixture.py
           cp -a ../site/vendor "$RUNNER_TEMP/site/vendor"
           python3 fixture.py
-          node qa.cjs
+          node qa.cjs & world=$!
+          node clubqa.cjs & club=$!
+          wait "$world"; wait "$club"
           mv out android-out
           mkdir out
           rm -rf ../site
           ln -s "$RUNNER_TEMP/site" ../site
           python3 fixture.py
-          node qa.cjs
+          node qa.cjs & world=$!
+          node clubqa.cjs & club=$!
+          wait "$world"; wait "$club"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -17,7 +17,15 @@ function settings(type,raw={},club={}){
   if(typeof raw.tableName!=='string'||raw.tableName.trim().length>60)A.fail('invalid-argument','Use a table name of up to 60 characters');
   const name=raw.tableName.trim();if(name)result.tableName=name;
  }
- if(type==='ofc')result.stake=A.number(raw.stake,5,.25,buyIn);
+ if(type==='ofc'){
+  result.stake=A.number(raw.stake,5,.25,buyIn);
+  if(raw.jokers!==undefined&&typeof raw.jokers!=='boolean')A.fail('invalid-argument','Choose a valid Joker setting');
+  if(raw.variant!==undefined&&!['classic','joker'].includes(raw.variant))A.fail('invalid-argument','Choose Classic or Joker');
+  result.jokers=raw.jokers??(raw.variant!=='classic');
+  result.variant=result.jokers?'joker':'classic';
+  if(raw.variant!==undefined&&result.variant!==raw.variant)A.fail('invalid-argument','Conflicting Joker settings');
+  result.deckSize=result.jokers?54:52;
+ }
  else{result.deckSize=A.number(raw.deckSize,36,36,52,true);if(![36,52].includes(result.deckSize))A.fail('invalid-argument','Choose 36 or 52 cards');result.variant=raw.variant==='perevodnoy'?'perevodnoy':'classic';result.bluffEnabled=raw.bluff===true||raw.bluffEnabled===true;}
  return result;
 }
@@ -109,6 +117,16 @@ async function tickState(tx,db,ref,pub,t,uid,now){
 }
 exports.pkCardTableCreate=onCall(opts,async r=>{
  require('./pokerSecurity').requirePokerAvailable();
+ // A dedicated, read-only request type is rejected by older clients' servers,
+ // even when a generic callable wrapper has attached a request identifier.
+ if(r.data?.type==='ofcVariants'){
+  A.uid(r);
+  const cid=A.key(r.data.clubId),db=getFirestore();
+  return db.runTransaction(async tx=>{
+   await A.tableManager(tx,db,cid,r);
+   return {ofcVariants:2,variants:['classic','joker']};
+  });
+ }
  return A.command(r,'card-table-create',async(tx,db,uid,now)=>{
   const cid=A.key(r.data.clubId),type=r.data.type;if(!['durak','ofc'].includes(type))A.fail('invalid-argument','Unknown card game');
   const club=await A.tableManager(tx,db,cid,r);A.assertClubOpen(club);

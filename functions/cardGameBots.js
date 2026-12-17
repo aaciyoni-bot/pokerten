@@ -109,7 +109,7 @@ function futureDraws(t,p,rng,count){
  const seen=new Set([...p.pending,...p.disc,...ROWS.flatMap(r=>p[r])].map(c=>c.id));
  for(const q of Object.values(t.players))if(q.uid!==p.uid)for(const row of ROWS)for(const c of q[row])if(!c.hidden)seen.add(c.id);
  const pool=[];let i=0;for(const suit of ['♠','♥','♦','♣'])for(let v=2;v<=14;v++){const c={id:'o'+i++,suit,v};if(!seen.has(c.id))pool.push(c);}
- for(const id of ['oj1','oj2'])if(!seen.has(id))pool.push({id,suit:'🃏',v:0});
+ if(t.settings?.jokers!==false)for(const id of ['oj1','oj2'])if(!seen.has(id))pool.push({id,suit:'🃏',v:0});
  for(let k=pool.length-1;k>0;k--){const j=Math.floor(rng()*(k+1));[pool[k],pool[j]]=[pool[j],pool[k]];}
  return Array.from({length:count},(_,j)=>pool.slice(j*3,j*3+3));
 }

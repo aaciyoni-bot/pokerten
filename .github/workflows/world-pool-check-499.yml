@@ -1,0 +1,48 @@
+name: Verify WORLD pool version and FIVE-O availability
+on:
+  push:
+    branches: [codex/world-pool-check-499]
+    paths: ['.github/workflows/world-pool-check-499.yml']
+permissions: {}
+jobs:
+  metadata:
+    if: github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cd "$RUNNER_TEMP" && npm install --ignore-scripts --no-audit --no-fund firebase-tools@16.0.0
+      - name: Match release fingerprints in memory and report service availability only
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          trap 'rm -f firebase-debug.log check.cjs' EXIT
+          cat > check.cjs <<'JS'
+          const {getEnvironmentVariablesHash, getSecretsHash, getEndpointHash}=require('./node_modules/firebase-tools/lib/deploy/functions/cache/hash.js');
+          const known={"6087d950908b86f3764d1071a72fd3c61eb1c86e": "491", "ed5eaf3e9d81b1bc80805f4049c234644811d0f5": "495b", "11807e5de26040fc1eab2a3403bb27eb8ee3b686": "495", "696ebf86afc03c183412487b3e970c7b6c71219e": "497", "72432c374621e68d44bd843c84136a0f0d43e049": "494"};
+          let data='';
+          process.stdin.setEncoding('utf8');
+          process.stdin.on('data', chunk=>data+=chunk);
+          process.stdin.on('end',()=>{
+            let response;
+            try{response=JSON.parse(data)}catch{process.exit(1)}
+            const rows=response.result;
+            if(!Array.isArray(rows)||!rows.length)process.exit(1);
+            for(const name of ['pkWorld','pkWorldCashLoop','fiveO','fiveOClock','fiveOAdmin','pkCardTableCreate','pkFindClubByCode']){
+              const entry=rows.find(x=>x.id===name&&x.region==='us-central1');
+              if(!entry){console.log(name,'absent');continue}
+              console.log(name,entry.state==='ACTIVE'?'active':'listed');
+              if(!name.startsWith('pkWorld'))continue;
+              const {FIREBASE_CONFIG,GCLOUD_PROJECT}=entry.environmentVariables||{};
+              const env=getEnvironmentVariablesHash({environmentVariables:{FIREBASE_CONFIG,GCLOUD_PROJECT}});
+              const fingerprint=Object.keys(known).find(key=>getEndpointHash(key,env,getSecretsHash(entry))===entry.hash);
+              console.log(name,'release',known[fingerprint]||'unmatched');
+            }
+          });
+          JS
+          ./node_modules/.bin/firebase functions:list --non-interactive --project pokerten --json | node check.cjs

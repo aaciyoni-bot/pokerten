@@ -7,6 +7,12 @@ window.resumeCalls=[];
 props.onJoinPoker=t=>window.resumeCalls.push(['join',t.docId]);
 const mockFx=window.fb.fx;
 window.fb.fx=async(name,args)=>{
+ if(name==='pkWorld' && location.search.includes('worldSeat')){
+   const res=await mockFx(name,args);
+   if(args.op==='lobby')return {...res,seat:{id:'world42',pool:'PLO62',table:'PLO6',stack:100}};
+   if(args.op==='table')window.resumeCalls.push(['table',args.seatId]);
+   return res;
+ }
  if(name!=='pkLeave')return mockFx(name,args);
  window.resumeCalls.push(['leave',args.tableId]);
  return {};
@@ -82,6 +88,16 @@ assert.notEqual(fixture,original,'Missing offline props insertion point');
     assert.deepEqual(await calls(),expected);
     assert.deepEqual(errors,[]);
    }
+   await p.goto('https://test.invalid/review.html?world&worldSeat');
+   const world=p.locator('[data-resume-table="world42"]');
+   await world.waitFor();
+   assert.equal(await world.locator('.pt-resume-title').innerText(),'PLO6 · 2/4');
+   assert.equal(await world.locator('.pt-resume-exit').count(),0);
+   await world.scrollIntoViewIfNeeded();
+   await p.screenshot({path:'out/return-'+width+'-world.png'});
+   await press(world.locator('.pt-resume-go'));
+   assert.deepEqual(await calls(),[['table','world42']]);
+   assert.deepEqual(errors,[]);
    await p.close();
    console.log('Return to table OK',width);
   }

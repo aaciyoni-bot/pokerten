@@ -1,0 +1,32 @@
+name: POKERTEN design review
+on:
+  push:
+    branches: [design/pt-obsidian-preview]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: design-preview
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49893157034
+          artifact-ids: 17041804328
+          merge-multiple: true
+          path: base
+      - run: |
+          mkdir site
+          tar -xf base/artifact.tar -C site
+          cd design-preview
+          python inspect_site.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: design-review
+          path: design-preview/out
+          retention-days: 7

@@ -1,16 +1,26 @@
-name: FIVE-O client verification
+name: POKERTEN FIVE-O, accounting 497 and Android OTA 0.478.34
 on:
   push:
-    branches: [feature/five-o-pokerten]
-    paths: [ 'releases/five-o/**', '.github/workflows/five-o-check.yml' ]
+    branches: [feature/five-o-pokerten, main]
+    paths:
+      - 'releases/five-o/**'
+      - '.github/workflows/five-o-check.yml'
   workflow_dispatch: {}
-permissions:
-  contents: read
-  actions: read
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  check:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 24
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+      ready: ${{ steps.ready.outputs.ready }}
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,12 +28,18 @@ jobs:
           sparse-checkout: |
             releases/five-o
             releases/radiance-485
-      - name: Check immutable published client
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify immutable production release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17135098996" |
-            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50097387643 and .workflow_run.head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1" and .digest == "sha256:01127b9aa87590c089cfeb565b91a6c998de9b920b50df6328a6f2f7fb30cadb"' >/dev/null
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50097387643 and
+                   .workflow_run.head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1" and
+                   .digest == "sha256:01127b9aa87590c089cfeb565b91a6c998de9b920b50df6328a6f2f7fb30cadb"' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/50097387643" |
             jq -e '.conclusion == "success" and .head_sha == "bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1"' >/dev/null
       - uses: actions/download-artifact@v4
@@ -33,56 +49,164 @@ jobs:
           artifact-ids: 17135098996
           merge-multiple: true
           path: ${{ runner.temp }}/base
-      - name: Prepare the live web client for offline compatibility tests
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/site"
-          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
-          cd "$RUNNER_TEMP/site"
-          echo 'cf4ce192ced319ec6f75c710f78ed369dc3c87a1ccf2c8dc0c8d0dc03360cb54  index.html' | sha256sum -c -
-          grep -q 'name="app-version" content="496"' index.html
-          grep -q 'function WorldCardRoom491(' index.html
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Verify both assembled clients, full hands, rematches and offline review
+      - name: Assemble web and Android, test accounting, and verify the exact OTA payload
+        id: pack
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
           cp -a releases/five-o "$RUNNER_TEMP/qa"
           cp releases/radiance-485/{mock.js,review.js} "$RUNNER_TEMP/qa/"
           cd "$RUNNER_TEMP"
-          mkdir -p out native
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib,json,zipfile,shutil
-          root=Path('site/mobile-updates/android-13')
-          m=json.loads((root/'latest.json').read_text())
-          assert m['version']=='0.478.33'
-          assert m['checksum']=='6cddc7f9339c39d7339b1fa75d679716b491da93d269e133f757320202ac7caa'
-          z=root/Path(m['url']).name
-          assert hashlib.sha256(z.read_bytes()).hexdigest()==m['checksum']
-          with zipfile.ZipFile(z) as fp:
-            assert all(not k.startswith('/') and '..' not in Path(k).parts for k in fp.namelist())
-            fp.extractall('native')
-          shutil.copytree('native/vendor','site/vendor',dirs_exist_ok=True)
-          PY
-          for client in native site; do
-            python3 qa/patch.py "$client/index.html" "$client/index.html"
-            grep -q 'id="pt-fast-tap"' "$client/index.html"
-            grep -q 'function SeatReturnCard(' "$client/index.html"
-            python3 qa/fixture.py "$client" qa
-          done
+          node --test qa/rules.test.cjs
           node --check qa/table.js
           node --check qa/lobby.js
           node --check qa/observer.js
+          python3 -B qa/release/build.py
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          sha256sum report.json
+      - name: Exercise packaged game, GOD permissions and lobby positions in isolated Chrome
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir out
+          # Synthetic fixtures are created only after the actual Pages tar is sealed.
+          cp -a native/vendor/. site/vendor/
+          for client in native site; do
+            python3 -B qa/fixture.py "$client" qa
+          done
           npm install --no-audit --no-fund --ignore-scripts playwright-core@1.55.0
           cp qa/pack_preview.py .
-          python3 pack_preview.py
+          python3 -B pack_preview.py
           node qa/qa.cjs
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && github.ref != 'refs/heads/main'
         with:
           name: synthetic-five-o-layout
           path: ${{ runner.temp }}/out/*.png
-          retention-days: 3
+          retention-days: 2
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/five-o-pokerten'
+        with:
+          name: five-o-tested
+          path: ${{ runner.temp }}/report.json
+          retention-days: 14
+          if-no-files-found: error
+      - name: Require an explicit backend release and byte-identical tested client
+        id: ready
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          marker=releases/five-o/release/ready.json
+          jq -e '.publish==true and (.server|test("^[0-9a-f]{40}$")) and (.staging|type=="number")' "$marker" >/dev/null
+          stage="$(jq -r '.staging' "$marker")"
+          [[ "$stage" =~ ^[0-9]+$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/runs/$stage" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .event == "push" and
+                 .head_branch=="feature/five-o-pokerten" and .path==".github/workflows/five-o-check.yml" and
+                 .conclusion=="success"' >/dev/null
+          id="$(gh api "$api/runs/$stage/artifacts" --jq '.artifacts[] | select(.name=="five-o-tested" and .expired==false) | .id')"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "$api/artifacts/$id/zip" > "$RUNNER_TEMP/tested.zip"
+          unzip -p "$RUNNER_TEMP/tested.zip" report.json | cmp - "$RUNNER_TEMP/report.json"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.ready.outputs.ready == 'true'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepare.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Reject missing backend, moved branch or concurrent live changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = bdb50e46d87a6ec9a7fcdaa996d126b49ececdd1
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 25 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o asset
+            echo "$digest  asset" | sha256sum -c - >/dev/null || { echo "Different: /$path"; exit 1; }
+            echo "Verified before publication: /$path"
+          done < guards
+          for name in fiveO fiveOAdmin; do
+            code=$(curl -sS --max-time 60 --retry 2 -H 'Content-Type: application/json' --data '{"data":{}}' -o result -w '%{http_code}' "https://us-central1-pokerten.cloudfunctions.net/$name")
+            test "$code" = 401
+            jq -e '.error.status=="UNAUTHENTICATED"' result >/dev/null
+            echo "Verified anonymous requests rejected: $name"
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish web 497 and Android OTA 0.478.34
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+      - name: Diagnose Pages sync
+        if: failure() && steps.pages.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq '{status, error}'
+
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Verify live web and accounting files, Android manifest and entire OTA
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded &&
+                 echo "$digest  downloaded" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending
+            sleep 10
+          done
+          test -f verified
+          for name in fiveO fiveOAdmin; do
+            code=$(curl -sS --max-time 60 --retry 2 -H 'Content-Type: application/json' --data '{"data":{}}' -o result -w '%{http_code}' "https://us-central1-pokerten.cloudfunctions.net/$name")
+            test "$code" = 401
+            jq -e '.error.status=="UNAUTHENTICATED"' result >/dev/null
+          done

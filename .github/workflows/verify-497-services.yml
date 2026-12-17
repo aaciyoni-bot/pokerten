@@ -1,0 +1,29 @@
+name: Verify existing POKERTEN card services for release 497
+on:
+  push:
+    branches: [codex/verify-497-services]
+    paths: ['.github/workflows/verify-497-services.yml']
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'aaciyoni-bot/pokerten'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools@16.0.0 --ignore-scripts --no-fund --no-audit
+      - name: Check deployed card functions without invoking them
+        env:
+          FIREBASE_TOKEN: ${{ secrets.FIREBASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP"
+          trap 'rm -f functions.json firebase-debug.log' EXIT
+          firebase functions:list --non-interactive --project pokerten --json >functions.json
+          jq -e '.status == "success" and (.result|type=="array")' functions.json >/dev/null
+          jq -r '.result[] | select(.id|IN("pkWorld","pkCardGame","pkCardTableCreate","pkCardPeek","pkSettlement","pkCardTick","pkCardScheduler")) | [.id,.state,.platform,.runtime] | @tsv' functions.json
+          jq -e '(.result|map(.id)) as $deployed | ["pkWorld","pkCardPeek","pkCardGame","pkCardTableCreate"] - $deployed | length==0' functions.json >/dev/null

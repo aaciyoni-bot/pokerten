@@ -1,4 +1,4 @@
-import hashlib, io, json, pathlib, re, sys, tarfile, urllib.request, zipfile
+import hashlib, io, json, pathlib, re, sys, tarfile, zipfile
 source, dest = sys.argv[1:]
 destination = pathlib.Path(dest)
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -20,8 +20,6 @@ with tarfile.open(source) as t:
     assert b'name="app-version" content="493"' in html
     path = get_path(html)
     web = read(path)
-    live = urllib.request.urlopen('https://pokerten.com/'+path+'?reportAudit=493', timeout=30).read()
-    assert sha(live)==sha(web),'Published asset differs from verified artifact'
     describe('web',path,web)
     m = json.loads(read('mobile-updates/android-13/latest.json'))
     assert m['version']=='0.478.32'

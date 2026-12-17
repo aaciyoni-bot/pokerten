@@ -39,6 +39,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/report-audit"
           python3 releases/report-attribution-audit/extract.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/report-audit"
           npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          echo 'Checking source workbook and existing export format'
+          node scripts/build-settlement-ui.cjs --check
+          node scripts/build-clubculation.cjs --check
+          node --test tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs
+          node tests/ui/settlement-export.test.cjs
           for variant in web android; do
             echo "Checking $variant production report"
             REPORT_CLIENT="$RUNNER_TEMP/report-audit/$variant.js" node --test tests/report-agent-attribution.test.cjs

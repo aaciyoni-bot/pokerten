@@ -1,0 +1,50 @@
+<style id="pt-fast-tap">
+/* Keep more specific scroll and drag rules in charge of gesture ownership. */
+:where(button, a[href], summary, input[type=submit], input[type=button],
+       input[type=reset], [role=button]:not(canvas), [role=tab], [role=menuitem],
+       [role=switch], .tbl-row) {
+  touch-action: manipulation;
+}
+html body [data-pt-down] {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}
+/* No reflow, no change to transforms, and no persistent focus changes. */
+html body [data-pt-down]:not(:disabled,[aria-disabled=true],[aria-busy=true]) {
+  outline: 2px solid rgba(192, 235, 255, .9) !important;
+  outline-offset: -2px !important;
+}
+</style>
+<script id="pt-fast-tap-input">
+(() => {
+  // Mobile browsers may defer :active until they can distinguish a tap from a scroll.
+  // Only paint the target. All activation stays with the existing click handlers.
+  const controls = 'button,a[href],summary,input[type=submit],input[type=button],input[type=reset],[role=button],[role=tab],[role=menuitem],[role=switch],.tbl-row,.cursor-pointer';
+  const excluded = 'canvas,textarea,select,input:not([type=button],[type=submit],[type=reset]),[contenteditable=true],:disabled,[aria-disabled=true],[aria-busy=true],[draggable=true],[role=slider],.rummy-tile';
+  const options = {capture:true, passive:true};
+  let press;
+  function clear() {
+    if (!press) return;
+    press.target.removeAttribute('data-pt-down');
+    press = undefined;
+    window.removeEventListener('pointermove', move, options);
+  }
+  function move(e) {
+    if (press && press.id === e.pointerId &&
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) clear();
+  }
+  window.addEventListener('pointerdown', e => {
+    clear();
+    if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return;
+    const target = e.target.closest(controls);
+    if (!target || e.target.closest(excluded) || target.style?.touchAction === 'none') return;
+    press = {target, id:e.pointerId, x:e.clientX, y:e.clientY};
+    target.setAttribute('data-pt-down', '');
+    window.addEventListener('pointermove', move, options);
+  }, options);
+  for (const type of ['pointerup','pointercancel','dragstart','pagehide','scroll'])
+    window.addEventListener(type, clear, options);
+  window.addEventListener('blur', clear);
+  document.addEventListener('visibilitychange', clear, options);
+})();
+</script>

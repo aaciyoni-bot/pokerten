@@ -37,3 +37,20 @@ function ptMove506(activate,scope,style){
   }
  };
 }
+
+// Register before the app's window-level router. At the window target a later
+// capture listener cannot reliably undo a route change on all WebViews.
+let ptModalBack506=null;
+window.addEventListener('popstate',e=>{
+ const handle=ptModalBack506;
+ if(!handle)return;
+ ptModalBack506=null;
+ e.stopImmediatePropagation();
+ handle();
+},true);
+function ptPopViewer506(){
+ const discard=()=>{};
+ ptModalBack506=discard;
+ setTimeout(()=>{if(ptModalBack506===discard)ptModalBack506=null},600);
+ history.back();
+}

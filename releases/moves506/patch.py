@@ -89,6 +89,23 @@ function fiveMoveKey506(""")
 """)
     one("back:leave,busy:false,notice:'',act:()=>{}}):", """back:leave,busy:false,notice:'',act:()=>{},
    toolbar:!publicOnly&&allowed()&&ptView506(leave,true,'Close GOD view')}):""")
+    # Revocation closes the overlay without sending a second Back to the main router.
+    one('''    const consume=e=>e.stopImmediatePropagation();
+    window.addEventListener('popstate',consume,{once:true,capture:true});
+    setTimeout(()=>window.removeEventListener('popstate',consume,true),600);
+    history.back();''','''    ptPopViewer506();''')
+    one("try{history.pushState({...history.state,ptGallery501:true},'');window.addEventListener('popstate',back,true)}catch{}",
+        '''try{
+   history.pushState({...history.state,ptGallery501:true},'');
+   if(cards)ptModalBack506=close;else window.addEventListener('popstate',back,true);
+  }catch{}''')
+    one('''   window.removeEventListener('popstate',back,true);
+   if(d.open)d.close();
+   if(history.state?.ptGallery501){''','''   if(cards&&ptModalBack506===close)ptModalBack506=null;
+   window.removeEventListener('popstate',back,true);
+   if(d.open)d.close();
+   if(cards&&history.state?.ptGallery501)ptPopViewer506();
+   else if(history.state?.ptGallery501){''')
     return s
 
 if __name__=='__main__':

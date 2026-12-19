@@ -1,0 +1,96 @@
+/* Two small hands, above the tray and outside the board's drag targets. */
+#root .pt507-sort{
+ --btn-h:clamp(36px,4.8dvh,44px);
+ display:flex;align-items:center;justify-content:center;gap:10px;
+ width:100%;position:relative;isolation:isolate;flex-shrink:0;
+ margin:1px auto 4px;line-height:1;user-select:none;-webkit-user-select:none
+}
+#root .pt507-sort::before,#root .pt507-sort::after{
+ content:"";height:1px;max-width:86px;flex:1;background:linear-gradient(90deg,transparent,#51bfff80)
+}
+#root .pt507-sort::after{transform:scaleX(-1)}
+#root .pt507-sort button{
+ box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+ height:var(--btn-h);min-width:0;width:clamp(84px,25vw,104px);gap:3px;
+ border:1px solid #64c6f6a8;border-radius:11px;cursor:pointer;padding:0;
+ box-shadow:inset 0 1px 0 #baf1ff47,0 2px 4px #010817a8;
+ background:linear-gradient(180deg,#1a4972,#0a274c 55%,#091c39);-webkit-tap-highlight-color:transparent
+}
+#root .pt507-sort button[aria-pressed=true]{
+ border-color:#ffd97b;background:linear-gradient(#7b5822,#482e0b);
+ box-shadow:0 0 10px #efb3404d,inset 0 0 8px #ffc34845
+}
+#root .pt507-sort button:focus-visible{outline:2px solid white;outline-offset:2px}
+#root .pt507-sort button:active:enabled{filter:brightness(1.23)}
+#root .pt507-sort button:disabled{cursor:default;opacity:.56}
+#root .pt507-sort button span{
+ display:flex;flex-direction:column;align-items:center;justify-content:center;
+ width:calc(var(--btn-h) * .50);height:calc(var(--btn-h) * .71);
+ border-radius:3px;box-shadow:0 1px 0 1px #01112b99;
+ background:linear-gradient(145deg,#fff,#eee9da);color:#ce2134;
+ font:900 calc(var(--btn-h) * .39)/1 Arial,sans-serif;letter-spacing:0
+}
+#root .pt507-sort button span::after{content:attr(data-pip);font:900 calc(var(--btn-h) * .26)/1 Arial,sans-serif}
+#root .pt507-sort button span[data-pip="♠"]{color:#101722}
+#root .pt507-sort button span[data-pip="♦"]{color:#0860b5}
+#root .pt507-sort strong{font-size:11px;color:#ffbec8;max-width:80px;text-align:center;line-height:1.15}
+#root .pt507-sort:has(strong){gap:6px}
+#root .pt507-sort:has(strong)::before,#root .pt507-sort:has(strong)::after{display:none}
+#root .pt507-fantasy .w491-own-section{gap:0}
+#root .pt507-fantasy .w491-pending[data-big=true]{padding-block:2px 6px;min-height:calc(var(--card) * 2.8 + 12px);align-content:center}
+#root .pt507-fantasy .w491-board.own-board{padding-bottom:3px}
+#root .pt507-next{color:#ffe18a;font-weight:800;font-size:11px;line-height:1.25;text-align:left;margin-top:3px}
+@media(orientation:portrait) and (max-height:830px){
+ #root .pt507-fantasy .pt495-signature{height:24px;margin:0}
+ #root .pt507-fantasy .w491-board.own-board{gap:6px;padding-top:5px}
+}
+@media(orientation:portrait) and (max-height:755px){
+ #root .pt507-fantasy .pt495-signature{display:none}
+ #root .pt507-fantasy .w491-board.own-board{--card:min(12vw,5.35dvh)}
+}
+@media(max-height:680px){
+ #root .pt507-sort{--btn-h:34px;margin:0 auto 2px}
+}
+/* A reorder isn't a new deal. Keep the visible cards at their hit targets. */
+#root .pt507-sort:has([aria-pressed=true]) ~ .w491-pending .w491-card,
+#root .pt507-sort:has([aria-pressed=true]) ~ [data-ofc-tray] .ofc-card{animation:none}
+/* Give the rack both rows of cards plus space for the existing controls. */
+#root .ofc-room .ofc-playfield:has(.pt507-sort){gap:4px;padding-block:4px}
+#root .ofc-room .ofc-playfield:has(.pt507-sort) .ofc-opponent [data-public-row]>*{
+ width:min(7vw,3.72dvh,42px)!important;height:min(9.8vw,5.21dvh,59px)!important;min-width:0!important
+}
+#root .ofc-room .ofc-own-board:has(.pt507-sort) .ofc-hero-board{margin-block:2px;padding-block:2px}
+@media(orientation:portrait){
+ #root .pt507-fantasy .pt495-signature{height:clamp(17px,2.6dvh,30px);margin:0}
+ #root .pt507-fantasy .w491-board.own-board{--card:min(12.5vw,5.53dvh,66px);gap:6px;padding-top:4px}
+}
+@media(max-height:790px){
+ #root .ofc-room .ofc-playfield:has(.pt507-sort) .ofc-opponent [data-public-row]>*{
+  width:3.35dvh!important;height:4.69dvh!important
+ }
+ #root .ofc-room .ofc-own-board:has(.pt507-sort) .ofc-hero-board{--slot:min(11.4vw,5.25dvh,60px)}
+}
+@media(max-height:700px){
+ #root .ofc-room .ofc-playfield:has(.pt507-sort){gap:2px;padding-block:2px}
+ #root .ofc-room .ofc-playfield:has(.pt507-sort) .ofc-opponent [data-public-row]>*{
+  width:2.65dvh!important;height:3.71dvh!important
+ }
+ #root .ofc-room .ofc-own-board:has(.pt507-sort) .ofc-hero-board{--slot:4.85dvh;gap:3px;padding-block:1px}
+ #root .pt507-fantasy .w491-board.own-board{--card:min(11.8vw,5.2dvh)}
+}
+
+@media(orientation:portrait) and (max-height:620px) {
+ #root .pt507-fantasy .w491-opponents .w491-board{--card:2.92dvh;padding-block:1px;gap:2px}
+ #root .pt507-fantasy .w491-board.own-board{--card:4.98dvh;gap:3px;padding-block:2px}
+ #root .pt507-fantasy .w491-board-rows{gap:2px}
+ #root .pt507-fantasy .w491-opponents .w491-rowlabel{gap:0;line-height:1}
+ #root .ofc-room .ofc-playfield:has(.pt507-sort) .ofc-opponent [data-public-row]>*{width:2.25dvh!important;height:3.15dvh!important}
+ #root .ofc-room .ofc-own-board:has(.pt507-sort) .ofc-hero-board{--slot:4.4dvh;gap:2px;padding-block:0;margin-block:1px}
+ #root .ofc-room .ofc-own-board:has(.pt507-sort) .pt495-controls button{min-height:32px;padding-block:2px}
+}
+#root .pt507-line{
+ display:flex;gap:4px;justify-content:center;align-items:center;flex:0 0 100%;min-width:0;
+ container-type:inline-size
+}
+#root .pt507-fantasy .pt507-line .w491-card{--face:min(var(--card),var(--line-fit))}
+#root .ofc-room .ofc-own-board [data-ofc-tray][data-many=true] .pt507-line .ofc-card{--deal:min(8.65vw,4.15dvh,48px,var(--line-fit))}

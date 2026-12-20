@@ -1,0 +1,152 @@
+/* Show a proper trump, and only its suit once the last stock card is gone. */
+#root .durak-room .durak-stage:has(>.durak-stock){
+ --tc:clamp(34px,min(11.8vw,5.45dvh),54px);
+ padding-top:calc(var(--tc)*1.4 + 16px)!important;
+}
+#root .durak-room .durak-stage>.durak-stock{
+ display:grid;grid-template-columns:1.36fr .85fr .98fr 1.2fr;align-items:center;gap:0;
+ inset:0 0 auto;margin:auto;width:100%;max-width:620px;
+ height:calc(var(--tc)*1.4 + 16px);padding:0 7px;box-sizing:border-box;
+ background:linear-gradient(90deg,transparent,#123a683d 20%,#0b264b88 50%,#123a683d 80%,transparent);
+}
+#root .durak-room .durak-stock:after{content:"";position:absolute;bottom:0;left:3%;right:3%;height:1px;background:linear-gradient(90deg,transparent,#69bcff80,transparent)}
+#root .durak-room .durak-stock>div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;line-height:1.15;min-width:0}
+#root .durak-room .durak-stock>div+div{border-left:1px solid #92c9ff38}
+#root .durak-room .durak-stock small,#root .w494-durak .w491-trump small{color:#b7d5f4;letter-spacing:.055em;font-size:clamp(10px,2.75vw,13px);font-weight:750;text-transform:uppercase}
+#root .durak-room .durak-stock>div>b{display:flex;justify-content:center;align-items:center;font-size:clamp(16px,4.7vw,22px);line-height:1.15;color:#f5fbff}
+#root .durak-room .durak-stock>div:last-child>b{color:#ffdc7e}
+#root .durak-room .durak-stage .pt512-lead{flex-direction:row;gap:clamp(5px,2.25vw,14px);padding-right:3px}
+#root .durak-room .pt512-lead small,#root .w494-durak .w491-trump small{color:#ffdc88;text-shadow:0 0 8px #ffbd4133}
+#root .w494-durak .w491-trump{--tc:min(14.3vw,8.6dvh,78px);gap:8px}
+#root .durak-stock .pt512-trump,#root .w494-durak .pt512-trump{
+ display:grid;place-items:center;position:relative;box-sizing:border-box;padding:0;
+ flex:none;width:var(--tc);height:calc(var(--tc)*1.4);font-size:var(--tc);
+ background:linear-gradient(145deg,#fffcf2,#ede4ce);color:#101622;border-radius:12% / 8.6%;
+ box-shadow:0 0 0 1.5px #ffd574,0 0 12px #ffb42761,0 3px 6px #02091e99;
+}
+#root .pt512-trump>.card-face{width:100%!important;height:100%!important;min-width:0!important;border:none!important;border-radius:inherit;box-shadow:none!important}
+#root .pt512-trump>.card-face>*{visibility:hidden}
+@media(max-width:360px) {
+ #root .durak-room .durak-stock .pt502-stock{display:none}
+ #root .durak-room .durak-stage>.durak-stock{grid-template-columns:1.55fr .9fr 1fr .95fr}
+}
+@media(max-height:520px){
+ #root .durak-room .durak-stage:has(>.durak-stock){--tc:29px}
+}
+/* The row's content box excludes the tilted corners and the focus ring. */
+#root .durak-room .card-game-dock{min-width:0;max-width:100%;padding-inline:4px}
+#root .durak-room .durak-hand.pt512-hand,#root .w494-durak .w491-own.pt512-hand{
+ display:flex;flex-flow:column nowrap;align-items:center;justify-content:center;flex:none;
+ container-type:inline-size;box-sizing:border-box;
+ width:100%;max-width:100%;min-height:0;min-width:0;
+ padding:10px 11px 13px;overflow:visible;gap:6px;
+}
+#root .w494-durak .w491-hero-area{grid-template-columns:minmax(0,1fr)}
+#root .w494-durak .w491-own.pt512-hand{padding-top:16px}
+#root .pt512-hand>.pt512-line{
+ --cw:min(16cqw,9.6dvh,82px);
+ display:flex;align-items:center;justify-content:center;width:100%;flex:none;min-width:0;
+ --overlap:min(calc(-.09*var(--cw)),calc((100% - 1px - var(--cw)*var(--cols))/var(--seams)));
+}
+#root .w494-durak .pt512-hand>.pt512-line{--cw:min(18cqw,10dvh,90px)}
+#root .pt512-hand:is([data-rows="2"],[data-rows="3"])>.pt512-line{--cw:min(14cqw,7.15dvh,68px)}
+#root .pt512-hand[data-rows="3"]>.pt512-line{--cw:min(12cqw,5.8dvh,58px)}
+#root .pt512-hand:not([data-rows="1"],[data-rows="2"],[data-rows="3"])>.pt512-line{--cw:min(10cqw,4.2dvh,50px)}
+#root .pt512-hand>.pt512-line>:is(button,.pt495-inhand){
+ position:relative;display:block;padding:0;border:0;flex:none;min-width:0;
+ width:var(--cw);height:calc(var(--cw)*1.4);margin:0;transition:none;box-sizing:border-box;
+ border-radius:12% / 8.6%;background:none;line-height:1;
+ transform-origin:center;translate:0 var(--rise);rotate:var(--tilt);transform:none;z-index:auto;
+}
+#root .pt512-hand>.pt512-line>:is(button,.pt495-inhand):not(:first-child){margin-left:var(--overlap)}
+#root .pt512-hand>.pt512-line .card-face,#root .pt512-hand>.pt512-line .w491-card{
+ width:100%!important;height:100%!important;min-width:0!important;border-radius:inherit!important}
+#root .pt512-line .w491-card.selected{transform:translateY(-10px)}
+#root .pt512-hand .pt512-line>button:focus-visible{outline:2px solid #ffe392;outline-offset:2px}
+#root .pt512-line>button[data-pt-down]{filter:brightness(1.15)}
+#root .pt512-line .w491-card{animation-delay:calc(var(--order)*.018s)}
+#root .durak-room .durak-occupied-seat .durak-opponent-fan{
+ max-width:36cqw;overflow:auto;scrollbar-width:none;padding:2px 0 6px;flex-shrink:0
+}
+#root .durak-room .durak-occupied-seat[data-rail=top] .durak-opponent-fan{max-width:85cqw}
+#root .durak-room .durak-opponent-fan>div{flex:none}
+#root .durak-room .durak-occupied-seat:not([data-rail=top]) .durak-opponent-fan{max-width:22cqw}
+#root .durak-room .durak-occupied-seat[data-rail=top] .durak-opponent-fan>div+div{margin-left:clamp(-18px,calc((85cqw - 32px)/var(--opp) - 32px),-14px)!important}
+/* Let the live play area, including its actual safe insets and controls,
+   determine the space available to the centre cards. */
+#root .w494-durak .pt512-line>.pt495-inhand:has(.selected){z-index:8}
+#root .durak-room .durak-occupied-seat>.player-spotlight{pointer-events:none;inset:50% auto auto 50%;translate:-50% -50%;width:72px;height:72px;filter:blur(8px)}
+#root .durak-room .durak-battlefield{--battle-card:min(10cqw,55px,10.85cqh)}
+#root .durak-room .durak-battlefield:is([data-pairs="5"],[data-pairs="6"]){grid-template-columns:repeat(3,max-content)}
+@container (max-height:450px){
+ #root .durak-felt .durak-occupied-seat[data-rail=top]{top:5px!important;transform:translateX(-50%)!important}
+ #root .durak-felt .durak-occupied-seat[data-rail=bottom]{top:auto!important;bottom:7px;transform:translateX(-50%)!important}
+ #root .durak-felt .durak-occupied-seat:is([data-rail=top],[data-rail=bottom])>.relative{
+  display:grid;grid-template-columns:auto auto;align-items:center;justify-content:center;column-gap:6px;
+ }
+ #root .durak-felt .durak-occupied-seat:is([data-rail=top],[data-rail=bottom]) .player-pod{grid-row:1 / span 2;grid-column:1}
+ #root .durak-felt .durak-occupied-seat:is([data-rail=top],[data-rail=bottom]) .action-badge{inset:18px auto auto calc(100% + 5px)!important;transform:translateY(-50%)!important;white-space:nowrap;padding-inline:5px!important;font-size:9px!important}
+ #root .durak-felt .durak-occupied-seat:is([data-rail=top],[data-rail=bottom]) .truncate{margin:0;max-width:60px}
+ #root .durak-felt .durak-occupied-seat[data-rail=top] .durak-opponent-fan{grid-column:1 / -1;justify-self:center;margin-top:2px;max-width:86cqw}
+ #root .durak-felt .durak-occupied-seat[data-rail=top] .action-badge{left:calc(50% + 54px)!important}
+ #root .durak-felt .durak-occupied-seat[data-rail=top] .player-pod{justify-self:end}
+ #root .durak-felt .durak-occupied-seat[data-rail=top] .stack-capsule{justify-self:start}
+ #root .durak-felt .durak-battlefield{top:56%;--battle-card:min(10cqw,10cqh)}
+}
+@container (max-height:310px){
+ #root .durak-felt .durak-opponent-fan{zoom:.8}
+ #root .durak-felt .durak-battlefield{--battle-card:min(10cqw,calc((100cqh - 137px)*.27))}
+}
+#root .w494-durak .w491-durak-layout{grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+#root .w494-durak .w491-battle{container-type:size;min-height:0;grid-template-rows:minmax(0,1fr)}
+#root .w494-durak .w491-battle-center{min-height:0}
+#root .w494-durak .w491-pair{--card:min(14vw,8.3dvh,80px,24cqh)}
+#root .w494-durak .w491-pairs:is([data-n="5"],[data-n="6"]) .w491-pair{--card:min(12.5vw,6.6dvh,61px,16cqh)}
+@container (max-height:235px){
+ #root .w494-durak .w491-stock{gap:6px}
+ #root .w494-durak .w491-deck .w491-card{--face:min(10vw,17cqh)}
+ #root .w494-durak .w491-trump{gap:4px;--tc:min(14.3vw,27cqh)}
+ #root .w494-durak .w491-deck b{margin:0;padding-block:0}
+ #root .w494-durak .w491-pairs:is([data-n="5"],[data-n="6"]){grid-template-columns:repeat(3,auto)}
+ #root .w494-durak .w491-pairs:is([data-n="5"],[data-n="6"]) .w491-pair{--card:min(11.6vw,22cqh)}
+}
+@media (max-height:660px) and (orientation:portrait){
+ #root .w494-durak .w491-durak-layout{padding-block:4px;gap:2px}
+ #root .w494-durak .w491-durak-seat{gap:3px}
+ #root .w494-durak .w491-hero-area{gap:1px}
+ #root .w494-durak .w491-own.pt512-hand{padding-block:11px}
+ #root .w494-durak .w491-durak-opponents{align-items:center}
+ #root .w494-durak .w491-durak-seat:only-child{display:flex;justify-content:center;align-items:center;gap:15px}
+ #root .w494-durak .w491-durak-seat:only-child .w491-opponent-fan{width:auto}
+ #root .durak-room .card-game-dock{padding-top:3px}
+ #root .durak-room .durak-moves>span{max-width:100%;font-size:10px}
+ #root .durak-room .durak-moves .btn-fold{padding-block:8px}
+}
+@media (max-height:550px) and (orientation:landscape){
+ #root .w494-durak .w491-durak-layout{padding:0;grid-template-columns:26% 1fr;grid-template-rows:minmax(0,1fr) auto}
+ #root .w494-durak .w491-durak-opponents{align-self:center}
+ #root .w494-durak .w491-hero-area{grid-column:1/-1;display:grid;grid-template-columns:26% 1fr;align-items:center}
+ #root .w494-durak .w491-battle{height:100%}
+ #root .w494-durak .w491-stock{grid-auto-flow:column;justify-self:end}
+ #root .w494-durak .w491-trump{--tc:min(9dvh,55px)}
+ #root .w494-durak .w491-own.pt512-hand{padding-block:10px}
+ #root .w494-durak .w491-dock{display:flex;align-items:center;gap:10px;padding-block:4px}
+ #root .w494-durak .w491-controls{flex:1}
+ #root .w494-durak .w491-pairs{gap:4px}
+ #root .w494-durak .w491-header{padding-block:3px;min-height:44px}
+ #root .durak-room .durak-felt{width:100%;max-width:860px}
+ #root .durak-room .durak-stage .durak-felt[data-capacity="2"] .durak-occupied-seat{left:15%!important;top:50%!important;transform:translate(-50%,-50%)!important;bottom:auto}
+ #root .durak-room .durak-stage .durak-felt[data-capacity="2"] .durak-occupied-seat[data-rail=bottom]{left:85%!important}
+ #root .durak-room .durak-felt[data-capacity="2"] .durak-occupied-seat .durak-opponent-fan{max-width:26cqw}
+ #root .durak-room .durak-felt[data-capacity="2"] .durak-occupied-seat .action-badge{inset:auto auto calc(100% + 2px) 50%!important;transform:translateX(-50%)!important}
+ #root .durak-room .durak-felt[data-capacity="2"] .durak-battlefield{--battle-card:min(25cqh,7.8cqw);top:50%}
+ #root .durak-room .card-game-dock{padding-block:1px}
+ #root .durak-room .durak-hand.pt512-hand{padding-block:5px 9px}
+ #root .durak-room .durak-moves>span{max-width:46%}
+ #root .durak-room .durak-moves .btn-fold{padding-block:8px}
+}
+#root .w494-durak .w491-deck{align-self:center}
+@media(max-height:550px) and (orientation:landscape){
+ #root .w494-durak .w491-status{width:auto;flex:1}
+ #root .w494-durak .w491-controls{width:auto;min-width:36%;flex:1}
+}

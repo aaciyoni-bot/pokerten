@@ -1,0 +1,52 @@
+name: Verify deployed report attribution without data writes
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/report-attribution-audit.yml'
+      - 'releases/report-attribution-audit/**'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Confirm published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50083942612" | jq -e '.conclusion=="success" and .head_sha=="0f31f07d4f1e8af59be045effeeaf675410e42b9"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17129693106" | jq -e '.workflow_run.id==50083942612 and .expired==false and .digest=="sha256:24df8f5b7ce948218b6578ea8d18101ebb6190e6a8c9f7fd3345c9b61e47be93"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50083942612
+          artifact-ids: 17129693106
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Audit exact web and Android report code
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report-audit"
+          python3 releases/report-attribution-audit/extract.py "$RUNNER_TEMP/base/artifact.tar" "$RUNNER_TEMP/report-audit"
+          npm ci --prefix tests/ui --ignore-scripts --no-audit --no-fund
+          echo 'Checking regenerated source workbook and existing export format'
+          node scripts/build-settlement-ui.cjs --check
+          node scripts/build-clubculation.cjs --check
+          result=0
+          node --test tests/report-agent-attribution.test.cjs tests/clubculation.test.cjs || result=1
+          node tests/ui/settlement-export.test.cjs || result=1
+          for variant in web android; do
+            echo "Checking $variant production report"
+            REPORT_CLIENT="$RUNNER_TEMP/report-audit/$variant.js" node --test tests/report-agent-attribution.test.cjs || result=1
+          done
+          exit "$result"

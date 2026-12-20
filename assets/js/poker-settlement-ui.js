@@ -92,9 +92,19 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     used.add(name.toLowerCase());
     return name;
   }
+
+  // Use only agent accounts present in the authorized report. An agent's own
+  // play belongs to that agent, even if the membership has a different agent.
+  // This is a report grouping rule only; no stored transaction is modified.
+  function reportAgency(data) {
+    const accounts = data.legacy ? data.legacyReport.agents || [] : data.agents || [data.agent].filter(Boolean);
+    const ids = new Set(accounts.map(a => a.uid || a.agentId).filter(Boolean));
+    return (playerId, assigned) => ids.has(playerId) ? playerId : assigned || 'club';
+  }
   function reportModel(data, userId) {
     const staff = data.role !== 'player',
       agents = data.legacy ? data.legacyReport.agents || [] : data.agents || [data.agent].filter(Boolean);
+    const agency = reportAgency(data);
     const names = new Map(agents.map(a => [a.uid || a.agentId, a.name || a.agentName]));
     for (const f of data.funds || []) if (!names.has(f.uid)) names.set(f.uid, f.name || f.uid);
     const agentName = id => id === 'club' ? 'Direct / no agent' : names.get(id) || id;
@@ -103,7 +113,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       segments = data.legacyReport.players.filter(p => staff || p.uid === userId).map(p => ({
         id: p.uid,
         name: p.name,
-        agentId: p.agentUid && p.agentUid !== p.uid ? p.agentUid : 'club',
+        agentId: agency(p.uid, p.agentUid === p.uid ? null : p.agentUid),
         result: p.result,
         rake: p.rake,
         chips: p.chips,
@@ -126,7 +136,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       segments = (data.details || []).map(p => ({
         id: p.playerId,
         name: p.playerName,
-        agentId: p.agentId || 'club',
+        agentId: agency(p.playerId, p.agentId),
         ...p.totals,
         hands: handCount(p.totals.hands),
         handStatus: (p.rows || []).some(r => r.kind === 'tournament') ? 'Cash only; tournament counts not recorded' : 'Recorded cash hands'
@@ -137,7 +147,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         if (own.length) for (const row of own) row.chips = p.chips ?? p.balance;else if (!(data.role === 'agent' && p.uid === userId)) segments.push({
           id: p.uid,
           name: p.name || p.uid,
-          agentId: p.agentId || (data.role === 'agent' ? userId : 'club'),
+          agentId: agency(p.uid, p.agentId || (data.role === 'agent' ? userId : 'club')),
           result: 0,
           rake: 0,
           hands: 0,

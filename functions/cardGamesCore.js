@@ -168,7 +168,7 @@ const ofcBoard = p => {
       foul,
       roy,
       flNext,
-      assign
+      assign: [...assign]
     };
   };
   let best = null;

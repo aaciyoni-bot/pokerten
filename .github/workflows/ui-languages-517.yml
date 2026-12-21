@@ -1,0 +1,29 @@
+name: Check current public POKERTEN interface for localization
+on:
+  push:
+    branches: [qa/ui-languages-517]
+    paths: ['.github/workflows/ui-languages-517.yml']
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify public web and Android UI assets
+        run: |
+          set -euo pipefail
+          mkdir ui
+          curl -fsS --retry 2 --compressed 'https://pokerten.com/index.html?qa=locale517' -o ui/index.html
+          echo '7bb257c0d9d438f8c771245f111f180cc653b57a840935cf79b6c4bc9d1e0c4e  ui/index.html' | sha256sum -c -
+          curl -fsS --retry 2 'https://pokerten.com/mobile-updates/android-13/0.478.54-d2e852b425acef14.zip' -o current.zip
+          echo 'd2e852b425acef14d6e53307cde1d3d3017c8579172e0e05fd364baa7b8fda4a  current.zip' | sha256sum -c -
+          unzip -p current.zip index.html > ui/android.html
+          echo '3da25291e361757a8ecaa4bd0734d8cd9b5428354c5d87c84d5944b575ca5a15  ui/android.html' | sha256sum -c -
+          unzip -q current.zip 'assets/js/*' 'assets/css/*' 'assets/release.json' 'assets/rummy517-*.txt' -d ui || test "$?" = 11
+          du -ah ui | sort -h | tail -20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-ui-517
+          path: ui
+          retention-days: 1
+          if-no-files-found: error

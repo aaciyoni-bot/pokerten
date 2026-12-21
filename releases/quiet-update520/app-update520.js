@@ -50,7 +50,7 @@
     if(playing)hide();
     else if(eligible()&&inLobby()&&!applying&&(!banner||banner.hidden))render(pending);
     else if(!inLobby()&&banner&&!banner.hidden&&message.textContent===pending)hide();
-    if(eligible()||applying||(banner&&!banner.hidden))observe();
+    if(checking||eligible()||applying||(banner&&!banner.hidden))observe();
     else if(changes){changes.disconnect();changes=null;}
   }
   const offline='Could not check for updates. Check your connection and try again.';
@@ -78,9 +78,10 @@
     button.hidden=!verified;button.disabled=atTable()||applying;
     const output=document.getElementById('repair-status');if(output)output.textContent=message.textContent;
   }
-  async function check(manual=false){
+  async function check(manual=false, reloading=false){
     if(document.hidden&&!manual)return;
     const started=generation, blocked=atTable();
+    if(manual||reloading)observe();
     if(!checking)checking=(async()=>{
       try{
         registration?.update().catch(()=>{});
@@ -130,7 +131,7 @@
     }catch(_){if(atTable()||started!==generation){hide();return paused;}const result='The update could not load. Check your connection and try again.';render(result);return result;}
     finally{applying=false;if(button){button.disabled=atTable();button.textContent=latest>current?'Update now':'Reload app';}reconcile();}
   }
-  const reload=async()=>{const started=generation,blocked=atTable();await check();if(blocked||atTable()||started!==generation)return paused;if(!verified){render(offline);return offline;}return apply(true);};
+  const reload=async()=>{const started=generation,blocked=atTable();await check(false,true);if(blocked||atTable()||started!==generation)return paused;if(!verified){render(offline);return offline;}return apply(true);};
   root.PokerAppUpdate={version:current,check,reload,setView(next){view=next;reconcile();}};
   function start(){
     // A stuck registration must never prevent the version check from starting.

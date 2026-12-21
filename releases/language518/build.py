@@ -202,7 +202,12 @@ with zipfile.ZipFile(prior) as z:
 
 client,html=rummy()
 added=patch(web, True,client,html)
-assert patch(native, False,client,html)==added
+native_added=patch(native,False,client,html)
+# The two runtimes ship separate sign-in scripts. Only web uses the desktop guest picker.
+assert added-native_added=={'assets/js/poker-auth-481-l518.js'}
+assert native_added-added=={'assets/js/poker-auth-l518.js'}
+for key in added & native_added:
+    assert sha(web/key)==sha(native/key),key
 out = Path('update.zip')
 with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for file in sorted(native.rglob('*')):
@@ -215,7 +220,7 @@ assert 0 < size < 50_000_000
 with zipfile.ZipFile(out) as z, zipfile.ZipFile(prior) as source:
     assert z.testzip() is None
     previous = {k for k in names if not k.endswith('/')}
-    assert set(z.namelist()) == previous | added and z.read(client)==html
+    assert set(z.namelist()) == previous | native_added and z.read(client)==html
     assert {k for k in previous if z.read(k) != source.read(k)} == {'index.html', native_js}
 checksum = sha(out)
 path = channel+new+'-'+checksum[:16]+'.zip'

@@ -20,6 +20,14 @@ jobs:
           unzip -p current.zip index.html > ui/android.html
           echo '3da25291e361757a8ecaa4bd0734d8cd9b5428354c5d87c84d5944b575ca5a15  ui/android.html' | sha256sum -c -
           unzip -q current.zip 'assets/js/*' 'assets/css/*' 'assets/release.json' 'assets/rummy517-*.txt' -d ui || test "$?" = 11
+          mkdir -p ui/assets/brand ui/deps
+          for path in assets/js/poker-auth-481.js assets/js/app-update.js assets/brand/login-wordmark-v336.webp assets/brand/club-glass-v333.webp assets/brand/google-g.png assets/world490-spin.png assets/world490-daily.png assets/world490-scratch.png ; do
+            curl -fsS --compressed --retry 1 "https://pokerten.com/$path" -o "ui/$path" || echo "Unavailable: $path"
+          done
+          for file in react react-dom; do
+            curl -fLsS --compressed --retry 2 "https://unpkg.com/$file@18.3.1/umd/$file.production.min.js" -o "ui/deps/$file.js"
+          done
+          curl -fLsS --compressed --retry 1 "https://cdn.tailwindcss.com" -o ui/deps/tailwind.js || true
           du -ah ui | sort -h | tail -20
       - uses: actions/upload-artifact@v4
         with:

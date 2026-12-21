@@ -1,4 +1,4 @@
-name: Check current public POKERTEN interface for localization
+name: Check Android entry points and cached web release
 on:
   push:
     branches: [qa/ui-languages-517]
@@ -9,16 +9,25 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Verify public web and Android UI assets
+      - name: Compare Android browser entry points with the update manifest
         run: |
           set -euo pipefail
-          mkdir -p ui/casino
-          for path in casino/index.html casino/lobby.js casino/world483.html casino/world483.js casino/table.html casino/table.js casino/ui-values.js; do
-            curl -fsS --compressed --retry 2 "https://pokerten.com/$path?qa=game-names-519" -o "ui/$path"
+          mkdir ui
+          agent='Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36'
+          for path in '/' '/?v=world' '/?v=lobby' '/index.html' '/index.html?appVersion=520' '/update.html' '/he.html' '/assets/js/app-update.js?v=520' '/assets/js/app-update.js?v=519' '/sw.js?v=520' '/assets/release.json' '/mobile-updates/android-13/latest.json' '/manifest.json'; do
+            dest="ui/$(echo "$path" | tr '/?=' '_')"
+            curl -sSL --compressed --retry 2 --max-time 25 -A "$agent" -o "$dest" -D tmp -w '%{http_code} %{url_effective}\n' "https://pokerten.com$path"
+            grep -iE '^(age|etag|cache-control|last-modified|x-cache):' tmp || true
+            sha256sum "$dest"
+            grep -oE 'name="app-version" content="[0-9]+"|src="assets/js/(app|native)-update.js[^"]+|Update ready. Return to the lobby to update.' "$dest" | head -c 300 || true
+            if [ "$(wc -c < "$dest")" -gt 150000 ]; then rm "$dest"; fi
           done
-          sha256sum ui/casino/*
+          curl -fsS --retry 2 'https://pokerten.com/mobile-updates/android-13/0.478.56-58511f0c2eaf5c5d.zip' -o ota.zip
+          echo '58511f0c2eaf5c5d3286af599b4c1b1fa22bdc87c5257af88f0f21d071bcd526  ota.zip' | sha256sum -c -
+          unzip -p ota.zip index.html | grep -oE 'name="app-version" content="[0-9]+"|src="assets/js/(app|native)-update.js[^"]+'
+          unzip -p ota.zip assets/js/native-update.js | sha256sum
       - uses: actions/upload-artifact@v4
         with:
-          name: public-casino
+          name: release-diagnostics
           path: ui
           retention-days: 1

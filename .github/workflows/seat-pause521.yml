@@ -1,0 +1,217 @@
+name: POKERTEN Web 521 and Android OTA 0.478.57 seat pause
+on:
+  push:
+    branches: [main, feature/seat-pause-521]
+    paths:
+      - '.github/workflows/seat-pause521.yml'
+      - 'releases/seat-pause521/**'
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            releases/seat-pause521
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify successful production run and exact Pages artifact
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=8f0e4bac049b32c4ff09094df2ccef5cc6ba68b4
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$main" = "$GITHUB_SHA" || { echo "::error::A newer main commit exists. Recheck the release base."; exit 1; }
+            # Both a tested commit promoted unchanged and a direct push must advance 520 by one commit.
+            jq -e --arg base "$base" --arg head "$GITHUB_SHA" \
+              '.before == $base and .after == $head and .forced == false' "$GITHUB_EVENT_PATH" >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" |
+              jq -e --arg base "$base" '(.parents | length) == 1 and .parents[0].sha == $base' >/dev/null
+          else
+            test "$GITHUB_REF" = refs/heads/feature/seat-pause-521
+            test "$main" = "$base" || { echo "::error::Main has moved from 520. Recheck the release base."; exit 1; }
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/seat-pause-521" --jq '.object.sha')" = "$GITHUB_SHA"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50773974233/artifacts" > "$RUNNER_TEMP/previous.json"
+          id=$(jq -e -r '[.artifacts[]|select(.name == "github-pages" and .expired == false)]|
+              if length == 1 then .[0].id else error("Pages 520 artifact unavailable") end' "$RUNNER_TEMP/previous.json")
+          test "$id" = 17426600162
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" |
+            jq -e '.name == "github-pages" and .expired == false and .workflow_run.id == 50773974233 and
+                   .workflow_run.head_branch == "main" and .workflow_run.head_sha == "8f0e4bac049b32c4ff09094df2ccef5cc6ba68b4" and
+                   .digest == "sha256:19028ccd7fbc0ee482d2310b11ac92551a74fb3325b0f17283b3d86fc930fbaf"' >/dev/null
+          echo "artifact=$id" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50773974233" |
+            jq -e '.conclusion == "success" and .head_branch == "main" and .head_sha == "8f0e4bac049b32c4ff09094df2ccef5cc6ba68b4"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50773974233
+          artifact-ids: ${{ steps.prior.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build Web 521 and Android OTA 0.478.57 from pinned release 520
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cp -a releases/seat-pause521 "$RUNNER_TEMP/qa"
+          cd "$RUNNER_TEMP"
+          snapshot() {
+            find site -type f ! -path site/index.html ! -path site/assets/release.json ! -path site/mobile-updates/android-13/latest.json ! -path 'site/mobile-updates/android-13/0.*.zip' -print0 |
+              LC_ALL=C sort -z | xargs -0 -r sha256sum
+          }
+          sha() { sha256sum "site/$1" | cut -d' ' -f1; }
+          ota=mobile-updates/android-13/latest.json
+          app=assets/js/app-update.js
+          prev_js=$(sha "$app")
+          test "$prev_js" = b55fd8b250dbfc61192bd22a68561e237fd13ca3f50ed63964c91e83cf7a4b58
+          test "$(sha "$ota")" = 59f85057a1d9833925ea480133f05559cad7a77e1b1544437601ced473ef8d21
+          jq -e '.version == "0.478.56" and .url == "https://pokerten.com/mobile-updates/android-13/0.478.56-58511f0c2eaf5c5d.zip" and
+                 .checksum == "58511f0c2eaf5c5d3286af599b4c1b1fa22bdc87c5257af88f0f21d071bcd526" and .size == 31203707' "site/$ota" >/dev/null
+          test "$(sha "mobile-updates/android-13/0.478.56-58511f0c2eaf5c5d.zip")" = 58511f0c2eaf5c5d3286af599b4c1b1fa22bdc87c5257af88f0f21d071bcd526
+          snapshot > previous.sha256
+          python3 -B qa/build.py
+          snapshot > current.sha256
+          cmp previous.sha256 current.sha256
+          jq -e '.version == 521' site/assets/release.json >/dev/null
+          node --check "site/$app"
+          current=$(jq -r '.url | ltrimstr("https://pokerten.com/")' "site/$ota")
+          [[ "$current" =~ ^mobile-updates/android-13/0\.478\.57-[a-f0-9]{16}\.zip$ ]]
+          test "$(sha "mobile-updates/android-13/0.478.56-58511f0c2eaf5c5d.zip")" = 58511f0c2eaf5c5d3286af599b4c1b1fa22bdc87c5257af88f0f21d071bcd526
+          jq -e --arg prev "$prev_js" --arg ota "$ota" --arg app "$app" --arg manifest "$(sha "$ota")" \
+            --arg index "$(sha index.html)" --arg release "$(sha assets/release.json)" --arg js "$(sha "$app")" \
+            --arg bundle "$current" --arg zip "$(sha "$current")" --argjson size "$(stat -c %s "site/$current")" \
+            --slurpfile actual "site/$ota" '
+            . as $report |
+            .before["index.html"] == "614f983d9149227124a632b961881447d6bca7456f835de43148a2f905ab90fb" and
+            .before["assets/release.json"] == "b2185eeacce4067fd982f287382784c63c2b00ad78f9ef901d18470b7222196f" and
+            .before[$app] == $prev and
+            .before[$ota] == "59f85057a1d9833925ea480133f05559cad7a77e1b1544437601ced473ef8d21" and
+            .checks[$ota] == $manifest and
+            .checks["index.html"] == $index and
+            .checks["assets/release.json"] == $release and
+            .checks[$app] == $js and
+            .manifest == $actual[0] and .manifest.version == "0.478.57" and
+            .manifest.checksum == $zip and .manifest.size == $size and .checks[$bundle] == $zip and
+            .manifest.url == ("https://pokerten.com/" + $bundle) and
+            .manifest.runtime == "android-13" and .manifest.minNativeBuild == 13 and .manifest.maxNativeBuild == 16 and
+            ([.before[], .checks[], .android] | all(test("^[a-f0-9]{64}$"))) and
+            (.checks | keys | sort) == (["index.html", "assets/release.json", $app, $ota, $bundle] | sort) and
+            ([.before | keys[] | select($report.before[.] != $report.checks[.])] | sort) ==
+              (["index.html", "assets/release.json", $ota] | sort)
+          ' report.json >/dev/null
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+          sha256sum report.json
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          fi
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/seat-pause-521'
+        with:
+          name: seat-pause521-verified
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale code or a newer live site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha)
+              break
+            fi
+          done
+          test "$active" = 8f0e4bac049b32c4ff09094df2ccef5cc6ba68b4 || { echo "::error::Production has moved from 520. Check the current Pages deployment."; exit 1; }
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = "$active"
+          check() {
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$1?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$2  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null || { echo "Different: /$1"; exit 1; }
+            echo "Verified before publication: /$1"
+          }
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do check "$path" "$digest"; done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish Web 521 and Android OTA 0.478.57
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+      - name: Diagnose Pages sync
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages/deployments/$GITHUB_SHA" --jq '{status, error}'
+  verify:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Verify Web 521, Android manifest and bundle
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded &&
+                 echo "$digest  downloaded" | sha256sum -c - >/dev/null 2>&1; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending
+            sleep 10
+          done
+          test -f verified

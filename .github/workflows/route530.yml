@@ -1,0 +1,142 @@
+name: POKERTEN 530 tournament final-table routing
+on:
+  push:
+    branches: [main, feature/tournament-route-530]
+    paths: ['.github/workflows/route530.yml','releases/route530/**']
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/route530
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify production release 529 without changing it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=01cb18f6858d66a360c8f064ca27f37aa2e61f24
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$main" = "$GITHUB_SHA"
+            jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base' >/dev/null
+          else
+            test "$GITHUB_REF" = refs/heads/feature/tournament-route-530
+            test "$main" = "$base"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/tournament-route-530" --jq '.object.sha')" = "$GITHUB_SHA"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51140093140" | jq -e '.conclusion=="success" and .head_branch=="main" and .head_sha=="01cb18f6858d66a360c8f064ca27f37aa2e61f24"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17582296064" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==51140093140 and .workflow_run.head_sha=="01cb18f6858d66a360c8f064ca27f37aa2e61f24" and .digest=="sha256:0df7543f4728c4c5a8804fdaf340f2ed1cac931768712fc6de08e6abcc6c5dbe"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51140093140
+          artifact-ids: 17582296064
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build and test isolated tournament route recovery
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP"
+          python3 -B "$GITHUB_WORKSPACE/releases/route530/build.py"
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: route530-tested
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Archive the verified deployment
+        if: github.ref == 'refs/heads/main'
+        run: tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Reject stale or mismatched production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = 01cb18f6858d66a360c8f064ca27f37aa2e61f24
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish tested tournament route recovery to web and Android
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Verify published asset hashes and Android manifest
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

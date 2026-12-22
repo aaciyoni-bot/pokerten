@@ -1,0 +1,150 @@
+name: POKERTEN 527 WORLD continuous observer
+on:
+  push:
+    branches: [main, feature/world-view-527]
+    paths: ['.github/workflows/world527.yml','releases/world527/**']
+permissions: {}
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && 'public-site-deployment' || github.ref }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/world527
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify production release 526 without changing it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=f59623dbcaf418309964c3af9850b9a68ec1538c
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$main" = "$GITHUB_SHA"
+            jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base' >/dev/null
+          else
+            test "$GITHUB_REF" = refs/heads/feature/world-view-527
+            test "$main" = "$base"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/world-view-527" --jq '.object.sha')" = "$GITHUB_SHA"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51040825217" | jq -e '.conclusion=="success" and .head_branch=="main" and .head_sha=="f59623dbcaf418309964c3af9850b9a68ec1538c"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17539481679" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==51040825217 and .workflow_run.head_sha=="f59623dbcaf418309964c3af9850b9a68ec1538c" and .digest=="sha256:d036fb2cd84488fdfe6e6319d0b7a32d687051ddca50043e4d81ecb877b461bb"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51040825217
+          artifact-ids: 17539481679
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build the isolated web and Android WORLD spectator update
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP"
+          python3 -B "$GITHUB_WORKSPACE/releases/world527/build.py"
+          echo "report=$(jq -c . report.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify continuous WORLD viewing and safe vacancy controls
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          python3 -m venv summary-env
+          summary-env/bin/python3 -m pip install --quiet --disable-pip-version-check 'playwright==1.56.0'
+          export WATCH_CHROME="$(command -v google-chrome)"
+          summary-env/bin/python3 -Bu "$GITHUB_WORKSPACE/releases/world527/qa.py" site/index.html native/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: world527-tested
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Archive the verified deployment
+        if: github.ref == 'refs/heads/main'
+        run: tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Reject stale or mismatched production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = f59623dbcaf418309964c3af9850b9a68ec1538c
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 20 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish tested WORLD spectator update to web and Android
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Verify published asset hashes and Android manifest
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

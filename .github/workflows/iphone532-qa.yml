@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   webkit-mobile-qa:
-    runs-on: macos-14
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: read
@@ -43,7 +43,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/site/mobile-updates/android-13/0.478.65-ce724c202250b80b.zip" -d "$RUNNER_TEMP/native"
           python3 releases/iphone532/patch.py "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/site/candidate.html"
           python3 -m pip install playwright==1.51.0
-          python3 -m playwright install webkit chromium
+          python3 -m playwright install --with-deps webkit chromium
       - name: Test actual table renderers using synthetic read-only fixtures with iPhone WebKit and desktop/Android Chromium
         run: python3 releases/iphone532/qa.py "$RUNNER_TEMP/site" "$RUNNER_TEMP/qa"
       - uses: actions/upload-artifact@v4

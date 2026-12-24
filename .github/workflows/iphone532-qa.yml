@@ -1,0 +1,55 @@
+name: POKERTEN iPhone poker layout QA (no deployment)
+on:
+  push:
+    branches: [feature/iphone-layout-530-qa]
+    paths: ['.github/workflows/iphone532-qa.yml','releases/iphone532/**']
+permissions: {}
+jobs:
+  webkit-mobile-qa:
+    runs-on: macos-14
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/iphone532
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify existing release before preparing the isolated fixture
+        run: |
+          set -euo pipefail
+          curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o "$RUNNER_TEMP/live-index.html"
+          echo "bd7eed247229dea00259c8fa05d6af1b63cf3b0ca29b300314b050a12dcd31e2  $RUNNER_TEMP/live-index.html" | shasum -a 256 -c -
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51172334972
+          artifact-ids: 17593788873
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Prepare current public site and synthetic test fixture
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site" "$RUNNER_TEMP/native" "$RUNNER_TEMP/qa"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cmp "$RUNNER_TEMP/live-index.html" "$RUNNER_TEMP/site/index.html"
+          unzip -q "$RUNNER_TEMP/site/mobile-updates/android-13/0.478.65-ce724c202250b80b.zip" -d "$RUNNER_TEMP/native"
+          python3 releases/iphone532/patch.py "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/site/candidate.html"
+          python3 -m pip install playwright==1.51.0
+          python3 -m playwright install webkit chromium
+      - name: Test actual table renderers using synthetic read-only fixtures with iPhone WebKit and desktop/Android Chromium
+        run: python3 releases/iphone532/qa.py "$RUNNER_TEMP/site" "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iphone532-qa-report
+          path: ${{ runner.temp }}/qa/
+          retention-days: 7
+          if-no-files-found: warn

@@ -1,0 +1,53 @@
+name: POKERTEN club wallet date selection QA (no deployment)
+on:
+  push:
+    branches: ['qa/wallet-dates-534']
+    paths: ['.github/workflows/wallet-dates-534-qa.yml','releases/wallet-dates-534/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/wallet-dates-534
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch and verify exact active release 532, without changing production
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/wallet-qa/native"
+          cd "$RUNNER_TEMP/wallet-qa"
+          curl -fsS --compressed --retry 2 --max-time 60 https://pokerten.com/index.html -o index.html
+          echo "44d66d7c1c3bee9dccbf409bde70d14867550ad9611a3eab8a95f4e6964a09f0  index.html" | sha256sum -c -
+          curl -fsS --compressed --retry 2 --max-time 90 https://pokerten.com/mobile-updates/android-13/0.478.66-b7fa9b795821304e.zip -o mobile.zip
+          echo "b7fa9b795821304e52c619cdddefa4227e2da046e0130a905aae658e1119d65c  mobile.zip" | sha256sum -c -
+          unzip -q mobile.zip -d native
+          echo "bcf8d9349325cdabc045f4cb8167fceb44d7070175716dc747fbc52723e42bd0  native/index.html" | sha256sum -c -
+      - name: Build wallet-only web and Android test candidates and run regression tests
+        run: |
+          set -euo pipefail
+          cd releases/wallet-dates-534
+          python patch.py "$RUNNER_TEMP/wallet-qa/index.html" "$RUNNER_TEMP/wallet-qa/candidate.html"
+          python patch.py "$RUNNER_TEMP/wallet-qa/native/index.html" "$RUNNER_TEMP/wallet-qa/native/candidate.html"
+          node test.js "$RUNNER_TEMP/wallet-qa/index.html"
+          node test.js "$RUNNER_TEMP/wallet-qa/native/index.html"
+      - name: Exercise wallet dates on Chromium and WebKit with synthetic data only
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/wallet-qa" --no-audit --no-fund react@18.3.1 react-dom@18.3.1
+          mkdir "$RUNNER_TEMP/wallet-qa/react"
+          cp "$RUNNER_TEMP/wallet-qa/node_modules/react/umd/react.production.min.js" "$RUNNER_TEMP/wallet-qa/react"
+          cp "$RUNNER_TEMP/wallet-qa/node_modules/react-dom/umd/react-dom.production.min.js" "$RUNNER_TEMP/wallet-qa/react"
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium webkit
+          python -m http.server 8765 --bind 127.0.0.1 --directory "$RUNNER_TEMP/wallet-qa" >/tmp/wallet-qa-http.log 2>&1 &
+          cd releases/wallet-dates-534
+          python qa.py "$RUNNER_TEMP/wallet-qa/index.html" "$RUNNER_TEMP/wallet-qa/react"

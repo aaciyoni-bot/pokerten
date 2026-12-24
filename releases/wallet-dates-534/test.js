@@ -1,0 +1,24 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const root=__dirname;
+const fixture=process.argv[2]?fs.readFileSync(process.argv[2],'utf8').match(/function playerHistoryDayStart\([^]*?\n}\n/)[0]:fs.readFileSync(path.join(root,'day-fixture.js'),'utf8');
+const src=fs.readFileSync(path.join(root,'wallet-period.js'),'utf8');
+const ctx=vm.createContext({Intl,Date,console});vm.runInContext(fixture+'\n'+src,ctx);
+const b=ctx.walletPeriodBounds;
+const testRange=(a,z,from,to)=>{const r=b(a,z,'2026-12-24');assert.equal(new Date(r.fromAt).toISOString(),from);assert.equal(new Date(r.toAt).toISOString(),to);return r;};
+const r=testRange('2026-12-24','2026-12-24','2026-12-23T22:00:00.000Z','2026-12-24T22:00:00.000Z');
+testRange('2026-03-27','2026-03-27','2026-03-26T22:00:00.000Z','2026-03-27T21:00:00.000Z');
+testRange('2026-10-25','2026-10-25','2026-10-24T21:00:00.000Z','2026-10-25T22:00:00.000Z');
+for(const [a,z] of [['2026-12-25','2026-12-25'],['2026-12-24','2026-12-23'],['2026-02-30','2026-03-01'],['','2026-12-24']])assert.equal(b(a,z,'2026-12-24'),null);
+const report={readOnly:true,dateRange:r,legacyReport:{players:[{uid:'mine',result:-12345},{uid:'other',result:999999}]}};
+assert.equal(ctx.walletPeriodReport(report,'mine',r),-12345);
+for(const bad of [{...report,readOnly:false},{...report,dateRange:{...r,toAt:r.toAt+1}},{...report,legacyReport:{players:[{uid:'other',result:12}]}},{...report,legacyReport:{players:[{uid:'mine',result:null}]}}])assert.throws(()=>ctx.walletPeriodReport(bad,'mine',r));
+const row=(id,at,profit)=>({id,uid:'mine',clubId:'club',at,profit});
+(async()=>{
+ let calls=[];const n=await ctx.walletPeriodOwnHistory(async (name,args)=>{calls.push([name,args]);return args.cursor?{records:[row('3',r.toAt-1,-1.25),row('4',r.toAt,100)],nextCursor:null}:{records:[row('1',r.fromAt,2.75),row('2',r.fromAt-1,1000)],nextCursor:'c'};},'club','mine',r,()=>true,r.toAt);
+ assert.equal(n,150);assert.equal(calls.length,2);assert.ok(calls.every(([name,args])=>name==='pkGameHistory'&&args.targetUid==='mine'&&args.clubId==='club'));
+ await assert.rejects(ctx.walletPeriodOwnHistory(async()=>({records:[{...row('x',r.fromAt,20),uid:'other'}],nextCursor:null}),'club','mine',r,()=>true,r.toAt));
+ await assert.rejects(ctx.walletPeriodOwnHistory(async()=>({records:[],nextCursor:'repeat'}),'club','mine',r,()=>true,r.toAt));
+ await assert.rejects(ctx.walletPeriodOwnHistory(async()=>{throw Error('timeout')},'club','mine',r,()=>true,r.toAt));
+ assert.equal(await ctx.walletPeriodOwnHistory(async()=>({records:[],nextCursor:null}),'club','mine',r,()=>true,r.toAt),0);
+ console.log('PASS inclusive days, DST, invalid ranges, own result, mismatched/unknown report, pagination, privacy, failed and empty history');
+})().catch(e=>{console.error(e);process.exitCode=1});

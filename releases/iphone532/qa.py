@@ -88,6 +88,10 @@ def matrix(browser,ua,mode):
    name=f'{mode}-{"world" if world else "club"}-{count}-{w}'
    try:
     before=geometry(p);assert_anchor(before,n)
+    p.wait_for_timeout(700)
+    hero_paint=p.locator('.poker-seat-hero .poker-hole-cards .card-face').evaluate_all("""cards=>cards.map(e=>{let opacity=1,visible=true;for(let p=e;p;p=p.parentElement){const cs=getComputedStyle(p);opacity*=Number(cs.opacity);visible=visible&&cs.visibility==='visible'&&cs.display!=='none'}return {opacity,visible,top:document.elementFromPoint(e.getBoundingClientRect().x+e.getBoundingClientRect().width*.3,e.getBoundingClientRect().y+e.getBoundingClientRect().height*.3)?.className}})""")
+    assert len(hero_paint)==count and all(c['visible'] and c['opacity']>.95 for c in hero_paint),hero_paint
+    print('HERO PAINT',name,hero_paint,flush=True)
     p.screenshot(path=out/(name+'.png'))
     p.evaluate("qa.change('turn',true)");p.wait_for_timeout(200)
     after=geometry(p);assert_anchor(after,n)

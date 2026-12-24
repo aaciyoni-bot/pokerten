@@ -20,6 +20,7 @@ const pokerCommand=async(name,args)=>{
   return {readOnly:true,dateRange:{fromAt:args.fromAt,toAt:args.toAt},legacyReport:{players:[{uid:'me',result:-12325},{uid:'other',result:1000000}]}};
 };
 """
+(react.parent/'qa-fixture.html').write_text(html)
 with sync_playwright() as p:
  for engine,kind,width,height in [(p.chromium,'Android mobile',360,800),(p.webkit,'iPhone WebKit',375,812),(p.webkit,'Compact iPhone',320,568),(p.chromium,'Desktop',1280,850)]:
     browser=engine.launch()
@@ -27,8 +28,7 @@ with sync_playwright() as p:
     page.on('pageerror',lambda error: print('PAGE ERROR:',error,flush=True))
     page.on('console',lambda message: print('CONSOLE:',message.type,message.text,flush=True) if message.type=='error' else None)
     page.set_default_timeout(10000)
-    page.goto('http://127.0.0.1:8765/')
-    page.set_content(html)
+    page.goto('http://127.0.0.1:8765/qa-fixture.html')
     page.add_script_tag(path=str(react/'react.production.min.js'))
     page.add_script_tag(path=str(react/'react-dom.production.min.js'))
     page.add_script_tag(content=fixture+'\n'+original.group(0)+'\n'+(root/'wallet-period.js').read_text()+"\nReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(WalletPeriod534,{user:{uid:'me',role:'player'},clubId:'club-test'}));")

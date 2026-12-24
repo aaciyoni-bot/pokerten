@@ -1,0 +1,90 @@
+/* Fixed seat/hand anchors for iPhone portrait only. No card-specific collision
+   displacement: the entire hand is always attached to its owner's plaque. */
+@media (orientation:portrait) {
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] {
+    --pt-x-left:17%; --pt-x-hero:24%; --pt-x-center:50%; --pt-x-right:83%;
+    --pt-row-0:17%; --pt-row-1:32%; --pt-row-2:67%; --pt-row-3:85%;
+    --pt-hero-card:clamp(25px,10cqw,46px); --pt-opp-card:clamp(17px,6.2cqw,27px);
+    --pt-board-width:62%;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout="dense"] {--pt-x-hero:17%}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-player-uid][data-omaha-slot] {
+    position:absolute!important; left:var(--pt-slot-x,var(--pt-x-center))!important;
+    top:var(--pt-slot-y,var(--pt-row-0))!important; bottom:auto!important; right:auto!important;
+    width:var(--pt-seat-width,27%)!important; height:auto!important; margin:0!important;
+    transform:translateX(-50%)!important; translate:none!important; scale:1!important;
+    transition-property:none!important;
+    --plaque-width:100%; --portrait-size:clamp(23px,7cqw,30px);
+    --poker-fan-width:var(--pt-opp-card); --poker-fan-overlap:-.58;
+    --poker-fan-x:0px; --hand-fit-x:0px; --hand-fit-y:0px; --hand-fit-scale:1;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat-hero[data-player-uid] {
+    --pt-seat-width:34%; --portrait-size:clamp(27px,8cqw,36px);
+    --poker-fan-width:var(--pt-hero-card); --poker-fan-overlap:-.49;
+    --pt-slot-x:var(--pt-x-hero);
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout="dense"] .poker-seat-hero[data-player-uid] {--pt-seat-width:29%}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="30"]:not(.poker-seat-hero) {--pt-slot-x:var(--pt-x-left)}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="0"],
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="10"],
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="20"] {--pt-slot-x:var(--pt-x-left)}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="2"],
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="12"],
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="22"],
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot="32"] {--pt-slot-x:var(--pt-x-right)}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot^="1"]:not([data-omaha-slot="1"]) {--pt-slot-y:var(--pt-row-1)}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot^="2"]:not([data-omaha-slot="2"]) {--pt-slot-y:var(--pt-row-2)}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-omaha-slot^="3"] {--pt-slot-y:var(--pt-row-3)}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-player-uid] > .relative {
+    position:relative!important; display:flex!important; flex-direction:column!important;
+    align-items:center!important; width:100%!important; height:auto!important;
+    margin:0!important; padding:0!important; transform:none!important; translate:none!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-player-uid] .poker-player-info.poker-seat-plaque {
+    position:relative!important; inset:auto!important; width:100%!important;
+    margin:0!important; transform:none!important; translate:none!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-player-uid] .poker-hole-cards {
+    position:absolute!important; left:50%!important; top:0!important; right:auto!important; bottom:auto!important;
+    transform:translate(-50%,-100%)!important; translate:0 -4px!important; scale:1!important;
+    width:max-content!important; max-width:none!important; height:auto!important; margin:0!important;
+    align-items:center!important; transition-property:none!important; gap:0!important;
+    --poker-fan-width:var(--pt-opp-card); --poker-fan-overlap:-.58;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat-hero[data-player-uid] .poker-hole-cards {
+    --poker-fan-width:var(--pt-hero-card); --poker-fan-overlap:-.49;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-player-uid] .poker-hole-cards:not([data-hand-layout="rows"]) > span.inline-block {
+    flex:none!important; width:var(--poker-fan-width)!important;
+    transform:rotate(calc(var(--omaha-card-angle,0deg) * .4))!important;
+    transform-origin:50% 100%!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-player-uid] .poker-hole-cards:not([data-hand-layout="rows"]) > span.inline-block + span.inline-block {
+    margin-left:calc(var(--poker-fan-width) * var(--poker-fan-overlap))!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-hole-cards :is(.card-face,.card-back) {
+    width:var(--poker-fan-width)!important; height:auto!important; aspect-ratio:5/7!important; min-width:0!important; max-width:none!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-hole-cards[data-hand-layout="rows"] {
+    display:grid!important; grid-template-columns:repeat(4,var(--poker-fan-width))!important; gap:2px!important;
+    --poker-fan-width:calc(var(--pt-hero-card) * .69);
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-hole-cards[data-hand-layout="rows"] > span {
+    width:var(--poker-fan-width)!important; margin:0!important; transform:none!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-seat[data-cards-spread="true"] .poker-hole-cards {gap:4px!important;}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-community {
+    top:var(--pt-board-y,44%)!important; left:50%!important; width:var(--pt-board-width)!important;
+    max-width:none!important; translate:none!important; transform:translateX(-50%)!important;
+    transition-property:none!important; gap:4px!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-community .poker-total-pot {
+    position:absolute!important; top:auto!important; bottom:calc(100% + 5px)!important;
+    left:50%!important; right:auto!important; transform:translateX(-50%)!important; margin:0!important;
+  }
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-community .poker-table-caption {visibility:hidden}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout] .poker-community.has-second-board {width:calc(var(--pt-board-width) * .8)!important}
+  #root .poker-room[data-iphone-locked] .poker-table[data-iphone-seat-layout="dense"] .poker-seat[data-player-uid] .poker-seat-plaque {
+    --portrait-size:clamp(21px,6cqw,27px); padding:1px 3px!important; column-gap:2px;
+  }
+}

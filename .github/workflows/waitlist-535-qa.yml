@@ -1,0 +1,41 @@
+name: POKERTEN 535 waiting count - isolated device QA
+on:
+  push:
+    branches: ['qa/waitlist-535']
+    paths: ['.github/workflows/waitlist-535-qa.yml','releases/waitlist-535/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/waitlist-535
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build from exact verified live web and Android release
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/qa"
+          python releases/waitlist-535/fast-fixture.py "$RUNNER_TEMP"
+          python releases/waitlist-535/patch.py "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/site/candidate.html"
+          python releases/waitlist-535/patch.py "$RUNNER_TEMP/native/index.html" "$RUNNER_TEMP/native/candidate.html"
+          sha256sum "$RUNNER_TEMP/site/candidate.html" "$RUNNER_TEMP/native/candidate.html"
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps webkit chromium
+      - name: Test actual table and touch targets on isolated iPhone, Android and desktop fixtures
+        run: python releases/waitlist-535/qa.py "$RUNNER_TEMP/site" "$RUNNER_TEMP/qa"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: waitlist-535-qa
+          path: ${{ runner.temp }}/qa/
+          retention-days: 7
+          if-no-files-found: warn

@@ -6,8 +6,24 @@ BASE='bd7eed247229dea00259c8fa05d6af1b63cf3b0ca29b300314b050a12dcd31e2'
 def exact(s,old,new):
     if s.count(old)!=1: raise ValueError((old[:130],s.count(old)))
     return s.replace(old,new,1)
+NATIVE='63340b735a49088a121bed68f02f2df84cafbb9599469f1a8407ac4e61a2d17e'
+def android_uniform(source):
+    old='  if (!surface.width || !surface.height) return;\n  const box = el => el.getBoundingClientRect();'
+    new='''  if (!surface.width || !surface.height) return;
+  const androidUniform=/Android/i.test(navigator.userAgent||'')&&!room.hasAttribute('data-desktop-client')&&window.matchMedia('(orientation: portrait)').matches;
+  field.toggleAttribute('data-pt-android-uniform',androidUniform);
+  if(androidUniform){
+    const w=Math.max(21,Math.min(34,surface.width*.064));
+    field.style.setProperty('--pt-android-opp-card-width',w.toFixed(2)+'px');
+  }else field.style.removeProperty('--pt-android-opp-card-width');
+  const box = el => el.getBoundingClientRect();'''
+    return exact(source,old,new)
 def build(source):
-    assert sha256(source.encode()).hexdigest()==BASE, 'Expected the published 530 web index'
+    digest=sha256(source.encode()).hexdigest()
+    assert digest in (BASE,NATIVE), ('Expected published 530 index',digest)
+    source=android_uniform(source)
+    if digest==NATIVE:
+        return exact(source,'</head>','<style id="android-uniform-cards">'+(ROOT/'android-uniform.css').read_text()+'</style></head>')
     helper="""function isIPhonePokerLayoutDevice() {
   const ua=navigator.userAgent||'', platform=navigator.platform||'';
   if (/Android/i.test(ua)) return false;
@@ -162,7 +178,7 @@ function positionLockedIPhonePoker(field,surface) {
     x=club.index('    className: "poker-action-dock"');y=club.index('    className: "poker-action-meta',x)
     club=club[:x]+buttons(club[x:y])+club[y:]
     source=source[:a]+club+source[b:]
-    source=exact(source,'</head>','<style id="iphone-locked-layout">\n'+(ROOT/'locked-layout.css').read_text()+'\n</style></head>')
+    source=exact(source,'</head>','<style id="iphone-locked-layout">\n'+(ROOT/'locked-layout.css').read_text()+'\n'+(ROOT/'android-uniform.css').read_text()+'\n</style></head>')
     return source
 if __name__=='__main__':
     path=Path(sys.argv[1]);out=Path(sys.argv[2]);out.write_text(build(path.read_bytes().decode('utf-8')),encoding='utf-8')

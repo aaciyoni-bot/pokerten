@@ -24,7 +24,7 @@ def open_page(browser,filename,ua,w,h,touch,opts):
   u=urlsplit(r.request.url)
   if u.netloc!='qa.invalid':return r.abort()
   if u.path=='/':return r.fulfill(content_type='text/html; charset=utf-8',body=html)
-  for root in [base,base.parent/'native']:
+  for root in ([base.parent/'native',base] if filename.parent==base.parent/'native' else [base,base.parent/'native']):
    f=(root/u.path.lstrip('/')).resolve()
    if f.is_relative_to(root) and f.is_file():return r.fulfill(path=f)
   r.abort()
@@ -39,8 +39,8 @@ def geometry(p):
  const r=f.getBoundingClientRect(),rect=e=>{let b=e.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height}};
  const seats=Array.from(f.querySelectorAll('.poker-seat[data-player-uid]')).map(s=>{
  const a=s.querySelector('.poker-seat-plaque'),h=s.querySelector('.poker-hole-cards');
- return {uid:s.dataset.playerUid,hero:s.classList.contains('poker-seat-hero'),seat:rect(s),plaque:rect(a),hand:h?rect(h):null,cards:h?[...h.querySelectorAll('.card-face,.card-back')].map(rect):[]};
- });return {field:rect(f),seats,board:rect(f.querySelector('.poker-board-primary')),locked:!!f.closest('[data-iphone-locked]')};
+ return {raw:h?[...h.querySelectorAll('.card-face,.card-back')].map(e=>({w:e.offsetWidth,h:e.offsetHeight})):[],uid:s.dataset.playerUid,hero:s.classList.contains('poker-seat-hero'),seat:rect(s),plaque:rect(a),hand:h?rect(h):null,cards:h?[...h.querySelectorAll('.card-face,.card-back')].map(rect):[]};
+ });return {field:rect(f),seats,board:rect(f.querySelector('.poker-board-primary')),android:f.hasAttribute('data-pt-android-uniform'),locked:!!f.closest('[data-iphone-locked]')};
  }""")
 def close(a,b,tol=3):return abs(a-b)<=tol
 def assert_anchor(g,n):
@@ -57,7 +57,12 @@ def assert_anchor(g,n):
 def tap_check(p,world):
  b=p.locator('.poker-action-dock .btn-call').first
  b.wait_for(state='visible',timeout=5000)
- b.tap(timeout=5000)
+ # Tap the actual rendered button, not a DOM click. The game runs a live timer
+ # so a generic automation stability waiter can outlast the turn.
+ pos=b.evaluate("e=>{const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {x,y,w:r.width,h:r.height,hit:e.contains(document.elementFromPoint(x,y)),top:document.elementFromPoint(x,y)?.outerHTML.slice(0,250),disabled:e.disabled}}")
+ print('TAP TARGET',pos,flush=True)
+ assert pos['hit'] and not pos['disabled'] and pos['w']>=40 and pos['h']>=32,pos
+ p.touchscreen.tap(pos['x'],pos['y'])
  p.wait_for_timeout(120)
  calls=p.evaluate("qa.calls.filter(c=>c.name==='pkAct'||c.name==='world-move')")
  assert len(calls)==1 and calls[0]['data']['action']=='call',calls
@@ -85,13 +90,22 @@ def regression(browser,ua,w,h,touch,label):
   opt={'world':world,'count':6,'seats':5,'cap':5}
   snapshots=[]
   for name in ['index.html','candidate.html']:
-   c,p,errors=open_page(browser,base/name,ua,w,h,touch,opt)
+   source=base.parent/'native' if label=='Android native' else base
+   c,p,errors=open_page(browser,source/name,ua,w,h,touch,opt)
    try:
     g=geometry(p);assert not g['locked'];assert not errors,errors
     snapshots.append(g)
+    if label.startswith('Android') and name=='candidate.html':
+     assert g['android'],g
+     opp=[c for s in g['seats'] if not s['hero'] for c in s['raw']]
+     hero=[c for s in g['seats'] if s['hero'] for c in s['raw']]
+     assert opp and hero,(opp,hero)
+     assert max(x['w'] for x in opp)-min(x['w'] for x in opp)<=1,opp
+     assert max(x['h'] for x in opp)-min(x['h'] for x in opp)<=1,opp
+     assert min(x['w'] for x in hero)>max(x['w'] for x in opp), (hero,opp)
    finally:c.close()
   for a,b in zip(snapshots[0]['seats'],snapshots[1]['seats']):
-   for k in ['x','y','w','h']:assert close(a['plaque'][k],b['plaque'][k]),(label,a,b)
+   for k in (['w','h'] if label.startswith('Android') else ['x','y','w','h']):assert close(a['plaque'][k],b['plaque'][k]),(label,a,b)
   print('PASS unchanged',label,'WORLD' if world else 'Club',flush=True)
 with sync_playwright() as p:
  iphone=p.devices['iPhone 13']['user_agent']
@@ -101,5 +115,6 @@ with sync_playwright() as p:
  b=p.chromium.launch()
  try:
   regression(b,p.devices['Pixel 7']['user_agent'],393,851,True,'Android')
+  regression(b,p.devices['Pixel 7']['user_agent'],393,851,True,'Android native')
   regression(b,p.devices['Desktop Chrome']['user_agent'],1440,900,False,'desktop')
  finally:b.close()

@@ -1,0 +1,150 @@
+name: POKERTEN 532 verified poker layout and touch update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/iphone532-publish.yml','releases/iphone532/**']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/iphone532
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify tested commit and active production before copying anything
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=95e0419af43cf2eda69626da7c4ad6cbc28d2750
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51555516593" | jq -e '.conclusion=="success" and .head_sha=="2423ea8cfe052a56655027a7649dd8005f2ed509"' >/dev/null
+          for path in patch.py locked-layout.css android-uniform.css qa.py mock.js; do
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/contents/releases/iphone532/$path?ref=2423ea8cfe052a56655027a7649dd8005f2ed509" --jq .sha)
+            test "$(git hash-object "releases/iphone532/$path")" = "$tested"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51172334972" | jq -e '.conclusion=="success" and .head_branch=="main" and .head_sha=="95e0419af43cf2eda69626da7c4ad6cbc28d2750"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17593788873" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==51172334972 and .digest=="sha256:b8a4c7296e5bcb7fa417d09f3cf3737ddc00fa1b8f6e3e27ea04768cf990dd08"' >/dev/null
+          curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o "$RUNNER_TEMP/live-index.html"
+          echo "bd7eed247229dea00259c8fa05d6af1b63cf3b0ca29b300314b050a12dcd31e2  $RUNNER_TEMP/live-index.html" | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51172334972
+          artifact-ids: 17593788873
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Recreate tested candidates from the exact active release
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site" "$RUNNER_TEMP/native" "$RUNNER_TEMP/qa"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cmp "$RUNNER_TEMP/live-index.html" "$RUNNER_TEMP/site/index.html"
+          unzip -q "$RUNNER_TEMP/site/mobile-updates/android-13/0.478.65-ce724c202250b80b.zip" -d "$RUNNER_TEMP/native"
+          python3 releases/iphone532/patch.py "$RUNNER_TEMP/site/index.html" "$RUNNER_TEMP/site/candidate.html"
+          python3 releases/iphone532/patch.py "$RUNNER_TEMP/native/index.html" "$RUNNER_TEMP/native/candidate.html"
+          echo "d2a56fce028b8bf5d93b3748498f0469c6a2671e134f13c651f33d6cc57f5c4d  $RUNNER_TEMP/site/candidate.html" | sha256sum -c -
+          echo "bcf8d9349325cdabc045f4cb8167fceb44d7070175716dc747fbc52723e42bd0  $RUNNER_TEMP/native/candidate.html" | sha256sum -c -
+      - name: Package only the already tested candidate
+        id: pack
+        run: |
+          set -euo pipefail
+          python3 releases/iphone532/package.py "$RUNNER_TEMP/site" "$RUNNER_TEMP/native" "$RUNNER_TEMP/report.json"
+          echo "report=$(jq -c . "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone532-tested
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Archive the verified deployment
+        run: tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Reject stale or mismatched deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = 95e0419af43cf2eda69626da7c4ad6cbc28d2750
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 45 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c - >/dev/null
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish verified website and Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Confirm published asset and OTA hashes
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

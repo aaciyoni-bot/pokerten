@@ -32,6 +32,7 @@ def open_page(browser,filename,ua,w,h,touch,opts):
  p.add_init_script('localStorage.setItem("pkUiLanguage","en");window.qaOptions='+json.dumps(opts))
  p.goto('https://qa.invalid/',wait_until='domcontentloaded')
  p.locator('.poker-seat[data-player-uid]').first.wait_for(timeout=15000)
+ p.locator('.poker-seat-hero .poker-hole-cards .card-face').first.wait_for(state='visible',timeout=15000)
  p.wait_for_timeout(400)
  return c,p,errors
 def geometry(p):
@@ -46,7 +47,20 @@ def close(a,b,tol=3):return abs(a-b)<=tol
 def assert_anchor(g,n):
  assert g['locked'] and len(g['seats'])==n,g
  f=g['field'];hero=next((s for s in g['seats'] if s['hero']),None)
- if hero: assert hero['plaque']['x']+hero['plaque']['w']/2 < f['x']+.35*f['w'],hero
+ if hero:
+  assert hero['hand'] and hero['raw'],hero
+  assert hero['plaque']['x']+hero['plaque']['w']/2 < f['x']+.35*f['w'],hero
+  opp=[c for s in g['seats'] if not s['hero'] for c in s['raw']]
+  assert opp and max(x['w'] for x in opp)-min(x['w'] for x in opp)<=1,opp
+  assert min(x['w'] for x in hero['raw'])>max(x['w'] for x in opp),(hero,opp)
+  for card in hero['cards']:
+   assert card['x']>=f['x']-2 and card['x']+card['w']<=f['x']+f['w']+2,(card,f)
+  for s in g['seats']:
+   if s['hero']:continue
+   a=s['plaque']
+   for card in hero['cards']:
+    overlap=max(0,min(a['x']+a['w'],card['x']+card['w'])-max(a['x'],card['x']))*max(0,min(a['y']+a['h'],card['y']+card['h'])-max(a['y'],card['y']))
+    assert overlap<=4,(card,a,overlap)
  for s in g['seats']:
   a=s['plaque'];assert a['w']>25 and a['h']>15,(s,g)
   assert a['x']>=f['x']-3 and a['x']+a['w']<=f['x']+f['w']+3,(s,f)

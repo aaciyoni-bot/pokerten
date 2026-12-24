@@ -24,12 +24,20 @@ with sync_playwright() as p:
  for engine,kind,width,height in [(p.chromium,'Android mobile',360,800),(p.webkit,'iPhone WebKit',375,812),(p.webkit,'Compact iPhone',320,568),(p.chromium,'Desktop',1280,850)]:
     browser=engine.launch()
     page=browser.new_page(viewport={'width':width,'height':height},device_scale_factor=2,has_touch=width<500,is_mobile=width<500)
+    page.on('pageerror',lambda error: print('PAGE ERROR:',error,flush=True))
+    page.on('console',lambda message: print('CONSOLE:',message.type,message.text,flush=True) if message.type=='error' else None)
+    page.set_default_timeout(10000)
     page.goto('http://127.0.0.1:8765/')
     page.set_content(html)
     page.add_script_tag(path=str(react/'react.production.min.js'))
     page.add_script_tag(path=str(react/'react-dom.production.min.js'))
     page.add_script_tag(content=fixture+'\n'+original.group(0)+'\n'+(root/'wallet-period.js').read_text()+"\nReactDOM.createRoot(document.querySelector('#root')).render(React.createElement(WalletPeriod534,{user:{uid:'me',role:'player'},clubId:'club-test'}));")
-    page.get_by_role('heading',name='My results by date').wait_for()
+    try:
+        page.get_by_role('heading',name='My results by date').wait_for()
+    except Exception:
+        print('BODY:',page.locator('body').inner_text(),flush=True)
+        print('RUNTIME:',page.evaluate('({react:typeof React,reactDom:typeof ReactDOM,component:typeof WalletPeriod534,day:typeof playerHistoryDayStart})'),flush=True)
+        raise
     f=page.get_by_label('From date');t=page.get_by_label('To date')
     f.fill('2026-12-01');t.fill('2026-12-02')
     page.get_by_role('button',name='Show results').click()

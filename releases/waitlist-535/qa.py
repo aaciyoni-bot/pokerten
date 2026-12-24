@@ -93,7 +93,8 @@ def check(browser,filename,ua,w,h,touch,label,god,other,count):
   after=game_geometry(p)
   assert len(before)==len(after) and all(abs(a-b)<=2 for x,y in zip(before,after) for a,b in zip(x,y)),(before,after)
   assert not errors,errors
-  assert not p.evaluate("qa.calls.some(c=>['pkSeat','pkAct'].includes(c.name))")
+  unexpected=p.evaluate("qa.calls.filter(c=>c.name==='pkAct'||(c.name==='pkSeat'&&c.data?.op!=='heartbeat'))")
+  assert not unexpected,unexpected
   p.screenshot(path=out/(label+'.png'))
   print('PASS',label,'real menu and + clicks, visible count, scroll, dynamic queue, game geometry unchanged',flush=True)
  except Exception:

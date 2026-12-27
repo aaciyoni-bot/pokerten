@@ -1,0 +1,144 @@
+name: POKERTEN 536 direct club rake summary
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/direct-club-rake-536-publish.yml','releases/direct-club-rake-536/**']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report: ${{ steps.pack.outputs.report }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/direct-club-rake-536
+      - name: Verify tested patch and exact active base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=18bbacbae1d3040ad511370d1ab6b68fbcd66a24
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52067228814" | jq -e '.conclusion=="success" and .head_sha=="960e865e31958d0c0541a4651e4ed50f2cb0eefa"' >/dev/null
+          for path in patch.py test.cjs; do
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/contents/releases/direct-club-rake-536/$path?ref=960e865e31958d0c0541a4651e4ed50f2cb0eefa" --jq .sha)
+            test "$(git hash-object "releases/direct-club-rake-536/$path")" = "$tested"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17959216079" | jq -e '.name=="rake536-qa" and .expired==false and .workflow_run.id==52067228814 and .digest=="sha256:da635da3845a9576c4b7b042ed9253503e83bc4d787e88eb6f2bdfbe653ff559"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51658221991" | jq -e '.conclusion=="success" and .head_branch=="main" and .head_sha=="18bbacbae1d3040ad511370d1ab6b68fbcd66a24"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17797319262" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==51658221991 and .digest=="sha256:9fe7b269cfff5e7ff90eb40cd7fbc0e33e750c5842a109e0bfd987b19a620abd"' >/dev/null
+          curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o "$RUNNER_TEMP/live-index.html"
+          echo "78b8974aba78cdba8a011e0271ab69244b35b77392bc04305d31d7e18358bf95  $RUNNER_TEMP/live-index.html" | sha256sum -c -
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51658221991
+          artifact-ids: 17797319262
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52067228814
+          artifact-ids: 17959216079
+          merge-multiple: true
+          path: ${{ runner.temp }}/qa
+      - name: Reproduce isolated passing tests and package exact clients
+        id: pack
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cmp "$RUNNER_TEMP/live-index.html" "$RUNNER_TEMP/site/index.html"
+          python3 releases/direct-club-rake-536/package.py "$RUNNER_TEMP/site" "$RUNNER_TEMP/native" "$RUNNER_TEMP/qa/qa.json" "$RUNNER_TEMP/report.json"
+          echo "report=$(jq -c . "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rake536-tested
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Archive verified deployment
+        run: tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Refuse stale or mismatched production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = 18bbacbae1d3040ad511370d1ab6b68fbcd66a24
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 45 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c -
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish verified website and Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Confirm published settlement, release and OTA hashes
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 60 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

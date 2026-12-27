@@ -1,0 +1,61 @@
+name: Direct club rake 536 isolated regression QA
+on:
+  push:
+    branches: [qa/direct-club-rake-536]
+    paths: ['.github/workflows/direct-club-rake-qa.yml','releases/direct-club-rake-536/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/direct-club-rake-536
+      - name: Verify live release and test the exact web and Android model
+        run: |
+          set -euo pipefail
+          mkdir web native
+          curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o web/index.html
+          curl -fsS --compressed --max-time 45 https://pokerten.com/assets/release.json -o release.json
+          curl -fsS --compressed --max-time 45 https://pokerten.com/mobile-updates/android-13/latest.json -o latest.json
+          python - <<'PY'
+          import json,hashlib,re,subprocess,zipfile
+          from pathlib import Path
+          assert json.loads(Path('release.json').read_text())['version']==535
+          m=json.loads(Path('latest.json').read_text())
+          assert m['version']=='0.478.67' and m['checksum']=='1b8e9f052ffaa0cd2132d99133e6b17a9d46595718dd7052d403ff0ec17f51ec'
+          subprocess.run(['curl','-fsS','--compressed','--max-time','120',m['url'],'-o','native.zip'],check=True)
+          assert hashlib.sha256(Path('native.zip').read_bytes()).hexdigest()==m['checksum']
+          with zipfile.ZipFile('native.zip') as zip:
+              assert all(not n.startswith('/') and '..' not in Path(n).parts for n in zip.namelist())
+              zip.extractall('native')
+          p=Path('web/assets/js/clubculation-summary-excel-526.js')
+          p.parent.mkdir(parents=True)
+          subprocess.run(['curl','-fsS','--compressed','--max-time','45','https://pokerten.com/'+str(p.relative_to('web')),'-o',str(p)],check=True)
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='217e24a7fd45d86adaffb21ee42ffb1fd0bb8a73719224494a0eaf9ff08dc868'
+          print('Exact release web 535 and Android 0.478.67 verified.')
+          PY
+          python - <<'PY'
+          import sys,subprocess,json,hashlib
+          from pathlib import Path
+          sys.path.insert(0,'releases/direct-club-rake-536')
+          import patch
+          report={}
+          for root in ['web','native']:
+              p=Path(root)
+              index=hashlib.sha256((p/'index.html').read_bytes()).hexdigest()
+              result=patch.patch(p)
+              subprocess.run(['node','releases/direct-club-rake-536/test.cjs',str(p/result['asset']),str(p/result['target'])],check=True)
+              report[root]={**result,'index':index,'candidate':hashlib.sha256((p/'index.html').read_bytes()).hexdigest()}
+          print('QA hashes',json.dumps(report,sort_keys=True))
+          Path('qa.json').write_text(json.dumps(report,sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rake536-qa
+          path: qa.json
+          retention-days: 7
+          if-no-files-found: error

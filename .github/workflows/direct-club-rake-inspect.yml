@@ -14,17 +14,24 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o index.html
-          curl -fsS --compressed --max-time 45 https://pokerten.com/assets/js/clubculation-498.js -o report.js
           curl -fsS --compressed --max-time 30 https://pokerten.com/assets/release.json -o release.json
           curl -fsS --compressed --max-time 30 https://pokerten.com/mobile-updates/android-13/latest.json -o latest.json
           python - <<'PY'
+          import re,subprocess
+          from pathlib import Path
+          idx=Path('index.html').read_text()
+          paths=re.findall(r'src=["\']([^"\']*clubculation[^"\']*\.js(?:\?[^"\']*)?)["\']',idx,re.I)
+          print('Active report references',paths)
+          assert len(paths)==1, paths
+          url=paths[0].lstrip('/')
+          assert url.startswith('assets/js/')
+          subprocess.run(['curl','-fsS','--compressed','--max-time','45','https://pokerten.com/'+url,'-o','report.js'],check=True)
           from pathlib import Path
           import re,hashlib,json
           print('Release',Path('release.json').read_text())
           print('Android',Path('latest.json').read_text())
           idx=Path('index.html').read_text()
           report=Path('report.js').read_text()
-          print('Referenced report',re.findall(r'assets/js/clubculation-498.js\?v=[a-f0-9]+',idx))
           print('Live sha',hashlib.sha256(Path('report.js').read_bytes()).hexdigest())
           start=report.index('function addCents(')
           end=report.index('function agreementRate(',start)

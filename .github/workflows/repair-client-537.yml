@@ -8,7 +8,7 @@ jobs:
   candidate:
     if: github.repository_id == '1304398564' && github.ref == 'refs/heads/repair/537-client-preflight'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -44,3 +44,51 @@ jobs:
           node --check releases/repair-client-537/roster.js
           node releases/repair-client-537/test.cjs
           echo "Read-only candidate test completed. No release or gameplay changes."
+
+      - name: Extract exact club picker from matching published clients
+        run: |
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import sys,re,zipfile,subprocess
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          def get(s):
+              a=s.find('const characterGames522=')
+              b=s.find('const characterStyle522=`',a)
+              if a<0 or b<0:return None
+              c=s.find('`;',b+len('const characterStyle522=`'))
+              if c<0:return None
+              return s[a:c+2]
+          web=(root/'web/index.html').read_text()
+          native=(root/'native/index.html').read_text()
+          w,n=get(web),get(native)
+          if n is None:
+              with zipfile.ZipFile(root/'native.zip') as z:
+                  for info in z.infolist():
+                      if info.filename.endswith('.js') and info.file_size<4000000:
+                          v=z.read(info).decode('utf-8','ignore')
+                          n=get(v)
+                          if n:
+                              assert re.fullmatch(r'assets/[A-Za-z0-9_./-]+\.js',info.filename)
+                              if w is None:
+                                  v=subprocess.check_output(['curl','-fsS','--compressed','--max-time','30','https://pokerten.com/'+info.filename]).decode()
+                                  w=get(v)
+                              break
+          if w is None:
+              for src in re.findall(r'<script[^>]+src=["\']([^"\']+)["\']',web,re.I):
+                  src=src.split('?')[0]
+                  if re.fullmatch(r'assets/[A-Za-z0-9_./-]+\.js',src) and ('character' in src.lower() or '522' in src):
+                      w=get(subprocess.check_output(['curl','-fsS','--compressed','--max-time','30','https://pokerten.com/'+src]).decode())
+                      if w:break
+          assert w and n,'Exact club picker missing'
+          (root/'web/club.js').write_text(w);(root/'native/club.js').write_text(n)
+          print('Verified picker source in both clients')
+          PY
+      - name: Install browser QA dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser-deps" --no-audit --no-fund playwright@1.51.1 react@18.3.1 react-dom@18.3.1
+          "$RUNNER_TEMP/browser-deps/node_modules/.bin/playwright" install chromium webkit
+      - name: Exercise touch and click in isolated browsers (no live API)
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser-deps/node_modules
+        run: |
+          node releases/repair-client-537/browser-test.cjs "$RUNNER_TEMP/web/index.html" "$RUNNER_TEMP/native/index.html" "$RUNNER_TEMP/web/club.js" "$RUNNER_TEMP/native/club.js"

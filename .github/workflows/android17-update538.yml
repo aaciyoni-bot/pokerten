@@ -1,0 +1,121 @@
+name: POKERTEN Android 17 - build and verify unsigned store candidate
+on:
+  push:
+    branches: ['release/android-17-update538']
+    paths: ['.github/workflows/android17-update538.yml']
+permissions: {}
+concurrency: android17-update538
+jobs:
+  build:
+    if: github.repository_id == '1304398564'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: mobile
+      - name: Wait for successful verified 538 production release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 60); do
+            result="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52352737330" --jq '[.head_sha,.status,.conclusion] | @tsv')"
+            test "$(cut -f1 <<< "$result")" = f6cefee3203c7b54432135850bbf4a72c82f89cb
+            if test "$(cut -f2 <<< "$result")" = completed; then
+              test "$(cut -f3 <<< "$result")" = success
+              touch "$RUNNER_TEMP/verified"
+              break
+            fi
+            sleep 10
+          done
+          test -f "$RUNNER_TEMP/verified"
+      - name: Bundle exact verified Android client 538
+        working-directory: mobile
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 60 'https://pokerten.com/assets/release.json?store=538' -o web-release.json
+          jq -e '.version==538' web-release.json
+          curl -fsS --retry 3 --max-time 60 'https://pokerten.com/mobile-updates/android-13/latest.json?store=538' -o native-release.json
+          python3 - <<'PY'
+          import hashlib, json, re, urllib.request, zipfile, pathlib
+          m=json.load(open('native-release.json'))
+          assert m['version']=='0.478.70' and m['runtime']=='android-13'
+          assert re.fullmatch(r'https://pokerten\.com/mobile-updates/android-13/0\.478\.70-[0-9a-f]{16}\.zip',m['url'])
+          assert re.fullmatch(r'[a-f0-9]{64}',m['checksum']) and m['url'].endswith(m['checksum'][:16]+'.zip')
+          assert 0 < m['size'] < 50_000_000
+          urllib.request.urlretrieve(m['url'],'client538.zip')
+          p=pathlib.Path('client538.zip')
+          assert p.stat().st_size==m['size'] and hashlib.sha256(p.read_bytes()).hexdigest()==m['checksum']
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None and all(not n.startswith('/') and '..' not in pathlib.Path(n).parts for n in z.namelist())
+              expected={'index.html':'43a34ef2ec39623a8c054352628efcd4b814198834295994e82afd93bfa1f92f','assets/js/native-update.js':'4da3a20cb3abf6d5adf2304ecf28af184e9589401215402e594803cf7b476e20','assets/js/update-safety538.js':'c5f598df587506ec4b1da883e76993ff989e1155d9c8703fd2b8976784f8fa12'}
+              assert all(hashlib.sha256(z.read(k)).hexdigest()==v for k,v in expected.items())
+              z.extractall('www')
+          p=pathlib.Path('capacitor.config.json');c=json.loads(p.read_text())
+          assert c['appId']=='com.orizis.pokerten'
+          c['plugins']['CapacitorUpdater']['version']='0.478.70'
+          p.write_text(json.dumps(c,indent=2)+'\n')
+          p=pathlib.Path('android/app/build.gradle');s=p.read_text()
+          assert s.count('versionName "1.0.9"')==1
+          p.write_text(s.replace('versionName "1.0.9"','versionName "1.0.12"'))
+          assert 'targetSdkVersion = 36' in pathlib.Path('android/variables.gradle').read_text()
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Compile Android package with existing app identifier and native integration
+        working-directory: mobile
+        env:
+          POKERTEN_GOOGLE_WEB_CLIENT_ID: ${{ vars.POKERTEN_GOOGLE_WEB_CLIENT_ID }}
+          REQUIRE_NATIVE_GOOGLE: '1'
+          MOBILE_BUILD_NUMBER: '17'
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npx cap sync android
+          cd android
+          ./gradlew assembleDebug bundleRelease --no-daemon
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check clean Android installation and restart on Android 16
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          script: bash mobile/check16.sh
+      - name: Verify packaged client and keep unsigned bundle for original upload-key signing
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import hashlib
+          p=Path('mobile/android/app/build/outputs/bundle/release/app-release.aab')
+          with ZipFile(p) as z:
+              assert not any(n.startswith('META-INF/') and n.endswith(('.RSA','.DSA','.EC')) for n in z.namelist())
+              for f in ['index.html','assets/js/native-update.js','assets/js/update-safety538.js']:
+                  assert z.read('base/assets/public/'+f)==Path('mobile/www',f).read_bytes(),f
+          p.rename(p.with_name('POKERTEN-1.0.12-17-UNSIGNED.aab'))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: POKERTEN-1.0.12-17-unsigned-verified
+          path: mobile/android/app/build/outputs/bundle/release/POKERTEN-1.0.12-17-UNSIGNED.aab
+          if-no-files-found: error
+          retention-days: 21
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android17-startup-qa
+          path: screenshots/
+          retention-days: 7

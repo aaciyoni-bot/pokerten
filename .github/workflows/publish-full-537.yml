@@ -1,0 +1,145 @@
+name: POKERTEN 537 full verified web and Android OTA release
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-full-537.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository_id == '1304398564' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report: ${{ steps.verify.outputs.report }}
+    steps:
+      - name: Guard against unreviewed changes or a stale release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=38ce5d3d8c32fbb08eb3bbbe4002b8b4528feb46
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base and ([.files[].filename]==[".github/workflows/publish-full-537.yml"])' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52346974364" | jq -e '.conclusion=="success" and .head_sha=="04496ec50732e80b7fd49bbccbca469c3fb2bc7c"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18072660498" | jq -e '.name=="release537-candidate" and .expired==false and .workflow_run.id==52346974364 and .digest=="sha256:d137b420c15d1d019f49380a64f1b8296bd3f9d81e20cbf4a69bc4ad24a1c04c"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18072006838" | jq -e '.name=="release537-report" and .expired==false and .workflow_run.id==52346974364 and .digest=="sha256:ecc2dcd9ddcffa07abc729aff35939993aa1c21b9fb5ef16e64c5c251f0ef839"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52346974364
+          artifact-ids: 18072660498
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52346974364
+          artifact-ids: 18072006838
+          merge-multiple: true
+          path: ${{ runner.temp }}/report
+      - name: Verify complete package and retain previous OTA
+        id: verify
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/candidate/artifact.tar" -C "$RUNNER_TEMP/site"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import sys,json,hashlib,zipfile
+          from pathlib import Path
+          root=Path(sys.argv[1]);site=root/'site'
+          report=json.loads((root/'report/report.json').read_text())
+          def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          assert digest(site/'index.html')=='2bda5fd7c3465895f56fa94261c7aed89f800d3dfe9f87a88e199619ebd1b95c'
+          assert digest(site/'assets/release.json')=='b4245fefaeae28e37a64f2a64c597f1feca28ab37978e40fcc33a26035ce0cff'
+          assert digest(site/'mobile-updates/android-13/latest.json')=='8d09dae15b5d6c6197aff74746e7a16cf5499595056f7cfab69c6267b2022c05'
+          assert digest(site/'mobile-updates/android-13/0.478.69-025eed9c66087f7a.zip')=='025eed9c66087f7a0957cdd445fff9216589da5efb122cb40b8a35d1196c5492'
+          assert digest(site/'mobile-updates/android-13/0.478.68-5b0b776a5316bf2d.zip')=='5b0b776a5316bf2d577a450fe6470310bc69bd0b8b011fae94f2ef0881d5b4b8'
+          assert json.loads((site/'assets/release.json').read_text())['version']==537
+          m=json.loads((site/'mobile-updates/android-13/latest.json').read_text())
+          assert m['version']=='0.478.69' and m['checksum']=='025eed9c66087f7a0957cdd445fff9216589da5efb122cb40b8a35d1196c5492'
+          bundle=site/'mobile-updates/android-13/0.478.69-025eed9c66087f7a.zip'
+          assert bundle.stat().st_size==m['size']
+          with zipfile.ZipFile(bundle) as z:
+              assert z.testzip() is None
+              assert hashlib.sha256(z.read('index.html')).hexdigest()==report['native']
+          assert all(digest(site/k)==v for k,v in report['checks'].items())
+          PY
+          echo "report=$(jq -c . "$RUNNER_TEMP/report/report.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/candidate/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm exact active predecessor before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = 38ce5d3d8c32fbb08eb3bbbe4002b8b4528feb46
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 90 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c -
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish verified website and Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Read back live site, prior OTA, release and new OTA
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 90 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

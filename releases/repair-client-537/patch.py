@@ -14,10 +14,11 @@ def patch(s):
  a,b=s.index(start),s.index(end)
  block=s[a:b]
  block=once(block,'spectator524,canView524})','spectator524,canView524,rosterPool537,rosterRoom537})')
- block=once(block,'avatarSeed:id,\n     name:publicName527(p),','avatarSeed:p.avatarSeed==="av3d::butterfly"?p.avatarSeed:id,\n     name:publicName527(p),')
+ block=once(block,'seatIndex:p.index,avatarSeed:id,','seatIndex:p.index,avatarSeed:p.avatarSeed==="av3d::butterfly"?p.avatarSeed:id,')
  block=once(block,"name:p.me?'You':p.automated?p.alias:'Seat '+(p.index+1)","name:p.me?'You':publicName527(p)")
  block=once(block,' if(watching524)return h(\'div\',{',' const roster537=useWorldRoster537({uid,profile,pool:rosterPool537,roomId:rosterRoom537,enabled:!tour&&!paused&&canView524===true&&!closing523?.view,busy});\n if(watching524)return h(\'div\',{')
- block=once(block,"control524||h('bdi',{className:'watch-sub524',dir:'auto'},ptL518.t('Spectating'))),\n    warning524,field()","h('div',{style:{display:'flex',alignItems:'center',gap:4}},control524||h('bdi',{className:'watch-sub524',dir:'auto'},ptL518.t('Spectating')),roster537.toggle)),\n    warning524,roster537.panel,field()")
+ block=once(block,"control524||h('bdi',{className:'watch-sub524',dir:'auto'},ptL518.t('Spectating'))),","h('div',{style:{display:'flex',alignItems:'center',gap:4}},control524||h('bdi',{className:'watch-sub524',dir:'auto'},ptL518.t('Spectating')),roster537.toggle)),")
+ block=once(block,'warning524,field(),spectator524.dock','warning524,roster537.panel,field(),spectator524.dock')
  block=once(block,"control524||h('strong',null,'WORLD')),warning524,","h('div',{style:{display:'flex',alignItems:'center',gap:4}},control524||h('strong',null,'WORLD'),roster537.toggle)),warning524,roster537.panel,")
  s=s[:a]+helper+block+s[b:]
  s=once(s,'busy,now,id:room.id,seatId:null,paused:false,canView524:', 'busy,now,id:room.id,seatId:null,paused:false,rosterPool537:room.pool,rosterRoom537:room.id,canView524:')

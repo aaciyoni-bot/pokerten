@@ -1,0 +1,47 @@
+name: POKERTEN 539 - client candidate only
+on:
+  push:
+    branches: ['repair/client539']
+    paths: ['.github/workflows/stage-client-539.yml','releases/sitout-539/**']
+permissions: {}
+jobs:
+  prepare:
+    if: github.repository_id == '1304398564' && github.ref == 'refs/heads/repair/client539'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/sitout-539
+      - name: Verify exact published 538 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52352737330" | jq -e '.conclusion=="success" and .head_sha=="f6cefee3203c7b54432135850bbf4a72c82f89cb"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18074975856" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==52352737330 and .digest=="sha256:831bcc24b77a315492eb8874c7d235467a30e6b1ecb48215f981dc35759cc4b4"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52352737330
+          artifact-ids: 18074975856
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Prepare exact client candidate without deployment
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          python3 releases/sitout-539/package539.py "$RUNNER_TEMP"
+          python3 releases/sitout-539/test_client539.py "$RUNNER_TEMP/qa"
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sitout539-reviewed-candidate
+          path: |
+            ${{ runner.temp }}/artifact.tar
+            ${{ runner.temp }}/report.json
+          retention-days: 21
+          if-no-files-found: error

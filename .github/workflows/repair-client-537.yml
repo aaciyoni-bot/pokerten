@@ -43,5 +43,15 @@ jobs:
                           seen.add(j); line=ls[j]
                           if len(line)<1600 and not re.search(r'AIza|apiKey|secret|password|token=|@gmail\.com',line,re.I):
                               print(f'{j+1}: {line}')
+          for a,b in ((11942,11960),(12758,12803),(15398,15480)):
+              print('Exact UI anchors',a,b)
+              for j in range(a-1,b):
+                  line=ls[j]
+                  if len(line)<2000 and not re.search(r'AIza|apiKey|secret|password|token=|@gmail\\.com',line,re.I):print(f'{j+1}: {line}')
+          for j,line in enumerate(ls):
+              if 'h(WorldClubFelt' in line or 'createElement(WorldClubFelt' in line:
+                  print('UI callsite',j+1)
+                  for k in range(j,min(j+5,len(ls))):
+                      if len(ls[k])<2000:print(f'{k+1}: {ls[k]}')
           print('Client inspection only; no release.')
           PY

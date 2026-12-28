@@ -1,0 +1,47 @@
+name: POKERTEN 537 - inspect client only
+on:
+  push:
+    branches: ['repair/537-client-preflight']
+    paths: ['.github/workflows/repair-client-537.yml']
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Read current public index (no publication)
+        run: |
+          curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o "$RUNNER_TEMP/live-index.html"
+          sha256sum "$RUNNER_TEMP/live-index.html"
+          python3 - "$RUNNER_TEMP/live-index.html" <<'PY'
+          import re,sys
+          from pathlib import Path
+          s=Path(sys.argv[1]).read_text()
+          print('App version:', re.findall(r'<meta name="app-version" content="([^"]+)"',s))
+          assert re.search(r'<meta name="app-version" content="536"',s)
+          ls=s.splitlines()
+          for i,l in enumerate(ls):
+              if re.search(r'^\s*function World\w+\(',l):
+                  print(f'{i+1}: {l[:600]}')
+          intervals=[]
+          start=next(i for i,l in enumerate(ls) if 'function WorldClubFelt({' in l)
+          end=next(i for i,l in enumerate(ls[start:],start) if '// Integrated into the same React tree' in l)
+          intervals.append((start,end))
+          for i,l in enumerate(ls):
+              if re.search(r'function .*Watch|function .*Rail|function .*Spectat',l) and 'World' in l:
+                  intervals.append((i,min(len(ls),i+150)))
+          seen=set()
+          for a,b in intervals:
+              for i in range(a,b):
+                  l=ls[i]
+                  if re.search(r'godUser|isGodUser|roomId|watchVersion|pool[,}]|worldPauseSelection521|pkWorld|pauseSeat521|avatarSeed|peek&&h|setPeek\(|const \[peek|seatId|ww-menu|function World',l,re.I):
+                      for j in range(max(a,i-1),min(b,i+2)):
+                          if j in seen:continue
+                          seen.add(j); line=ls[j]
+                          if len(line)<1600 and not re.search(r'AIza|apiKey|secret|password|token=|@gmail\.com',line,re.I):
+                              print(f'{j+1}: {line}')
+          print('Client inspection only; no release.')
+          PY

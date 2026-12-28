@@ -1,0 +1,129 @@
+name: POKERTEN 539 - publish verified sit-out countdown
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-sitout-539.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository_id == '1304398564' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report: ${{ steps.verify.outputs.report }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/sitout-539-publish
+      - name: Verify exact approved predecessor, backend receipt and tested client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=f6cefee3203c7b54432135850bbf4a72c82f89cb
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base and ([.files[].filename]|sort)==([".github/workflows/publish-sitout-539.yml","releases/sitout-539-publish/backend-verified.json","releases/sitout-539-publish/report.json"]|sort)' >/dev/null
+          jq -e '.run_id==52357729990 and .commit=="b27a5b80afac1c32987902ca152d39fbc238c09e" and .conclusion=="success" and ([.revisions|keys[]]|sort)==(["pkDeal","pkTick","tableAutoDrive","pkWorldCashLoop","pkWorld"]|sort)' releases/sitout-539-publish/backend-verified.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52356350192" | jq -e '.conclusion=="success" and .head_sha=="b4c3481b521c98bbb7df5457ec5f33bef8626d73"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18076255872" | jq -e '.name=="sitout539-reviewed-candidate" and .expired==false and .workflow_run.id==52356350192 and .digest=="sha256:811b961af1fdb3faf1ce8bd547511f47f62ac72b05783ba26f55bcf96bbeed27"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52356350192
+          artifact-ids: 18076255872
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+      - name: Recheck exact tested archives and manifest; do not rebuild
+        id: verify
+        run: |
+          set -euo pipefail
+          a="$RUNNER_TEMP/candidate"
+          diff <(jq -S . releases/sitout-539-publish/report.json) <(jq -S . "$a/report.json")
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$a/artifact.tar" -C "$RUNNER_TEMP/site"
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' "$a/report.json" > "$RUNNER_TEMP/checks"
+          while read -r path digest; do
+            echo "$digest  $RUNNER_TEMP/site/$path" | sha256sum -c -
+          done < "$RUNNER_TEMP/checks"
+          jq -e '.version==539' "$RUNNER_TEMP/site/assets/release.json" >/dev/null
+          jq -e '.version=="0.478.71" and .checksum=="727464d665bf929bbbda92ca626e944c480607785a39441f8bbd1eed22c8c93f"' "$RUNNER_TEMP/site/mobile-updates/android-13/latest.json" >/dev/null
+          echo "report=$(jq -c . "$a/report.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/candidate/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm exact active predecessor before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = f6cefee3203c7b54432135850bbf4a72c82f89cb
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 90 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c -
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish verified website and Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Read back live site, prior OTA, release and new OTA
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 90 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

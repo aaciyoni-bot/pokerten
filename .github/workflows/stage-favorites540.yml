@@ -1,0 +1,49 @@
+name: POKERTEN 540 - favorite persistence candidate (no deploy)
+on:
+  push:
+    branches: ['repair/client540']
+permissions: {}
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/favorites540
+      - name: Confirm reviewed 539 input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52356350192" | jq -e '.conclusion=="success" and .head_sha=="b4c3481b521c98bbb7df5457ec5f33bef8626d73"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18076255872" | jq -e '.expired==false and .digest=="sha256:811b961af1fdb3faf1ce8bd547511f47f62ac72b05783ba26f55bcf96bbeed27"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52356350192
+          artifact-ids: 18076255872
+          merge-multiple: true
+          path: ${{ runner.temp }}/previous
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Assemble and validate candidate without deployment
+        run: |
+          mkdir -p "$RUNNER_TEMP/work/site"
+          tar -xf "$RUNNER_TEMP/previous/artifact.tar" -C "$RUNNER_TEMP/work/site"
+          python3 releases/favorites540/package540.py "$RUNNER_TEMP/work"
+          node releases/favorites540/test-client.cjs "$RUNNER_TEMP/work/qa/web-index.html"
+          node releases/favorites540/test-client.cjs "$RUNNER_TEMP/work/qa/native-index.html"
+          python3 releases/favorites540/test_client539.py "$RUNNER_TEMP/work/qa"
+          mkdir candidate
+          tar -cf candidate/artifact.tar -C "$RUNNER_TEMP/work/site" .
+          cp "$RUNNER_TEMP/work/report.json" candidate/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: favorite540-reviewed-candidate
+          path: candidate
+          retention-days: 21

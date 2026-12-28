@@ -1,0 +1,133 @@
+name: POKERTEN 537 - package verified clients without publishing
+on:
+  push:
+    branches: ['repair/537-client-preflight']
+    paths: ['.github/workflows/package-client-537.yml']
+permissions: {}
+concurrency: pokerten-client537-package
+jobs:
+  package:
+    if: github.repository_id == '1304398564' && github.ref == 'refs/heads/repair/537-client-preflight'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/repair-client-537
+      - name: Validate candidate provenance and current version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = 38ce5d3d8c32fbb08eb3bbbe4002b8b4528feb46
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52339343664" | jq -e '.conclusion=="success" and .head_branch=="repair/537-client-preflight" and .head_sha=="3de8178d031b02488918ce42c22a930125dc1930"' >/dev/null
+          for path in patch.py roster.js test.cjs browser-test.cjs; do
+            tested=$(gh api "repos/$GITHUB_REPOSITORY/contents/releases/repair-client-537/$path?ref=3de8178d031b02488918ce42c22a930125dc1930" --jq .sha)
+            test "$(git hash-object "releases/repair-client-537/$path")" = "$tested"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52067397974" | jq -e '.conclusion=="success" and .head_branch=="main" and .head_sha=="38ce5d3d8c32fbb08eb3bbbe4002b8b4528feb46"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17959227020" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==52067397974 and .digest=="sha256:ab718d7a8d9e82e952aa9785130121b8e43c6bc47ae838cb39f2b76d992c0529"' >/dev/null
+          curl -fsS --compressed --max-time 45 https://pokerten.com/index.html -o "$RUNNER_TEMP/live-index.html"
+          echo "ecd25e94106b34ff7ec9241378a1293dfcd5e0eca3f41402765579bf0e3e9f5c  $RUNNER_TEMP/live-index.html" | sha256sum -c -
+          curl -fsS --compressed --max-time 45 https://pokerten.com/mobile-updates/android-13/latest.json -o "$RUNNER_TEMP/live-latest.json"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52067397974
+          artifact-ids: 17959227020
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Build exact verified web and OTA candidates
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cmp "$RUNNER_TEMP/live-index.html" "$RUNNER_TEMP/site/index.html"
+          cmp "$RUNNER_TEMP/live-latest.json" "$RUNNER_TEMP/site/mobile-updates/android-13/latest.json"
+          node releases/repair-client-537/test.cjs
+          python3 - "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          import json,re,shutil,subprocess,zipfile,sys
+          sys.path.insert(0,'releases/repair-client-537')
+          import patch
+          temp=Path(sys.argv[1]); site=temp/'site';native=temp/'native'
+          channel='mobile-updates/android-13/';manifest=channel+'latest.json'
+          def sha(p):return sha256(p.read_bytes()).hexdigest()
+          def snapshot(root):return {f.relative_to(root).as_posix():sha(f) for f in root.rglob('*') if f.is_file()}
+          def replace(path,a,b):path.write_text(patch.once(path.read_text(),a,b))
+          assert json.loads((site/'assets/release.json').read_text())['version']==536
+          m=json.loads((site/manifest).read_text())
+          assert m['version']=='0.478.68'
+          assert re.fullmatch(r'https://pokerten\.com/mobile-updates/android-13/0\.478\.68-[a-f0-9]{16}\.zip',m['url'])
+          old_zip=m['url'].split('https://pokerten.com/',1)[1]
+          assert sha(site/old_zip)==m['checksum'] and (site/old_zip).stat().st_size==m['size']
+          native.mkdir()
+          with zipfile.ZipFile(site/old_zip) as z:
+              assert all(not n.startswith('/') and '..' not in Path(n).parts for n in z.namelist())
+              assert z.testzip() is None
+              z.extractall(native)
+          before=snapshot(site);native_before=snapshot(native)
+          expected=[('ecd25e94106b34ff7ec9241378a1293dfcd5e0eca3f41402765579bf0e3e9f5c','9b961377a1810fadbb3e1c07741c6bceed9e4a0b79ab70469bb29188073824ba'),('43c58844320a6ab56397287ade68b57efa6e76bd8f181803ab81c517a3383f83','adb1c2392a6b042e45cc11b9de727ffaf898cab4c86cb81b07f324337b5074c0')]
+          for root,(old,new) in zip((site,native),expected):
+              index=root/'index.html'
+              assert sha(index)==old
+              subprocess.run(['python3','releases/repair-client-537/patch.py',str(index)],check=True)
+              assert sha(index)==new
+          replace(site/'index.html','name="app-version" content="536"','name="app-version" content="537"')
+          replace(site/'index.html','assets/js/app-update.js?v=536','assets/js/app-update.js?v=537')
+          replace(native/'assets/js/native-update.js','0.478.68','0.478.69')
+          subprocess.run(['node','--check',str(native/'assets/js/native-update.js')],check=True)
+          replace(site/'assets/release.json','"version": 536','"version": 537')
+          na=snapshot(native)
+          assert set(na)==set(native_before)
+          assert {k for k in native_before if na[k]!=native_before[k]}=={'index.html','assets/js/native-update.js'}
+          out=temp/'update.zip'
+          with zipfile.ZipFile(out,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              for k in sorted(na):
+                  z.writestr(zipfile.ZipInfo(k,date_time=(2026,12,28,0,0,0)),(native/k).read_bytes(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+          with zipfile.ZipFile(out) as z:
+              assert z.testzip() is None
+              assert set(z.namelist())==set(na)
+              assert all(sha256(z.read(k)).hexdigest()==v for k,v in na.items())
+          size=out.stat().st_size;assert 0<size<50_000_000
+          digest=sha(out);bundle=channel+'0.478.69-'+digest[:16]+'.zip'
+          assert not (site/bundle).exists();shutil.copyfile(out,site/bundle)
+          m.update(version='0.478.69',size=size,checksum=digest,url='https://pokerten.com/'+bundle)
+          (site/manifest).write_text(json.dumps(m,indent=2)+'\n')
+          total=sum(p.stat().st_size for p in site.rglob('*') if p.is_file())
+          pruned=[]
+          for f in sorted((site/channel).glob('0.*.zip'),key=lambda p:tuple(map(int,p.name.split('-')[0].split('.')))):
+              if total<970_000_000:break
+              if not re.fullmatch(r'0\.\d+\.\d+-[a-f0-9]{16}\.zip',f.name):continue
+              if tuple(map(int,f.name.split('-')[0].split('.'))) >= (0,478,65):continue
+              if sha(f)[:16]!=f.stem.split('-')[-1]:continue
+              total-=f.stat().st_size;pruned.append(f.relative_to(site).as_posix());f.unlink()
+          assert total<990_000_000
+          after=snapshot(site)
+          assert set(before)-set(after)==set(pruned)
+          assert set(after)-set(before)=={bundle}
+          assert {k for k in before.keys()&after.keys() if before[k]!=after[k]}=={'index.html','assets/release.json',manifest}
+          checks=['index.html','assets/release.json',manifest,old_zip,bundle]
+          guards=['index.html','assets/release.json',manifest,old_zip]
+          report={'before':{k:before[k] for k in guards},'checks':{k:after[k] for k in checks},'native':na['index.html'],'manifest':m,'pruned':pruned}
+          (temp/'report.json').write_text(json.dumps(report,sort_keys=True))
+          print(json.dumps(report,sort_keys=True))
+          PY
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release537-report
+          path: ${{ runner.temp }}/report.json
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release537-candidate
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 7
+          if-no-files-found: error

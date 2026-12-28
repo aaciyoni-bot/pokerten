@@ -1,0 +1,132 @@
+name: POKERTEN 538 - safe automatic client updates
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-update-538.yml','releases/update-538/**']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository_id == '1304398564' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report: ${{ steps.verify.outputs.report }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/update-538
+      - name: Verify exact previous production artifact and reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=808eb97a8a1491d031e2108a81a37ea693b08c27
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base and ([.files[].filename]|sort)==([".github/workflows/publish-update-538.yml","releases/update-538/package538.py","releases/update-538/test-browser.py","releases/update-538/test-native.js","releases/update-538/transform.py","releases/update-538/update-safety.js"]|sort)' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52348766350" | jq -e '.conclusion=="success" and .head_sha=="808eb97a8a1491d031e2108a81a37ea693b08c27"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18072757003" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==52348766350 and .digest=="sha256:86ba8c992b8ed0cc6c13dada9b6f1fd924ef815a22b11d869235391989fb49c8"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52348766350
+          artifact-ids: 18072757003
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Assemble update with unchanged gameplay, account and wallet assets
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/site"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          python3 releases/update-538/package538.py "$RUNNER_TEMP"
+          node releases/update-538/test-native.js "$RUNNER_TEMP/qa/native-native-update.js"
+      - name: Install independent browser engines
+        run: |
+          python3 -m pip install --break-system-packages playwright==1.56.0
+          python3 -m playwright install --with-deps chromium webkit
+      - name: Verify desktop Chrome, Android-sized Chrome and iPhone WebKit
+        run: python3 releases/update-538/test-browser.py "$RUNNER_TEMP/qa"
+      - name: Package only after tests pass
+        id: verify
+        run: |
+          set -euo pipefail
+          tar --format=posix -cf "$RUNNER_TEMP/artifact.tar" -C "$RUNNER_TEMP/site" .
+          echo "report=$(jq -c . "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm exact active predecessor before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = 808eb97a8a1491d031e2108a81a37ea693b08c27
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 90 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c -
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish verified website and Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Read back live site, prior OTA, release and new OTA
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 90 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

@@ -27,10 +27,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          base=808eb97a8a1491d031e2108a81a37ea693b08c27
+          base=9b55c40d7644f8ea6ba9db88b84ebb83b436d203
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
           jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base and ([.files[].filename]|sort)==([".github/workflows/publish-update-538.yml","releases/update-538/package538.py","releases/update-538/test-browser.py","releases/update-538/test-native.js","releases/update-538/transform.py","releases/update-538/update-safety.js"]|sort)' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base and ([.files[].filename]|sort)==([".github/workflows/publish-update-538.yml","releases/update-538/test-browser.py","releases/update-538/transform.py","releases/update-538/update-safety.js"]|sort)' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/52348766350" | jq -e '.conclusion=="success" and .head_sha=="808eb97a8a1491d031e2108a81a37ea693b08c27"' >/dev/null
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18072757003" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==52348766350 and .digest=="sha256:86ba8c992b8ed0cc6c13dada9b6f1fd924ef815a22b11d869235391989fb49c8"' >/dev/null
       - uses: actions/download-artifact@v4

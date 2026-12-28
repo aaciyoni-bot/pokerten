@@ -7,9 +7,9 @@
  const active=()=>view().endsWith('-table')||String(w.__pkAppView||'').endsWith('-table')||!!document.querySelector(surfaces);
  const notify=()=>w.dispatchEvent(new Event('pk-update-context-538'));
  function sync(){const playing=active();document.documentElement.toggleAttribute('data-pk-playing-538',playing);if(playing!==wasActive){wasActive=playing;epoch++;notify();}}
- function setView(v){if(scene!==v){scene=v;epoch++;notify()}sync()}
+ function setView(v){const changed=scene!==v;if(changed){scene=v;epoch++}sync();if(changed)notify()}
  function setWorld(v){const next=v?{uid:String(v.uid||''),safe:v.safe===true}:null;
-   if(JSON.stringify(next)!==JSON.stringify(world)){world=next;epoch++;notify()}sync();}
+   const changed=JSON.stringify(next)!==JSON.stringify(world);if(changed){world=next;epoch++}sync();if(changed)notify();}
  const resume=()=>{try{return w.localStorage.getItem('pkResume')}catch{return 'unknown'}};
  function localSafe(v=view(),allowResume=false){
    if(document.hidden||active()||!['auth','clubs','lobby','world'].includes(String(v)))return false;

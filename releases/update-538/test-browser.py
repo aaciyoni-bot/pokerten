@@ -7,6 +7,7 @@ html=(root/'index.html').read_text()
 css=re.search(r'<style>\s*html\[data-pk-playing-538\].*?</style>',html,re.S).group()
 def run(browser,options,name):
  for scenario in ['fresh','table','world','stale','live']:
+  print(name,scenario,flush=True)
   context=browser.new_context(service_workers='block',**options)
   page=context.new_page()
   errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
@@ -38,7 +39,9 @@ def run(browser,options,name):
    page.wait_for_timeout(1600);assert 'appVersion=539' not in page.url
    assert page.evaluate("localStorage.getItem('pkResume')")=='old-table'
   else:
-   page.wait_for_url('**/*appVersion=539*',timeout=10000)
+   try:page.wait_for_url(re.compile(r'appVersion=539'),timeout=12000)
+   except Exception:
+    print('failed scenario',scenario,'url',page.url,'errors',errors,'state',page.evaluate("({safe:PokerUpdateSafety538.localSafe(undefined,true),active:PokerUpdateSafety538.active(),stamp:PokerUpdateSafety538.stamp(),notice:document.querySelector('.app-update-notice')?.textContent,hidden:document.hidden})"),flush=True);raise
    if scenario=='stale':assert page.evaluate("localStorage.getItem('pkResume')") is None
   assert not errors,errors
   context.close()

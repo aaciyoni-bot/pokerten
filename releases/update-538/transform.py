@@ -48,10 +48,11 @@ def web(s):
        if(!canAuto()||scheduled!==root.PokerUpdateSafety538?.stamp())return;
        nextAuto=Date.now()+30000;
        await apply(false,true);
-     }finally{autoPending=false;}
+     }finally{autoPending=false;if(canAuto()&&Date.now()>=nextAuto)autoInstall();}
    },700);
  }""")
- s=once(s,"if(checking||eligible()||applying||(banner&&!banner.hidden))observe();","if(checking||eligible()||applying||(banner&&!banner.hidden))observe();\n    if(canAuto())autoInstall();")
+ s=once(s,"if(checking||eligible()||applying||(banner&&!banner.hidden))observe();","if(checking||eligible()||applying||(banner&&!banner.hidden))observe();")
+ s=once(s,"else if(changes){changes.disconnect();changes=null;}","else if(changes){changes.disconnect();changes=null;}\n    if(canAuto())autoInstall();")
  s=once(s,"async function apply(force=false){","async function apply(force=false,automatic=false){")
  s=once(s,"const started=generation;\n    if(applying)","const started=generation, safety=root.PokerUpdateSafety538, stamp=safety?.stamp();\n    if(applying)")
  s=once(s,"applying=true;render('Loading the latest app…');\n    try{","""applying=true;

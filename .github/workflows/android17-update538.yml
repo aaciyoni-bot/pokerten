@@ -34,6 +34,17 @@ jobs:
             sleep 10
           done
           test -f "$RUNNER_TEMP/verified"
+      - name: Verify exact published artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18074975856" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==52352737330 and .digest=="sha256:831bcc24b77a315492eb8874c7d235467a30e6b1ecb48215f981dc35759cc4b4"'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52352737330
+          artifact-ids: 18074975856
+          merge-multiple: true
+          path: ${{ runner.temp }}/published
       - name: Bundle exact verified Android client 538
         working-directory: mobile
         run: |
@@ -41,14 +52,14 @@ jobs:
           curl -fsS --retry 3 --max-time 60 'https://pokerten.com/assets/release.json?store=538' -o web-release.json
           jq -e '.version==538' web-release.json
           curl -fsS --retry 3 --max-time 60 'https://pokerten.com/mobile-updates/android-13/latest.json?store=538' -o native-release.json
+          tar -xOf "$RUNNER_TEMP/published/artifact.tar" ./mobile-updates/android-13/0.478.70-d1c1da8c26907c1d.zip > client538.zip
           python3 - <<'PY'
-          import hashlib, json, re, urllib.request, zipfile, pathlib
+          import hashlib, json, re, zipfile, pathlib
           m=json.load(open('native-release.json'))
           assert m['version']=='0.478.70' and m['runtime']=='android-13'
           assert re.fullmatch(r'https://pokerten\.com/mobile-updates/android-13/0\.478\.70-[0-9a-f]{16}\.zip',m['url'])
           assert re.fullmatch(r'[a-f0-9]{64}',m['checksum']) and m['url'].endswith(m['checksum'][:16]+'.zip')
           assert 0 < m['size'] < 50_000_000
-          urllib.request.urlretrieve(m['url'],'client538.zip')
           p=pathlib.Path('client538.zip')
           assert p.stat().st_size==m['size'] and hashlib.sha256(p.read_bytes()).hexdigest()==m['checksum']
           with zipfile.ZipFile(p) as z:

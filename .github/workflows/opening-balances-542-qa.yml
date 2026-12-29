@@ -1,0 +1,214 @@
+name: POKERTEN 542 opening balances isolated browser QA
+on:
+  push:
+    branches: ['qa/opening-balances-542']
+    paths: ['.github/workflows/opening-balances-542-qa.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test exact live report client on three viewports; mock accounting only
+        run: |
+          mkdir -p /tmp/carryover
+          cd /tmp/carryover
+          curl -fsSL --max-time 60 https://pokerten.com/assets/js/clubculation-summary541-36f635962673b81d.js -o original.js
+          echo '36f635962673b81d09437c8d3d3aff87e5986ee4342f0881ca0ce9a733dda6a5  original.js' | sha256sum -c -
+          curl -fsSL --max-time 60 https://pokerten.com/assets/css/clubculation.css -o clubculation.css
+          curl -fsSL --max-time 60 https://pokerten.com/mobile-updates/android-13/latest.json -o manifest.json
+          jq -e '.version=="0.478.73"' manifest.json
+          url=$(jq -r .url manifest.json)
+          [[ "$url" == https://pokerten.com/mobile-updates/android-13/0.478.73-*.zip ]]
+          curl -fsSL --max-time 120 "$url" -o native.zip
+          echo "$(jq -r .checksum manifest.json)  native.zip" | sha256sum -c -
+          unzip -p native.zip assets/js/clubculation-summary541-eb9fa4efa7eb8d16.js > native.js
+          echo 'eb9fa4efa7eb8d16cd0cc8fcb10db3e63323533a4627379ebf7889827e16ea01  native.js' | sha256sum -c -
+          cat > 'ui.js' <<'END_FILE'
+            // Opening balances are deliberately separate from all game and wallet operations.
+            function carryoverCents(input) {
+              const s=String(input).trim();
+              if(!/^[+-]?\d+(?:[.,]\d{1,2})?$/.test(s))return null;
+              const neg=s[0]==='-',parts=s.replace(/^[+-]/,'').replace(',','.').split('.');
+              const amount=(Number(parts[0])*100+Number((parts[1]||'').padEnd(2,'0')))*(neg?-1:1);
+              return Number.isSafeInteger(amount)&&Math.abs(amount)<=1e12?amount:null;
+            }
+            function carryoverModel(records,rows,excluded,selected) {
+              const visible=new Map(rows.map(r=>[r.id,r]));
+              const omitted=new Set(excluded.map(p=>p.id||p.playerId));
+              const result=[];
+              for(const r of records){
+                const entry=r.opening;
+                if(!entry||selected&&entry.agentId!==selected||excluded.some(p=>(p.id||p.playerId)===r.playerId&&p.agentId===entry.agentId)||omitted.has(r.playerId)&&!visible.has(r.playerId))continue;
+                const current=visible.has(r.playerId)?visible.get(r.playerId).result:0;
+                result.push({id:r.playerId,name:visible.get(r.playerId)?.name||r.name,prior:entry.cents,current,total:addCents(current,entry.cents)});
+              }
+              return {rows:result,prior:result.reduce((n,r)=>addCents(n,r.prior),0)};
+            }
+            function CarryoverReport({data,clubId,call,rows,excluded,selected,net,ready=true}) {
+              const h=React.createElement,tr=s=>global.PSLanguage?.text?global.PSLanguage.text(s):s;
+              const period=data.dateRange?{kind:'range',fromAt:data.dateRange.fromAt,toAt:data.dateRange.toAt}:{kind:'cycle',cycleId:data.cycle.id,startAt:data.cycle.startAt};
+              const scope=JSON.stringify([clubId,period]);
+              const valid=data.role==='owner'&&period.cycleId!=='all'&&Number.isSafeInteger(period.fromAt??period.startAt)&&(ready);
+              const [state,setState]=useState(null),[retry,setRetry]=useState(0),[player,setPlayer]=useState(''),[mode,setMode]=useState('next'),[amount,setAmount]=useState(''),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+              const activeScope=React.useRef(scope),lock=React.useRef(false);activeScope.current=scope;
+              useEffect(()=>{
+                if(!valid)return;
+                let live=true;setState(null);setConfirm(false);setAmount('');setPlayer('');setMessage('');
+                call('pkSettlementTerms',{clubId,action:'listCarryovers542',period}).then(a=>{
+                  if(!a?.ok||!Array.isArray(a.rows)||!Array.isArray(a.roster)||!Number.isSafeInteger(a.start))throw Error('Invalid opening balances');
+                  if(live){setState({...a,scope});setMode(a.end===null?'opening':'next');}
+                }).catch(()=>{if(live)setState({scope,error:true})});
+                return()=>{live=false};
+              },[valid,scope,call,retry]);
+              useEffect(()=>{setConfirm(false);setPlayer('');setAmount('');},[selected]);
+              if(data.role!=='owner')return null;
+              if(period.cycleId==='all')return h('p',null,tr('Opening balances are available for a single cycle or date range.'));
+              const current=state?.scope===scope?state:null;
+              const btn={type:'button',className:'cc-row-more',style:{width:'auto',height:'auto',padding:'8px 10px',margin:0,minHeight:40}};
+              const date=at=>new Date(at).toLocaleDateString('en-GB',{timeZone:'Asia/Jerusalem'});
+              if(!valid)return h('p',{role:'status'},tr('Opening balances require a confirmed, complete report.'));
+              if(!current||current.error)return h('div',{role:current?.error?'alert':'status'},tr(current?.error?'Could not load opening balances. Totals exclude opening balances.':'Loading opening balances…'),current?.error&&h('button',{...btn,onClick:()=>setRetry(n=>n+1)},tr('Retry')));
+              const model=carryoverModel(current.rows,rows,excluded,selected);
+              const roster=new Map(current.roster.map(m=>[m.playerId,m]));
+              for(const r of current.rows)if(!roster.has(r.playerId))roster.set(r.playerId,{playerId:r.playerId,name:r.name,agentId:r.opening?.agentId||r.next?.agentId||'club'});
+              const people=[...roster.values()].filter(m=>!selected||m.agentId===selected).sort((a,b)=>a.name.localeCompare(b.name));
+              const saved=current.rows.find(r=>r.playerId===player);
+              const existing=mode==='next'?saved?.next:saved?.opening;
+              const parsed=carryoverCents(amount);
+              const targetDate=mode==='next'?current.end:current.start;
+              function choose(id,nextMode){
+                setPlayer(id);setMode(nextMode);setConfirm(false);setMessage('');
+                const r=current.rows.find(r=>r.playerId===id),v=nextMode==='next'?r?.next:r?.opening;
+                setAmount(v?String(v.cents/100):'');
+              }
+              async function save(){
+                if(!confirm||lock.current||parsed===null||!player||targetDate===null)return;
+                lock.current=true;setBusy(true);setMessage('');
+                try{
+                  const reply=await call('pkSettlementTerms',{clubId,action:'saveCarryover542',period,playerId:player,mode,amountCents:parsed,revision:saved?.revision||0});
+                  if(!reply?.ok||reply.row?.playerId!==player||!Number.isSafeInteger(reply.row.revision))throw Error('Invalid response');
+                  if(activeScope.current===scope){setState(s=>s?.scope===scope?{...s,rows:[...s.rows.filter(r=>r.playerId!==player),reply.row]}:s);setConfirm(false);setMessage(tr('Opening balance saved. Game chips unchanged.'));}
+                }catch(e){if(activeScope.current===scope){setConfirm(false);setMessage(tr('Could not save opening balance. Reload this report and try again.'));}}
+                finally{lock.current=false;setBusy(false)}
+              }
+              const money=n=>h('bdi',{dir:'ltr'},summaryMoney(n));
+              return h('section',{'aria-label':tr('Opening balances'),className:'cc-carryovers',style:{padding:'12px 0',borderTop:'1px solid #c8d8d6'}},
+                h('h3',null,tr('Opening balances')),
+                h('p',null,tr('Accounting only. These amounts never change game chips.')),
+                h('div',{style:{display:'flex',gap:8,flexWrap:'wrap',alignItems:'end'}},
+                  h('label',null,tr('Player'),h('select',{'aria-label':tr('Player'),value:player,disabled:busy,onChange:e=>choose(e.target.value,mode)},h('option',{value:''},tr('Choose player')),people.map(m=>h('option',{key:m.playerId,value:m.playerId},m.name)))),
+                  h('label',null,tr('Effective period'),h('select',{'aria-label':tr('Effective period'),value:mode,disabled:busy,onChange:e=>choose(player,e.target.value)},current.end!==null&&h('option',{value:'next'},tr('Carry to next period')+' · '+date(current.end)),h('option',{value:'opening'},tr('Opening balance for selected period')+' · '+date(current.start)))),
+                  h('label',null,tr('Signed amount'),h('input',{'aria-label':tr('Signed amount'),value:amount,disabled:busy,inputMode:'decimal',placeholder:'-500 / +200',onChange:e=>{setAmount(e.target.value);setConfirm(false);},style:{width:120}})),
+                  h('button',{...btn,disabled:busy||!player||parsed===null||targetDate===null,onClick:()=>setConfirm(true)},tr('Review opening balance'))),
+                current.end===null&&h('small',null,tr('To carry an amount forward without closing the current cycle, select a date range.')),
+                confirm&&h('div',{role:'group'},h('p',null,people.find(m=>m.playerId===player)?.name,' · ',date(targetDate),' · ',existing?money(existing.cents):'—',' → ',money(parsed),' · ',tr('This replaces the opening balance; it does not add chips.')),
+                  h('button',{...btn,disabled:busy,onClick:save},tr(busy?'Saving…':'Confirm opening balance')),
+                  h('button',{...btn,disabled:busy,onClick:()=>setConfirm(false)},tr('Cancel'))),
+                message&&h('p',{role:'status'},message),
+                model.rows.length>0&&h('div',{className:'cc-summary-scroll',tabIndex:0},h('table',{'aria-label':tr('Opening balance breakdown')},
+                  h('thead',null,h('tr',null,...['Player','Opening balance','Current result','Result including opening balance'].map(t=>h('th',{key:t,scope:'col'},tr(t))))),
+                  h('tbody',null,model.rows.map(r=>h('tr',{key:r.id},h('th',{scope:'row'},r.name),h('td',null,money(r.prior)),h('td',null,money(r.current)),h('td',null,money(r.total))))))),
+                h('div',{className:'cc-settlement-total'},h('div',null,h('strong',null,tr('Total result including opening balances')),h('span',null,money(net),' + ',money(model.prior))),money(addCents(net,model.prior))),
+                current.rows.some(r=>r.next&&(!selected||r.next.agentId===selected))&&h('details',null,h('summary',null,tr('Saved for next period')),current.rows.filter(r=>r.next&&(!selected||r.next.agentId===selected)).map(r=>h('p',{key:r.playerId},r.name,' · ',money(r.next.cents),' · ',date(r.next.effectiveAt))))
+              );
+            }
+          END_FILE
+          cat > 'patch.py' <<'END_FILE'
+          from pathlib import Path
+          import sys
+          source=Path(sys.argv[1]);dest=Path(sys.argv[2]);kind=sys.argv[3]
+          s=source.read_text()
+          ui=Path(__file__).with_name('ui.js').read_text()
+          anchor='  global.PokerClubculation = {'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,ui+'\n'+anchor)
+          if kind=='ps':
+              anchor="summaryMoney(total))), canBulk&&excluded.some"
+              assert s.count(anchor)==1
+              s=s.replace(anchor,"summaryMoney(total))), h(CarryoverReport,{data,clubId,call,rows,excluded,selected,net,ready:canBulk&&Number.isSafeInteger(net)}), canBulk&&excluded.some")
+          else:
+              # Match the existing casino-inclusive report exactly; do not mix all-time casino with period data.
+              anchor="summaryMoney(combinedTotal)))"
+              assert s.count(anchor)==1
+              s=s.replace(anchor,anchor+", React.createElement(CarryoverReport,{data,clubId,call,rows:[...rows.map(row=>({...row,result:combined(row.result,row.id)})),...(matched?extraParts.visible:[]).map(p=>({id:p.id,name:p.name,result:matched?casino.book.rows.get(p.id)?.netCents??0:0}))],excluded:[...excluded,...extraParts.excluded],selected,net:combinedNet,ready:editable&&Number.isSafeInteger(combinedNet)&&(!interval||!casino.owner||matched)})")
+          dest.write_text(s)
+          END_FILE
+          cat > 'pk-ui-test.cjs' <<'END_FILE'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),http=require('node:http');
+          const {chromium,webkit}=require('playwright');
+          const source=fs.readFileSync(process.argv[2]||'ps-candidate.js','utf8').replace('global.PokerClubculation = {','global.TestSummary={PlayerSummary,carryoverModel,carryoverCents,CarryoverReport};global.PokerClubculation = {');
+          const server=http.createServer((req,res)=>{
+           if(req.url==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end('<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/clubculation.css"><div id="root"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script src="/candidate.js"></script>')}
+           if(req.url==='/candidate.js'){res.setHeader('Content-Type','application/javascript; charset=utf-8');return res.end(source)}
+           const file=req.url.slice(1);if(!['react.js','react-dom.js','clubculation.css'].includes(file)){res.statusCode=404;return res.end()}
+           res.setHeader('Content-Type',file.endsWith('.css')?'text/css':'application/javascript');res.end(fs.readFileSync(file));
+          });
+          (async()=>{
+           await new Promise(r=>server.listen(0,'127.0.0.1',r));
+           const chrome=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.LOCAL_CHROME?{executablePath:'/usr/bin/chromium'}:{})}),apple=process.env.LOCAL_CHROME?null:await webkit.launch({headless:true});
+           try{for(const [name,browser,options] of [['desktop',chrome,{viewport:{width:1440,height:900}}],['Android',chrome,{viewport:{width:412,height:915},isMobile:true,hasTouch:true}],['iPhone layout',apple,{viewport:{width:390,height:844},isMobile:true,hasTouch:true}]].filter(p=>p[1])){
+            const page=await browser.newPage(options),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:'+server.address().port);
+            await page.evaluate(()=>{
+             window.PSLanguage={text:s=>s};
+             window.fb={auth:{currentUser:{uid:"owner"}},fx:async(fn,input)=>({clubId:input.clubId,fromAt:input.fromAt,toAt:input.toAt,players:[],nextCursor:null})};
+             const roster=[{playerId:'p',name:'Sam',agentId:'club'},{playerId:'q',name:'Or',agentId:'a'},{playerId:'idle',name:'Inactive',agentId:'club'}];
+             const store=new Map();window.writes=[];window.fail=false;
+             const data={summaryEdits:{canEdit:true,period:{from:100,to:200},rows:[]},role:'owner',legacy:true,cycle:{id:'legacy_current',status:'open',startAt:100},legacyReport:{ownerUid:'owner',players:[{uid:'p',name:'Sam',result:30000,rake:1000},{uid:'q',name:'Or',agentUid:'a',result:45000,rake:2000}],agents:[{uid:'a',name:'Agent',commission:7000}]}};
+             const row=(id,period)=>{const rec=store.get(id);const opening=rec.entries.filter(e=>e.effectiveAt<=period.fromAt).sort((a,b)=>b.effectiveAt-a.effectiveAt)[0]||null;return{playerId:id,name:roster.find(r=>r.playerId===id).name,revision:rec.revision,opening,next:rec.entries.find(e=>e.effectiveAt===period.toAt)||null}};
+             const call=async(fn,d)=>{
+              if(fn!=='pkSettlementTerms')throw Error('unexpected API');
+              if(d.action==='list')return{role:window.role,members:[{uid:'a',agentType:'rake',agentPct:70}]};
+              if(d.action==='listSummaryExclusions476')return{ok:true,rows:[],revision:0};
+              if(d.action==='listCarryovers542')return{ok:true,rows:[...store.keys()].map(id=>row(id,d.period)),roster,start:d.period.fromAt,end:d.period.toAt};
+              if(d.action!=='saveCarryover542')throw Error('unexpected write');
+              writes.push(d);if(window.fail)throw Error('fixture error');
+              const rec=store.get(d.playerId)||{entries:[],revision:0};if(rec.revision!==d.revision)throw Error('stale');
+              const effectiveAt=d.mode==='opening'?d.period.fromAt:d.period.toAt;
+              rec.entries=rec.entries.filter(e=>e.effectiveAt!==effectiveAt);rec.entries.push({effectiveAt,cents:d.amountCents,agentId:roster.find(r=>r.playerId===d.playerId).agentId});rec.revision++;store.set(d.playerId,rec);
+              return{ok:true,row:row(d.playerId,d.period)};
+             };
+             const root=ReactDOM.createRoot(document.getElementById('root'));let seq=0;
+             function App({role,from,to}){const [agent,setAgent]=React.useState('');return React.createElement(TestSummary.PlayerSummary,{data:{...data,role,summaryEdits:{...data.summaryEdits,canEdit:role==='owner'},dateRange:{fromAt:from,toAt:to}},clubName:'Test',userId:role==='owner'?'owner':'a',call,clubId:'test',agent,setAgent})}
+             window.show=(from=100,to=200,role='owner')=>{window.role=role;window.fb.auth.currentUser.uid=role==='owner'?'owner':'a';root.render(React.createElement(App,{key:++seq,role,from,to}))};show();
+            });
+            const section=page.locator('.cc-carryovers');
+            const choose=async(id,amount,mode='next')=>{await section.getByLabel('Player',{exact:true}).selectOption(id);await section.getByLabel('Effective period').selectOption(mode);await section.getByLabel('Signed amount').fill(amount);await section.getByRole('button',{name:'Review opening balance'}).click()};
+            await section.waitFor();await choose('p','-500');
+            assert.equal(await page.evaluate(()=>writes.length),0);
+            await section.getByRole('button',{name:'Cancel',exact:true}).click();assert.equal(await page.evaluate(()=>writes.length),0);
+            await choose('p','-500');await section.getByRole('button',{name:'Confirm opening balance'}).click();await section.getByText('Opening balance saved. Game chips unchanged.').waitFor();
+            assert.equal(await section.getByRole('table').count(),0);
+            await choose('q','+200');await section.getByRole('button',{name:'Confirm opening balance'}).click();await section.getByText('Opening balance saved. Game chips unchanged.').waitFor();
+            await choose('idle','50');await section.getByRole('button',{name:'Confirm opening balance'}).click();await section.getByText('Opening balance saved. Game chips unchanged.').waitFor();
+            await page.evaluate(()=>show(200,300));await section.getByRole('table').waitFor();
+            const getRow=n=>section.getByRole('row').filter({has:page.getByRole('rowheader',{name:n,exact:true})});
+            assert.match(await getRow('Sam').innerText(),/−500[\s\S]*300[\s\S]*−200/);
+            assert.match(await getRow('Or').innerText(),/200[\s\S]*450[\s\S]*650/);
+            assert.match(await getRow('Inactive').innerText(),/50[\s\S]*0[\s\S]*50/);
+            await page.getByLabel('Filter by agent').selectOption('a');await getRow('Sam').waitFor({state:'detached'});assert.equal(await getRow('Or').count(),1);
+            await page.getByLabel('Filter by agent').selectOption('');
+            await choose('p','0');await page.evaluate(()=>window.fail=true);await section.getByRole('button',{name:'Confirm opening balance'}).click();await section.getByText('Could not save opening balance. Reload this report and try again.').waitFor();assert.match(await getRow('Sam').innerText(),/−500/);
+            await page.evaluate(()=>window.fail=false);await choose('p','0');await section.getByRole('button',{name:'Confirm opening balance'}).click();await section.getByText('Opening balance saved. Game chips unchanged.').waitFor();
+            await page.evaluate(()=>show(300,400));await section.getByRole('table').waitFor();assert.match(await getRow('Sam').innerText(),/0[\s\S]*300[\s\S]*300/);
+            await page.evaluate(()=>show(200,300,'agent'));await page.waitForFunction(()=>!document.querySelector('.cc-carryovers'));
+            assert.deepEqual(errors,[]);console.log('PASS',name,'actual settlement UI: signed amounts, cancel, no current impact, next report, inactive member, agent filter, failed save, zero, manager-only');
+            await page.close();
+           }}finally{if(apple)await apple.close();await chrome.close();server.close()}
+          })().catch(e=>{console.error(e);server.close();process.exit(1)});
+          END_FILE
+          python3 patch.py original.js web-candidate.js pk
+          python3 patch.py native.js native-candidate.js pk
+          node --check web-candidate.js
+          node --check native-candidate.js
+          sha256sum web-candidate.js native-candidate.js
+          npm install --no-save --ignore-scripts playwright@1.51.0 react@18.3.1 react-dom@18.3.1
+          cp node_modules/react/umd/react.production.min.js react.js
+          cp node_modules/react-dom/umd/react-dom.production.min.js react-dom.js
+          npx playwright install --with-deps chromium webkit
+          node pk-ui-test.cjs web-candidate.js
+          node pk-ui-test.cjs native-candidate.js

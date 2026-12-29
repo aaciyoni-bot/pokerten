@@ -1,0 +1,210 @@
+name: POKERTEN 541 - settlement bulk exclusion and rake
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-settlement-541.yml']
+permissions: {}
+concurrency:
+  group: public-site-deployment
+  cancel-in-progress: false
+jobs:
+  prepare:
+    if: github.repository_id == '1304398564' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      report: ${{ steps.verify.outputs.report }}
+    steps:
+      - name: Verify approved predecessor, exact successful QA and artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base=83a44ca55308962082b15ed653e29f208cea3f8f
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          jq -e --arg base "$base" --arg head "$GITHUB_SHA" '.before==$base and .after==$head and .forced==false' "$GITHUB_EVENT_PATH" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" | jq -e --arg base "$base" '(.parents|length)==1 and .parents[0].sha==$base and ([.files[].filename]|sort)==[".github/workflows/publish-settlement-541.yml"]' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52489323323" | jq -e '.conclusion=="success" and .head_sha=="19c8f91a37e2b44fb38c3d2cf3a94d26c547d1fe"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/52358377002" | jq -e '.conclusion=="success" and .head_sha=="83a44ca55308962082b15ed653e29f208cea3f8f"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18075638280" | jq -e '.name=="github-pages" and .expired==false and .workflow_run.id==52358377002 and .digest=="sha256:6bde29e69bba7e722eabba0aa682208b60a934ec38780666c6cd0683abc5bb21"' >/dev/null
+      - uses: actions/checkout@v4
+        with:
+          ref: 19c8f91a37e2b44fb38c3d2cf3a94d26c547d1fe
+          persist-credentials: false
+          sparse-checkout: releases/settlement-bulk-rake-541
+          path: tested
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52358377002
+          artifact-ids: 18075638280
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
+      - name: Assemble exact tested settlement client with immutable asset hashes
+        id: verify
+        run: |
+          set -euo pipefail
+          qa="$GITHUB_WORKSPACE/tested/releases/settlement-bulk-rake-541"
+          test "$(git -C "$GITHUB_WORKSPACE/tested" rev-parse HEAD)" = '19c8f91a37e2b44fb38c3d2cf3a94d26c547d1fe'
+          test "$(git -C "$GITHUB_WORKSPACE/tested" hash-object "$qa/patch.py")" = '393d9a69af64b00fb8e4af6a119d8adc788b657f'
+          test "$(git -C "$GITHUB_WORKSPACE/tested" hash-object "$qa/model-test.cjs")" = 'aafb41172332ed9d24821232fdb7824087eee6a8'
+          mkdir "$RUNNER_TEMP/site" "$RUNNER_TEMP/candidate"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cat > "$RUNNER_TEMP/package541.py" <<'PY'
+          from pathlib import Path
+          from hashlib import sha256
+          import json,re,shutil,subprocess,zipfile,sys
+          temp=Path(sys.argv[1]);site=temp/'site';native=temp/'native';qa=Path(sys.argv[2])
+          channel='mobile-updates/android-13/';manifest=channel+'latest.json'
+          old_zip=channel+'0.478.71-727464d665bf929b.zip'
+          guard={"index.html":"a7ceb7ac4753b48ca4bec496a24e86ae1a374b841b5669f6590eeb24a4cdc7eb","assets/js/app-update.js":"ddb32040e64eb93315590404f74383744ecb5b23b79dfbf97950b2cf3a3d9285","assets/js/update-safety538.js":"c5f598df587506ec4b1da883e76993ff989e1155d9c8703fd2b8976784f8fa12","sw.js":"217ee55a6f72a4828d3f221aab4ce7107ef2c35e2831ad540102e4033fea5393","assets/release.json":"e719ce9973eb4ef857fb20ddea03075875dabf2a00498bd3ea0d2b97a7e27f2f","mobile-updates/android-13/latest.json":"b22df173c3b92d82cdb5e46397d9b2fa15ae6ca37de817b1fad19767f17b3aac","mobile-updates/android-13/0.478.71-727464d665bf929b.zip":"727464d665bf929bbbda92ca626e944c480607785a39441f8bbd1eed22c8c93f","assets/js/clubculation-rake536-7f4a70cf4147cea7.js":"7f4a70cf4147cea78584996fa13cf6a579ad616789c79bde0f433e2a8bdfb74b"}
+          def sha(p):return sha256(p.read_bytes()).hexdigest()
+          def snapshot(root):return {f.relative_to(root).as_posix():sha(f) for f in root.rglob('*') if f.is_file()}
+          def one(s,a,b):
+              assert s.count(a)==1,(a,s.count(a))
+              return s.replace(a,b)
+          for k,v in guard.items():assert sha(site/k)==v,k
+          m=json.loads((site/manifest).read_text())
+          assert m['version']=='0.478.71' and m['checksum']==guard[old_zip] and m['size']==(site/old_zip).stat().st_size and m['url']=='https://pokerten.com/'+old_zip
+          assert m['runtime']=='android-13' and m['minNativeBuild']==13 and m['maxNativeBuild']==16
+          native.mkdir()
+          with zipfile.ZipFile(site/old_zip) as z:
+              assert all(not n.startswith('/') and '..' not in Path(n).parts for n in z.namelist())
+              assert z.testzip() is None
+              z.extractall(native)
+          assert sha(native/'index.html')=='1c8dea248ff9eac1f3633a0fe5f60af5460432fff1c83ac951545ac988751f57'
+          assert sha(native/'assets/js/native-update.js')=='233346c74bae3b2ba5ea25117be7fe03f22999b702deb683c7a18865f2401b6e'
+          before=snapshot(site);nb=snapshot(native)
+          assets=[]
+          for root,is_native,old,expected in [(site,False,'7f4a70cf4147cea7','36f635962673b81d09437c8d3d3aff87e5986ee4342f0881ca0ce9a733dda6a5'),(native,True,'456ac880ab018f00','eb9fa4efa7eb8d16cd0cc8fcb10db3e63323533a4627379ebf7889827e16ea01')]:
+              src='assets/js/clubculation-rake536-'+old+'.js'
+              dst='assets/js/clubculation-summary541-'+expected[:16]+'.js'
+              assert not (root/dst).exists()
+              subprocess.run(['python3',str(qa/'patch.py'),str(root/src),str(root/dst)],check=True)
+              assert sha(root/dst)==expected,(dst,sha(root/dst))
+              subprocess.run(['node','--check',str(root/dst)],check=True)
+              subprocess.run(['node',str(qa/'model-test.cjs'),str(root/dst)],check=True)
+              p=root/'index.html';s=one(p.read_text(),src+'?v='+old[:12],dst+'?v='+expected[:12])
+              if not is_native:s=one(s,'name="app-version" content="539"','name="app-version" content="541"')
+              p.write_text(s)
+              assets.append(dst)
+          p=native/'assets/js/native-update.js';p.write_text(one(p.read_text(),'version:"0.478.71",runtime:"android-13",minNativeBuild:13,maxNativeBuild:16','version:"0.478.73",runtime:"android-13",minNativeBuild:13,maxNativeBuild:17'))
+          p=site/'sw.js';p.write_text(one(p.read_text(),"type:'POKERTEN_RELEASE',version:539","type:'POKERTEN_RELEASE',version:541"))
+          p=site/'assets/release.json';p.write_text(one(p.read_text(),'"version": 539','"version": 541'))
+          for p in [native/'assets/js/native-update.js',site/'sw.js']:subprocess.run(['node','--check',str(p)],check=True)
+          na=snapshot(native)
+          assert set(na)-set(nb)=={assets[1]} and not set(nb)-set(na)
+          assert {k for k in nb if nb[k]!=na[k]}=={'index.html','assets/js/native-update.js'}
+          zipout=temp/'candidate.zip'
+          with zipfile.ZipFile(zipout,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              for k in sorted(na):z.writestr(zipfile.ZipInfo(k,date_time=(2026,12,29,0,0,0)),(native/k).read_bytes(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+          with zipfile.ZipFile(zipout) as z:
+              assert z.testzip() is None and set(z.namelist())==set(na)
+              assert all(sha256(z.read(k)).hexdigest()==v for k,v in na.items())
+          size=zipout.stat().st_size;assert 0<size<50_000_000
+          digest=sha(zipout);bundle=channel+'0.478.73-'+digest[:16]+'.zip'
+          assert not (site/bundle).exists();shutil.copyfile(zipout,site/bundle)
+          m.update(version='0.478.73',size=size,checksum=digest,url='https://pokerten.com/'+bundle,maxNativeBuild=17)
+          (site/manifest).write_text(json.dumps(m,indent=2)+'\n')
+          total=sum(p.stat().st_size for p in site.rglob('*') if p.is_file());pruned=[]
+          for f in sorted((site/channel).glob('0.*.zip'),key=lambda p:tuple(map(int,p.name.split('-')[0].split('.')))):
+              if total<970_000_000:break
+              if not re.fullmatch(r'0\.\d+\.\d+-[a-f0-9]{16}\.zip',f.name):continue
+              if tuple(map(int,f.name.split('-')[0].split('.'))) >= (0,478,65):continue
+              if sha(f)[:16]!=f.stem.split('-')[-1]:continue
+              total-=f.stat().st_size;pruned.append(f.relative_to(site).as_posix());f.unlink()
+          assert total<990_000_000
+          after=snapshot(site)
+          assert set(before)-set(after)==set(pruned)
+          assert set(after)-set(before)=={bundle,assets[0]}
+          assert {k for k in before.keys()&after.keys() if before[k]!=after[k]}=={'index.html','sw.js','assets/release.json',manifest}
+          assert after[old_zip]==guard[old_zip]
+          report={'before':guard,'checks':{k:after[k] for k in list(guard)+[bundle,assets[0]]},'native':na['index.html'],'native_summary':na[assets[1]],'manifest':m,'pruned':pruned}
+          (temp/'report.json').write_text(json.dumps(report,sort_keys=True))
+          print('Exact 541 report-only client assembled:',json.dumps(report,sort_keys=True))
+          PY
+          python3 "$RUNNER_TEMP/package541.py" "$RUNNER_TEMP" "$qa"
+          jq -e '.version==541' "$RUNNER_TEMP/site/assets/release.json" >/dev/null
+          jq -e '.version=="0.478.73" and .maxNativeBuild==17' "$RUNNER_TEMP/site/mobile-updates/android-13/latest.json" >/dev/null
+          tar --format=posix -C "$RUNNER_TEMP/site" -cf "$RUNNER_TEMP/candidate/artifact.tar" .
+          echo "report=$(jq -c . "$RUNNER_TEMP/report.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settlement-541-release-report
+          path: ${{ runner.temp }}/report.json
+          retention-days: 21
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/candidate/artifact.tar
+          retention-days: 21
+          if-no-files-found: error
+  publish:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Confirm exact active predecessor before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          api="repos/$GITHUB_REPOSITORY/deployments"
+          active=""
+          for id in $(gh api "$api?environment=github-pages&per_page=20" --jq '.[].id'); do
+            if test "$(gh api "$api/$id/statuses?per_page=1" --jq '.[0].state')" = success; then
+              active=$(gh api "$api/$id" --jq .sha); break
+            fi
+          done
+          test "$active" = 83a44ca55308962082b15ed653e29f208cea3f8f
+          jq -r '.before | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > guards
+          while read -r path digest; do
+            curl -fsS --compressed --max-time 90 --retry 2 "https://pokerten.com/$path?guard=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/asset"
+            echo "$digest  $RUNNER_TEMP/asset" | sha256sum -c -
+          done < guards
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+      - name: Publish verified report-only website and Android OTA
+        id: pages
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 900000
+  verify:
+    needs: [prepare,publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions: {}
+    steps:
+      - name: Read back live site, prior OTA, release and new OTA
+        env:
+          REPORT: ${{ needs.prepare.outputs.report }}
+        run: |
+          set -euo pipefail
+          jq -r '.checks | to_entries[] | [.key,.value] | @tsv' <<< "$REPORT" > pending
+          for attempt in $(seq 1 30); do
+            : > next
+            while read -r path digest; do
+              if curl -fsS --compressed --max-time 90 "https://pokerten.com/$path?verify=$GITHUB_RUN_ID-$attempt" -o downloaded && echo "$digest  downloaded" | sha256sum -c - >/dev/null; then
+                echo "Verified /$path"
+              else
+                echo "$path $digest" >> next
+              fi
+            done < pending
+            if ! test -s next; then touch verified; break; fi
+            mv next pending; sleep 10
+          done
+          test -f verified

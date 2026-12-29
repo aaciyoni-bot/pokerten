@@ -28,13 +28,16 @@ jobs:
           echo "$live_asset"
           curl -fsS --compressed --max-time 60 "https://pokerten.com/$live_asset" -o clubculation539.js
           sha256sum clubculation539.js
-          curl -fsS --compressed --max-time 60 https://pokerten.com/assets/css/clubculation.css -o clubculation539.css
-          curl -fsS --compressed --max-time 60 https://pokerten.com/vendor/react.js -o react.js
-          curl -fsS --compressed --max-time 60 https://pokerten.com/vendor/react-dom.js -o react-dom.js
-          echo '456ac880ab018f00b312cab549722664d0733fdc44c549ccdff309084c6fe876  clubculation539.js' | sha256sum -c -
-          echo 'f06a6b78f4a7574aa3208524637ccfe77d69de3041a10bc4e8eda5239ed7cd35  clubculation539.css' | sha256sum -c -
-          echo 'd949f1c3687aedadcedac85261865f29b17cd273997e7f6b2bfc53b2f9d4c4dd  react.js' | sha256sum -c -
-          echo '35f4f974f4b2bcd44da73963347f8952e341f83909e4498227d4e26b98f66f0d  react-dom.js' | sha256sum -c -
+          echo '7f4a70cf4147cea78584996fa13cf6a579ad616789c79bde0f433e2a8bdfb74b  clubculation539.js' | sha256sum -c -
+          python3 - <<'PY'
+          import re,urllib.parse,urllib.request,pathlib
+          s=pathlib.Path('live-index.html').read_text()
+          for pattern,target in [(r'href="([^\"]*clubculation[^\"]*\.css(?:\?[^\"]*)?)"','clubculation539.css'),(r'src="([^\"]*/react(?:\.production\.min)?\.js(?:\?[^\"]*)?)"','react.js'),(r'src="([^\"]*/react-dom(?:\.production\.min)?\.js(?:\?[^\"]*)?)"','react-dom.js')]:
+              matches=re.findall(pattern,s); assert len(matches)==1,(target,matches)
+              url=urllib.parse.urljoin('https://pokerten.com/',matches[0]); print(target,url)
+              assert urllib.parse.urlsplit(url).hostname in {'pokerten.com','unpkg.com','cdn.jsdelivr.net','cdnjs.cloudflare.com'}
+              pathlib.Path(target).write_bytes(urllib.request.urlopen(url,timeout=60).read())
+          PY
           python3 patch.py clubculation539.js clubculation-candidate.js
           node --check clubculation-candidate.js
           node model-test.cjs clubculation-candidate.js

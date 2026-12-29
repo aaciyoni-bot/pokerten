@@ -1,7 +1,7 @@
 from pathlib import Path
 import hashlib, sys
 base=Path(sys.argv[1]); dest=Path(sys.argv[2])
-assert hashlib.sha256(base.read_bytes()).hexdigest()=='456ac880ab018f00b312cab549722664d0733fdc44c549ccdff309084c6fe876', 'Unexpected settlement asset'
+assert hashlib.sha256(base.read_bytes()).hexdigest() in {'456ac880ab018f00b312cab549722664d0733fdc44c549ccdff309084c6fe876','7f4a70cf4147cea78584996fa13cf6a579ad616789c79bde0f433e2a8bdfb74b'}, 'Unexpected settlement asset'
 s=base.read_text()
 def replace(a,b):
  global s

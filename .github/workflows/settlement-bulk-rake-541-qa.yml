@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/settlement-bulk-rake-541-qa.yml','releases/settlement-bulk-rake-541/**']
 permissions:
   contents: read
+  actions: read
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -17,6 +18,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52358377002
+          artifact-ids: 18075638280
+          merge-multiple: true
+          path: ${{ runner.temp }}/base
       - name: Verify exact active public client and build report-only candidate
         working-directory: releases/settlement-bulk-rake-541
         run: |
@@ -29,15 +37,21 @@ jobs:
           curl -fsS --compressed --max-time 60 "https://pokerten.com/$live_asset" -o clubculation539.js
           sha256sum clubculation539.js
           echo '7f4a70cf4147cea78584996fa13cf6a579ad616789c79bde0f433e2a8bdfb74b  clubculation539.js' | sha256sum -c -
-          python3 - <<'PY'
-          import re,urllib.parse,urllib.request,pathlib
-          s=pathlib.Path('live-index.html').read_text()
-          for pattern,target in [(r'href="([^\"]*clubculation[^\"]*\.css(?:\?[^\"]*)?)"','clubculation539.css'),(r'src="([^\"]*/react(?:\.production\.min)?\.js(?:\?[^\"]*)?)"','react.js'),(r'src="([^\"]*/react-dom(?:\.production\.min)?\.js(?:\?[^\"]*)?)"','react-dom.js')]:
-              matches=re.findall(pattern,s); assert len(matches)==1,(target,matches)
-              url=urllib.parse.urljoin('https://pokerten.com/',matches[0]); print(target,url)
-              assert urllib.parse.urlsplit(url).hostname in {'pokerten.com','unpkg.com','cdn.jsdelivr.net','cdnjs.cloudflare.com'}
-              pathlib.Path(target).write_bytes(urllib.request.urlopen(url,timeout=60).read())
-          PY
+          mkdir "$RUNNER_TEMP/site" "$RUNNER_TEMP/native"
+          tar -xf "$RUNNER_TEMP/base/artifact.tar" -C "$RUNNER_TEMP/site"
+          cmp live-index.html "$RUNNER_TEMP/site/index.html"
+          cmp clubculation539.js "$RUNNER_TEMP/site/$live_asset"
+          echo '727464d665bf929bbbda92ca626e944c480607785a39441f8bbd1eed22c8c93f  mobile-updates/android-13/0.478.71-727464d665bf929b.zip' | (cd "$RUNNER_TEMP/site" && sha256sum -c -)
+          unzip -q "$RUNNER_TEMP/site/mobile-updates/android-13/0.478.71-727464d665bf929b.zip" -d "$RUNNER_TEMP/native"
+          cp "$RUNNER_TEMP/native/vendor/react.js" react.js
+          cp "$RUNNER_TEMP/native/vendor/react-dom.js" react-dom.js
+          cp "$RUNNER_TEMP/native/assets/css/clubculation.css" clubculation539.css
+          echo 'f06a6b78f4a7574aa3208524637ccfe77d69de3041a10bc4e8eda5239ed7cd35  clubculation539.css' | sha256sum -c -
+          echo 'd949f1c3687aedadcedac85261865f29b17cd273997e7f6b2bfc53b2f9d4c4dd  react.js' | sha256sum -c -
+          echo '35f4f974f4b2bcd44da73963347f8952e341f83909e4498227d4e26b98f66f0d  react-dom.js' | sha256sum -c -
+          python3 patch.py "$RUNNER_TEMP/native/assets/js/clubculation-rake536-456ac880ab018f00.js" native-candidate.js
+          node --check native-candidate.js
+          node model-test.cjs native-candidate.js
           python3 patch.py clubculation539.js clubculation-candidate.js
           node --check clubculation-candidate.js
           node model-test.cjs clubculation-candidate.js
@@ -47,4 +61,6 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts playwright@1.51.0
           npx playwright install --with-deps chromium webkit
+          node test.cjs
+          cp native-candidate.js clubculation-candidate.js
           node test.cjs

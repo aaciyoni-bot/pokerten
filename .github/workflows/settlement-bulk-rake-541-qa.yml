@@ -1,0 +1,43 @@
+name: POKERTEN settlement bulk exclusion and rake - isolated QA
+on:
+  push:
+    branches: ['qa/settlement-bulk-rake-541']
+    paths: ['.github/workflows/settlement-bulk-rake-541-qa.yml','releases/settlement-bulk-rake-541/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: releases/settlement-bulk-rake-541
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify exact active public client and build report-only candidate
+        working-directory: releases/settlement-bulk-rake-541
+        run: |
+          set -euo pipefail
+          curl -fsS --compressed --max-time 60 https://pokerten.com/index.html -o live-index.html
+          grep -F 'assets/js/clubculation-rake536-456ac880ab018f00.js?v=456ac880ab01' live-index.html >/dev/null
+          curl -fsS --compressed --max-time 60 https://pokerten.com/assets/js/clubculation-rake536-456ac880ab018f00.js -o clubculation539.js
+          curl -fsS --compressed --max-time 60 https://pokerten.com/assets/css/clubculation.css -o clubculation539.css
+          curl -fsS --compressed --max-time 60 https://pokerten.com/vendor/react.js -o react.js
+          curl -fsS --compressed --max-time 60 https://pokerten.com/vendor/react-dom.js -o react-dom.js
+          echo '456ac880ab018f00b312cab549722664d0733fdc44c549ccdff309084c6fe876  clubculation539.js' | sha256sum -c -
+          echo 'f06a6b78f4a7574aa3208524637ccfe77d69de3041a10bc4e8eda5239ed7cd35  clubculation539.css' | sha256sum -c -
+          echo 'd949f1c3687aedadcedac85261865f29b17cd273997e7f6b2bfc53b2f9d4c4dd  react.js' | sha256sum -c -
+          echo '35f4f974f4b2bcd44da73963347f8952e341f83909e4498227d4e26b98f66f0d  react-dom.js' | sha256sum -c -
+          python3 patch.py clubculation539.js clubculation-candidate.js
+          node --check clubculation-candidate.js
+          node model-test.cjs clubculation-candidate.js
+          sha256sum clubculation-candidate.js
+      - name: Test actual React UI at desktop, Android and iPhone viewport sizes
+        working-directory: releases/settlement-bulk-rake-541
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.51.0
+          npx playwright install --with-deps chromium webkit
+          node test.cjs

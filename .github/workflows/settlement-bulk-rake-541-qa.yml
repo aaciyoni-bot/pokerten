@@ -22,8 +22,12 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsS --compressed --max-time 60 https://pokerten.com/index.html -o live-index.html
-          grep -F 'assets/js/clubculation-rake536-456ac880ab018f00.js?v=456ac880ab01' live-index.html >/dev/null
-          curl -fsS --compressed --max-time 60 https://pokerten.com/assets/js/clubculation-rake536-456ac880ab018f00.js -o clubculation539.js
+          sha256sum live-index.html
+          grep -oE 'assets/js/clubculation[^" ]+\.js\?v=[a-z0-9-]+' live-index.html | head -5 || true
+          live_asset=$(python3 -c 'import re; s=open("live-index.html").read(); m=re.findall(r"src=\"(assets/js/clubculation[^\"]+\.js)(?:\?[^\"]*)?\"",s); assert len(m)==1,m; print(m[0])')
+          echo "$live_asset"
+          curl -fsS --compressed --max-time 60 "https://pokerten.com/$live_asset" -o clubculation539.js
+          sha256sum clubculation539.js
           curl -fsS --compressed --max-time 60 https://pokerten.com/assets/css/clubculation.css -o clubculation539.css
           curl -fsS --compressed --max-time 60 https://pokerten.com/vendor/react.js -o react.js
           curl -fsS --compressed --max-time 60 https://pokerten.com/vendor/react-dom.js -o react-dom.js

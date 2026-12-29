@@ -4,12 +4,12 @@ const root=__dirname;
 const candidate=fs.readFileSync(path.join(root,'clubculation-candidate.js'),'utf8');
 assert.equal(candidate.split('global.PokerClubculation = {').length,2);
 const instrumented=candidate.replace('global.PokerClubculation = {','global.TestSummary = {PlayerSummary,summaryModel,casinoReportParts,bulkParts,exclusionEdit}; global.PokerClubculation = {');
-const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/clubculation539.css"><div id="root"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script src="/candidate.js"></script>';
+const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/clubculation539.css"><div id="root"></div><script src="/react.js"></script><script src="/react-dom.js"></script><script src="/candidate.js"></script>';
 const server=http.createServer((req,res)=>{
- if(req.url==='/'){res.setHeader('Content-Type','text/html');return res.end(html)}
- if(req.url==='/candidate.js'){res.setHeader('Content-Type','text/javascript');return res.end(instrumented)}
+ if(req.url==='/'){res.setHeader('Content-Type','text/html; charset=utf-8');return res.end(html)}
+ if(req.url==='/candidate.js'){res.setHeader('Content-Type','text/javascript; charset=utf-8');return res.end(instrumented)}
  const p=req.url.slice(1);if(!['react.js','react-dom.js','clubculation539.css'].includes(p)){res.statusCode=404;return res.end()}
- res.setHeader('Content-Type',p.endsWith('.css')?'text/css':'text/javascript');res.end(fs.readFileSync(path.join(root,p)));
+ res.setHeader('Content-Type',p.endsWith('.css')?'text/css; charset=utf-8':'text/javascript');res.end(fs.readFileSync(path.join(root,p)));
 });
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
